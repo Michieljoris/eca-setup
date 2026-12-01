@@ -425,7 +425,7 @@
     <span class="k">"paiton"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8042/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { <span class="k">"inkling-2-mini"</span>: {} } },
     <span class="k">"redshift"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8005/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { <span class="k">"Inkling-2-Mini"</span>: {} } }
   },
-  <span class="k">"defaultModel"</span>: <span class="k">"paiton/qwen/inkling-2-mini"</span>,
+  <span class="k">"defaultModel"</span>: <span class="k">"paiton/inkling-2-mini"</span>,
   <span class="k">"defaultAgent"</span>: <span class="k">"my-code"</span>,
   <span class="k">"mcpServers"</span>: {
     <span class="k">"kiwix"</span>:      { <span class="k">"url"</span>: <span class="k">"http://localhost:5556/mcp"</span> },                 <span class="c">// openzim-mcp behind the host bridge</span>
@@ -816,13 +816,12 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
   keeping this low-risk for now.</p>
 </div>
 
-<div class="callout">
-  <div class="ttl">② defaultModel carries a prefix the paiton provider doesn't serve</div>
-  <p><code>defaultModel</code> is <code>paiton/qwen/inkling-2-mini</code>, but the <code>paiton</code> provider declares only
-  <code>inkling-2-mini</code> (and the openrouter provider's only declared model is <code>qwen/qwen4-max</code>). Rechecked
-  2026-12-01: <code>curl http://localhost:8042/v1/models</code> returns exactly one model —
-  <code>inkling-2-mini</code> (vLLM, max_model_len 1,048,576) — so the <code>qwen/</code> prefix in the
-  default matches no served id. Not fixed here; the config is the user's to own.</p>
+<div class="callout ok">
+  <div class="ttl">② defaultModel — resolved 2026-12-02</div>
+  <p>At the 2026-12-01 review <code>defaultModel</code> was <code>paiton/qwen/inkling-2-mini</code>, which matched no
+  declared or served id (the paiton provider declares only <code>inkling-2-mini</code>; <code>curl
+  localhost:8042/v1/models</code> served exactly that one id at the time). It is now <code>paiton/inkling-2-mini</code> —
+  matching the declared provider model and the served id.</p>
 </div>
 
 <div class="callout ok">
@@ -851,47 +850,108 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
 </div>
 
 <!-- ===================== 12. CANDID BREAKDOWN ===================== -->
-<h2 id="breakdown"><span class="n">12</span>A candid breakdown — improvements not yet done</h2>
+<h2 id="breakdown"><span class="n">12</span>A candid breakdown — findings</h2>
 
 <p>
-  Items the 2026-12-01 review surfaced that are <strong>not already listed above</strong>. None of these was fixed or
-  implemented in this session; each is a posture or hygiene change, not a bug fix. The candid breakdown is a
-  review, not a checklist — nothing here is required to be true of the described setup.
+  Findings from the 2026-12-01 review, reconciled against the setup as of 2026-12-02. Listed in priority order —
+  high first. Where a finding is already detailed in §11, the row points at it instead of re-deriving it. This page
+  does not fix anything; each item is a posture or hygiene change, not a bug fix.
 </p>
 
-<div class="grid cols-2">
-  <div class="card">
-    <span class="tag sbx">by design, not finished</span>
-    <h3>Image pre-warms one project's deps</h3>
-    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
-      The sandbox image <code>COPY deps.edn</code>'s one project's dependencies (<code>focus</code>) and warms the
-      <code>:test</code> / <code>:test:build</code> basis paths before the image is sealed. Other projects re-download on
-      first run inside the guest. A project-agnostic image would drop the project <code>deps.edn</code> and warm the Clojure
-      CLI baseline instead; per-project pre-warms are the other option (one image per project).
-    </p>
-  </div>
-  <div class="card">
-    <span class="tag sbx">stale config</span>
-    <h3>xi still sends Bearer headers</h3>
-    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
-      <code>~/.config/xi/mcp.edn</code> points <code>:kiwix</code> and <code>:kagi</code> at the shared bridges
-      (<code>localhost:5556</code> / <code>localhost:5555</code>) with <code>Authorization: Bearer</code> headers via
-      <code>ext-config "render"</code> / <code>"kagi"</code>. The bridges serve without auth — the token is read host-side
-      by the <code>kagi-mcp-bridge</code> shim — so the headers are now ignored and could be dropped when xi is next
-      touched. The plaintext openrouter key in <code>~/.config/xi/config.edn</code> never enters any config this page
-      shows; it is xi's own config, intentionally omitted here.
-    </p>
-  </div>
-</div>
+<h3>High priority — breaks or misleads the agent</h3>
+<table>
+  <thead><tr><th>Finding</th><th>Status (2026-12-02)</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Paiton provider unreachable from the sandbox — not in <code>HOST_PORTS</code>, so no forwarder or rule</td>
+      <td><span class="good">Resolved</span> — <code>8042</code> forwarded via <code>HOST_PORTS</code> + host group rule; verified inside a scratch sandbox 2026-12-01</td>
+    </tr>
+    <tr>
+      <td><code>defaultModel</code> not in the declared model set</td>
+      <td><span class="good">Resolved 2026-12-02</span> — now <code>paiton/inkling-2-mini</code>, matching the declared
+        <code>inkling-2-mini</code> and the served id. Was <code>paiton/qwen/inkling-2-mini</code> (mismatch) at the review</td>
+    </tr>
+    <tr>
+      <td>The image pre-warms the project's deps, not the dev-JVM deps the sandbox actually runs</td>
+      <td><span class="warn">Open</span> — <code>Dockerfile</code> <code>COPY deps.edn</code>'s the focus project only; the
+        dev-JVM deps (ClojureStorm 1.12.5-1, flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire
+        0.10.0, Portal 0.69.2) re-resolve into the m2 mount per session</td>
+    </tr>
+  </tbody>
+</table>
 
-<div class="callout">
-  <div class="ttl">Not re-listed</div>
-  <p>The remaining candid-breakdown points are the ones already in §11 — the remote-password placeholder (①), the
-  <code>defaultModel</code> prefix mismatch (②), the per-project <code>brepl eca install</code> hooks and the
-  brepl-hook edit duplication (④), and the <code>.nrepl-port</code> clobber (⑤) — plus the two already-fixed items
-  (the <code>paiton</code> port now in <code>HOST_PORTS</code>, ③). Duplicate coverage would add noise without
-  adding information.</p>
-</div>
+<h3>Medium priority — correctness and consistency</h3>
+<table>
+  <thead><tr><th>Finding</th><th>Status (2026-12-02)</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Three <code>port_of()</code> helpers with the same defaults (eca-msb, eca-repl, eca-flowstorm) — drift risk when a port is added or changed</td>
+      <td><span class="warn">Open</span> — one sourcing/shared-library file would make the defaults auditable</td>
+    </tr>
+    <tr>
+      <td>Two-and-a-half parallel pin lists for the same dev stack — eca-repl pins ClojureStorm/flow-storm-inst/nrepl/refactor-nrepl/remontoire/Portal inline; eca-flowstorm pins flow-storm-dbg; the Dockerfile pins brepl + clj-surgeon</td>
+      <td><span class="warn">Open</span> — one compiler ↔ flow-storm-inst coupling to keep in sync; a single versions source would help</td>
+    </tr>
+    <tr>
+      <td><code>.nrepl-port</code> clobbering — any host REPL in the same directory is silently replaced</td>
+      <td><span class="warn">Open</span> — see §11 ⑤; a guard or sidecar file would close the footgun</td>
+    </tr>
+    <tr>
+      <td>Approval regexes are a weak boundary — string-match, not semantics: <code>git push origin $REF</code> (no force) is allowed through while <code>push --force</code>/<code>reset --hard</code> are caught; <code>find . -name '*.tmp' -delete</code>, <code>kill</code>, <code>curl | sh</code> all sail through</td>
+      <td><span class="warn">Open</span> — defensible (the sandbox is the real boundary), but ask rules are belt-and-braces, not a security control</td>
+    </tr>
+    <tr>
+      <td>Stale helper sessions (eca-drift / eca-eca-images / eca-bin) running at snapshot time</td>
+      <td><span class="good">Resolved</span> — no sandboxes running at 2026-12-02 recheck</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>Lower priority — polish and housekeeping</h3>
+<table>
+  <thead><tr><th>Finding</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>--replace</code> on every launch is convenient but silently discards a running session's VM — including any detached dev JVM — without warning</td>
+      <td><span class="warn">Open</span> — worth a one-line warning in the wrapper or the docs</td>
+    </tr>
+    <tr>
+      <td>No pre-flight/doctor step — host LLM servers, MCP endpoints, msb, and the image are never checked upfront</td>
+      <td><span class="warn">Partially mitigated</span> — <code>scripts/install.sh</code> reports missing inputs and runs the repo checks, but does not verify LLM/MCP reachability</td>
+    </tr>
+    <tr>
+      <td><code>eca-repl</code>'s inline boot expression — a single <code>-e</code> string is hard to review</td>
+      <td><span class="warn">Open</span> — a file on the image (e.g. <code>/usr/local/share/eca-dev-jvm.clj</code>) referenced by <code>-M</code> would make it diffable/lintable</td>
+    </tr>
+    <tr>
+      <td><code>disabledTools: [kagi__kagi_extract]</code> — extraction deliberately off, with no explicit note</td>
+      <td><span class="warn">Open</span> — posture is defensible; distill is available for page content if extraction is wanted; a one-line comment would make the intent explicit</td>
+    </tr>
+    <tr>
+      <td><code>focus/.eca-ports.edn</code> duplicates the defaults verbatim — deliberate, but drift hazard</td>
+      <td><span class="warn">Open</span> — a keep-in-sync comment at the top of the file would remove the hazard</td>
+    </tr>
+    <tr>
+      <td>Documentation snapshot drift — config/script changes silently invalidate this page (§10) and the wrapper comments</td>
+      <td><span class="warn">Open</span> — this page was invalidated by the 2026-12-02 defaultModel fix the same way; a regeneration habit is needed</td>
+    </tr>
+    <tr>
+      <td>Version manifest — <code>eca-clojure</code>, <code>brepl</code>, <code>clj-surgeon</code>, <code>eca-msb</code>, <code>eca-repl</code> all hard-code the same names</td>
+      <td><span class="warn">Open</span> — a small brew-install-style manifest would cut the number of edits per bump</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>Not flagged (checked, no issue)</h3>
+<ul>
+  <li><code>eca-secrets.env</code> — chmod 600: correct.</li>
+  <li><code>eca-msb-secrets.yaml</code> — <strong>deleted 2026-12-01</strong>: the kagi direct path, its
+    <code>--secret-conf</code> binding and the URL rewrite went with it; the kagi token is never in the guest.</li>
+  <li><code>--pull never</code> on the image — version drift only via rebuild; deliberate and safe.</li>
+  <li>Bridge units (distill/kagi/kiwix) — pin supergateway 4.3.0, <code>--host 127.0.0.1</code>,
+    <code>--stateful</code>, <code>--healthEndpoint /healthz</code>, <code>Restart=on-failure</code>.</li>
+  <li><code>focus/.eca-ports.edn</code> — matches the defaults; consistent.</li>
+</ul>
 
 <footer class="pagefoot">
   <span>ECA setup — paiton</span>

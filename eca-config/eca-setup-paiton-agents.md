@@ -70,9 +70,8 @@ default-deny network policy.
 
 ## Open items — NOT fixed, do not implement without an explicit request
 
-1. `defaultModel` (`paiton/qwen/inkling-2-mini`) does not match the served id
-   (`inkling-2-mini`, verified 2026-12-01 via `curl localhost:8042/v1/models`).
-   Config is the user's to own; do not edit it unilaterally.
+1. `defaultModel` — resolved 2026-12-02: `paiton/inkling-2-mini`, matching the declared
+   and served id (was `paiton/qwen/inkling-2-mini` at the 2026-12-01 review).
 2. `remote.password` is the placeholder `something`.
 3. The image pre-warms the `focus` project's deps (`COPY deps.edn`); other
    projects re-download inside the guest.
@@ -83,6 +82,42 @@ default-deny network policy.
 7. Source control for the setup — DONE (2026-12-02): everything above lives in
    `~/src/clojure/eca-setup`, tracked by git. Edits go in the repo and are
    symlinked into the live system.
+
+## Candid findings — 2026-12-01 review, reconciled 2026-12-02
+
+Findings only — nothing here is fixed by this file. Full detail: HTML §12.
+
+High:
+1. Paiton unreachable from the sandbox — RESOLVED (8042 forwarded).
+2. `defaultModel` mismatch — RESOLVED 2026-12-02 (see item 1 above).
+3. Image pre-warms project deps (`COPY deps.edn`, focus only), not the dev-JVM
+   deps the sandbox runs — OPEN (dev JVM re-resolves per session).
+
+Medium:
+- Three `port_of()` helpers with the same defaults — OPEN.
+- Two-and-a-half parallel pin lists (eca-repl inline; eca-flowstorm; Dockerfile)
+  — OPEN; the compiler ↔ flow-storm-inst coupling is hard to keep in sync.
+- `.nrepl-port` clobbering — OPEN (§11 ⑤).
+- Approval regexes are a weak boundary by design — OPEN; belt-and-braces, not a
+  security control (plain `push` passes; `-delete`/`-f` catches are suffix-matched).
+- Orphaned helper sandboxes — RESOLVED: no sandboxes running at 2026-12-02.
+
+Lower:
+- `--replace` silently discards a running session's VM (incl. detached dev JVM)
+  — OPEN.
+- No pre-flight/doctor — partially mitigated by `install.sh` (reports inputs +
+  runs checks; no LLM/MCP reachability) — OPEN.
+- Inline boot expression in `eca-repl` — OPEN (a file on the image would help).
+- `kagi__kagi_extract` disabled posture undocumented — OPEN.
+- `.eca-ports.edn` duplicates defaults verbatim (focus) — OPEN (deliberate; a
+  keep-in-sync comment would help).
+- Documentation snapshot drift — OPEN (this page was invalidated by the 2026-12-02
+  defaultModel fix the same way).
+- Version manifest for the tools — OPEN.
+
+Not flagged: secrets 600; no `eca-msb-secrets.yaml` (deleted 2026-12-01);
+`--pull never`; bridge units pinned/`--host 127.0.0.1`/`Restart=on-failure`;
+focus ports file matches defaults.
 
 ## Conventions and rules for future agents
 
