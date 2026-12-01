@@ -99,7 +99,11 @@ default-deny network policy.
   and check the changed regions.
 - All setup files are in the git repo `~/src/clojure/eca-setup` — edits go in the
   repo, not at live paths; live paths are symlinks into the repo.
-- Run `./scripts/check.sh` from the repo before committing.
+- On a fresh machine, `./scripts/install.sh` wires links + units and verifies;
+  `--check` reports problems without changing anything. The installer never
+  fills in secrets or machine-specific paths — the bridge shim and units pin
+  absolute node/kagimcp paths, so a new machine needs those checked/adjusted
+  by hand.
 - Commit on deliberate changes; no stray temp files.
 
 ## Source control — implemented

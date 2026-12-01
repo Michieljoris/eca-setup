@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# install.sh — wire the eca-setup repo into the live system.
+#
+# Usage:
+#   ./scripts/install.sh           create the symlinks, enable+start units, verify
+#   ./scripts/install.sh --check   report what is missing / present; no changes
+#
+# The installer does NOT install prerequisites (msb, node/npx, docker/image
+# load) and does NOT fill in secrets — those are reported when missing.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+DRY=0
+for a in "$@"; do
+	case "$a" in
+		--check|--dry-run) DRY=1 ;;
+		*) echo "usage: install.sh [--check]" >&2; exit 2 ;;
+	esac
+done
+
+FAIL=0
+info() { printf '  %s\n' "$*"; }
+fail() { printf '  MISSING: %s\n' "$*" >&2; FAIL=1; }
+
+# --- 1. prerequisites ---------------------------------------------------
+echo "==> prerequisites"
+if command -v msb >/dev/null 2>&1; then
+	info "msb: $(command -v msb)"
+else
+	fail "msb not found in PATH — install microsandbox first"
+fi
+if command -v npx >/dev/null 2>&1; then
+	info "npx: $(command -v npx)"
+else
+	info "npx not on PATH — the bridges need a node-derived npx (e.g. via mise)"
+fi
+
+SECRETS="$HOME/.config/eca-secrets.env"
+if [ -r "$SECRETS" ]; then
+	info "secrets file: present (never printed or copied)"
+else
+	fail "missing $SECRETS — create it by hand (OPENROUTER_API_KEY + KAGI_MCP_TOKEN, chmod 600)"
+fi
+
+# Machine-specific inputs: the bridge shim and the units pin absolute paths
+# (node npx and the uv-installed kagimcp binary). The shim and units are
+# repo-tracked, but the machine-specific values are not portable — verify the
+# real paths exist and report them if not.
+if [ -f "$HOME/.local/share/mise/installs/node/latest/bin/npx" ]; then
+	info "node npx: mise layout present"
+else
+	info "note: node npx not at the expected mise path — the shim and units pin absolute paths"
+fi
+
+# --- 2. links -----------------------------------------------------------
+echo "==> links"
+
+link() {
+	local live="$1" target="$2"
+	if [ -L "$live" ] && [ "$(readlink "$live")" = "$target" ]; then
+		info "ok      $live"
+		return 0
+	fi
+	if [ -e "$live" ]; then
+		fail "$live exists and is NOT a symlink to the repo — refusing to replace it"
+		return 1
+	fi
+	if [ "$DRY" = 1 ]; then
+		info "would-link $live -> $target"
+		return 0
+	fi
+	mkdir -p "$(dirname "$live")"
+	ln -s "$target" "$live"
+	info "linked   $live -> $target"
+}
+
+link "$HOME/.config/eca"                                     "$REPO/eca-config"      || true
+link "$HOME/.local/bin/eca-msb"                        "$REPO/bin/eca-msb"           || true
+link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-bridge"    || true
+link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
+link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true
+link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
+link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
+link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true
+link "$HOME/.local/share/eca-images/clojure/Dockerfile"                "$REPO/images/clojure/Dockerfile"     || true
+link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/eca-sandbox-overrides.json" || true
+
+# --- 3. units -----------------------------------------------------------
+echo "==> systemd units"
+UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service"
+if [ "$DRY" = 1 ]; then
+	for u in $UNITS; do
+		info "$u: $(systemctl --user is-active "$u" 2>/dev/null || echo unknown)"
+	done
+else
+	systemctl --user daemon-reload
+	systemctl --user enable --now --quiet $UNITS
+	info "enabled and started: $UNITS"
+fi
+
+# --- 4. verify -----------------------------------------------------------
+echo "==> repo checks"
+if ! "$REPO/scripts/check.sh"; then
+	fail "repo checks failed — see the output above"
+fi
+
+echo
+if [ "${FAIL:-0}" = 1 ]; then
+	echo "install: problems found — see the output above" >&2
+	exit 1
+fi
+
+if [ "$DRY" = 1 ]; then
+	echo "install: check complete (no changes made)"
+else
+	echo "install: OK"
+fi

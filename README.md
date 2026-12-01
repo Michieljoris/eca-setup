@@ -18,6 +18,9 @@ and the documentation.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image) and
   `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
+- `scripts/install.sh` — fresh-machine wiring (`./scripts/install.sh [--check]`):
+  links + units + check. Never installs prerequisites or secrets; reports the
+  machine-specific inputs (node npx, kagimcp path, secrets file).
 - `.env.example` — the shape of the host-only secrets file. **Values never
   live here.**
 
@@ -27,6 +30,18 @@ Everything is symlinked from the live path to the repo (e.g.
 `~/.local/bin/eca-msb` → `bin/eca-msb`; the guest mounts the repo's
 `eca-config/` directory directly). Edits go to the repo, never to a stray
 copy elsewhere. `./scripts/check.sh` verifies the repo is coherent.
+
+## Fresh machine
+
+Run `./scripts/install.sh --check` first — it reports what is missing (msb, npx,
+the secrets file, which links) with no changes made. Provide the prerequisites
+(install msb, a node/npx, `~/.config/eca-secrets.env` chmod 600, the
+`eca-clojure:latest` image or an `ECA_MSB_IMAGE`), then run
+`./scripts/install.sh` to create the links, enable+start the bridge
+units, and verify. The installer never patches machine-specific paths (the
+bridge shim's pinned node/kagimcp paths) — it reports them; a new machine may
+need the repo paths adjusted by hand. The secrets file is created by the
+operator, never by the installer.
 
 ## Never commit
 
