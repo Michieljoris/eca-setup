@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# kagi MCP bridge — start the kagimcp stdio server behind a supergateway
+# (stdio -> streamable HTTP on 127.0.0.1:5555), shared by host Desktop sessions
+# and sandboxes. The API token stays host-side: the secrets file is read on
+# the host only, and the token is translated into KAGI_API_KEY — the env var
+# kagimcp reads in stdio mode. The guest never sees any token.
+set -euo pipefail
+. /home/mj/.config/eca-secrets.env
+export KAGI_API_KEY="$KAGI_MCP_TOKEN"
+exec /home/mj/.local/share/mise/installs/node/latest/bin/npx -y supergateway@4.3.0 \
+	--stdio "/home/mj/.cache/uv/archive-v0/yMQwrVf5MA69HgfXMbCHR/bin/kagimcp" \
+	--outputTransport streamableHttp --port 5555 --host 127.0.0.1 --stateful --healthEndpoint /healthz

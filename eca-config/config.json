@@ -1,0 +1,84 @@
+{
+  "providers": {
+    "openrouter": {
+      "api": "openai-chat",
+      "url": "https://openrouter.ai/api/v1",
+      "key": "${cmd:if test -r /home/mj/.config/eca-secrets.env; then . /home/mj/.config/eca-secrets.env && printf %s \"$OPENROUTER_API_KEY\"; fi}",
+      "models": {
+        "qwen/qwen4-max": {}
+      }
+    },
+    "paiton": {
+      "api": "openai-chat",
+      "url": "http://localhost:8042/v1",
+      "fetchModels": true,
+      "httpClient": {
+        "version": "http-1.1"
+      },
+      "models": {
+        "inkling-2-mini": {
+        }
+      }
+    },
+    "redshift": {
+      "api": "openai-chat",
+      "url": "http://localhost:8005/v1",
+      "fetchModels": true,
+      "httpClient": {
+        "version": "http-1.1"
+      },
+      "models": {
+        "Inkling-2-Mini": {}
+      }
+    }
+  },
+  "defaultModel": "paiton/inkling-2-mini",
+  "defaultAgent": "my-code",
+  "mcpServers": {
+    "kiwix": {
+      "url": "http://localhost:5556/mcp"
+    },
+    "kagi": {
+      "url": "http://localhost:5555/mcp"
+    },
+    "remontoire": {
+      "url": "http://localhost:7888/mcp"
+    },
+    "distill": {
+      "url": "http://localhost:5557/mcp"
+    }
+  },
+  "disabledTools": [
+    "kagi__kagi_extract"
+  ],
+  "remote": {
+    "enabled": true,
+    "password": "something"
+  },
+  "toolCall": {
+    "approval": {
+      "byDefault": "allow",
+      "ask": {
+        "eca__shell_command": {
+          "argsMatchers": {
+            "command": [
+              ".*\\brm\\b.*",
+              ".*\\b(dd|mkfs|shred)\\b.*"
+            ]
+          }
+        },
+        "eca__git": {
+          "argsMatchers": {
+            "command": [
+              ".*\\bpush\\b.*(--force|-f\\b|--delete).*",
+              ".*\\breset\\s+--hard\\b.*",
+              ".*\\bclean\\s+-\\w*f.*",
+              ".*\\bbranch\\s+-D\\b.*",
+              ".*\\bcheckout\\s+--\\s.*"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

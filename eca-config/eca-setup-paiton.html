@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECA Setup — paiton</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --card: #161b22;
+    --card-2: #1c2330;
+    --border: #2d333b;
+    --text: #e6edf3;
+    --muted: #9da7b3;
+    --accent-host: #f0883e;
+    --accent-sandbox: #58a6ff;
+    --accent-service: #3fb27f;
+    --accent-warn: #d29922;
+    --accent-danger: #f85149;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px 80px; }
+  header.hero {
+    background: linear-gradient(160deg, #10141d 0%, #0d1117 70%);
+    border-bottom: 1px solid var(--border);
+    padding: 48px 24px 36px;
+    margin-bottom: 28px;
+  }
+  .hero-inner { max-width: 1160px; margin: 0 auto; }
+  .kicker {
+    font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--accent-host);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  h1 { font-size: 34px; line-height: 1.2; margin: 14px 0 10px; letter-spacing: -0.02em; }
+  .subtitle { color: var(--muted); font-size: 17px; max-width: 860px; margin: 0 0 14px; }
+  .meta-row { display: flex; gap: 18px; flex-wrap: wrap; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .meta-row span { display: inline-flex; gap: 6px; align-items: center; }
+  .meta-row b { color: var(--text); font-weight: 600; }
+  h2 {
+    font-size: 22px; letter-spacing: -0.01em;
+    margin: 44px 0 14px; padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  h2 .n { font-family: var(--mono); color: var(--accent-host); font-size: 15px; }
+  h3 { font-size: 15px; color: var(--accent-sandbox); margin: 26px 0 8px; font-family: var(--mono); font-weight: 600; }
+  h4 { font-size: 14px; color: var(--text); margin: 18px 0 6px; }
+  p { margin: 10px 0; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 5px 0; }
+  code, .code { font-family: var(--mono); font-size: 0.86em; background: #21262d; border: 1px solid #30363d; border-radius: 5px; padding: 1.5px 6px; color: #e6edf3; }
+  pre {
+    font-family: var(--mono); font-size: 12px; line-height: 1.5;
+    background: #0a0d13; border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px 18px; overflow-x: auto; color: #c9d4e0;
+  }
+  pre .c { color: #6e7a8a; }
+  pre .k { color: #79c0ff; }
+  .callout {
+    border: 1px solid var(--border); border-left: 4px solid var(--accent-warn);
+    background: var(--card-2); border-radius: 8px; padding: 14px 18px; margin: 18px 0;
+  }
+  .callout.danger { border-left-color: var(--accent-danger); }
+  .callout.ok { border-left-color: var(--accent-service); }
+  .callout .ttl { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent-warn); margin-bottom: 6px; }
+  .callout.danger .ttl { color: var(--accent-danger); }
+  .callout.ok .ttl { color: var(--accent-service); }
+  .callout p { margin: 4px 0; }
+  .grid { display: grid; gap: 16px; }
+  .grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); }
+  .grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px 20px;
+  }
+  .card h3 { margin-top: 0; font-size: 15px; }
+  .card .tag {
+    display: inline-block; font-family: var(--mono); font-size: 10.5px;
+    padding: 2px 9px; border-radius: 999px; letter-spacing: 0.06em; text-transform: uppercase;
+    margin-bottom: 8px; border: 1px solid;
+  }
+  .tag.host { color: var(--accent-host); border-color: #4d3423; background: #2a1d12; }
+  .tag.sbx { color: var(--accent-sandbox); border-color: #1e3a5c; background: #12203a; }
+  .tag.svc { color: var(--accent-service); border-color: #1e4a34; background: #0e2a1d; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  td code { font-size: 12px; }
+  figure { margin: 22px 0; }
+  figcaption { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 8px; text-align: center; letter-spacing: 0.04em; }
+  svg.diagram { display: block; width: 100%; height: auto; }
+  .pill { font-family: var(--mono); font-size: 11px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); background: var(--card-2); }
+  .warn { color: var(--accent-warn); }
+  .good { color: var(--accent-service); }
+  .bad { color: var(--accent-danger); }
+  footer.pagefoot { border-top: 1px solid var(--border); margin-top: 40px; padding-top: 18px; color: var(--muted); font-size: 12.5px; font-family: var(--mono); display: flex; gap: 24px; flex-wrap: wrap; }
+  @media (max-width: 760px) { h1 { font-size: 27px; } .wrap { padding: 0 16px 60px; } }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <div class="kicker">
+      <span>paiton</span><span>•</span><span>ECA · Editor Code Assistant</span><span>•</span><span>microsandbox</span>
+    </div>
+    <h1>ECA setup — sandboxed AI coding agents over Clojure dev tooling</h1>
+    <p class="subtitle">
+      A single-page map of how ECA (the Editor&nbsp;Code&nbsp;Assistant server) is wired up for Clojure development
+      on the paiton workstation: how the editor launches a microVM per project, how secrets and network access are
+      constrained, how local models and MCP servers are reached, and how the dev JVM tooling (nREPL, remontoire,
+      Portal, FlowStorm, brepl, clj-surgeon) connects back.
+    </p>
+    <div class="meta-row">
+      <span>Snapshot date · <b>2026-12-01</b></span>
+      <span>Config · <b>~/.config/eca/config.json</b></span>
+      <span>Wrapper · <b>~/.local/bin/eca-msb</b></span>
+      <span>Image · <b>eca-clojure:latest</b></span>
+      <span>msb · <b>0.8.2</b></span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+
+<nav style="display:flex; flex-wrap:wrap; gap:8px; margin: 0 0 10px; font-size:12.5px; font-family: var(--mono);">
+  <a style="color:#58a6ff; text-decoration:none;" href="#why">1&nbsp;why</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#architecture">2&nbsp;architecture</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#lifecycle">3&nbsp;lifecycle</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#config">4&nbsp;config</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#secrets">5&nbsp;secrets</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#ports">6&nbsp;ports</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#devstack">7&nbsp;clojure&nbsp;stack</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#skills">8&nbsp;skills</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#network">9&nbsp;network</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#live">10&nbsp;live&nbsp;state</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#caveats">11&nbsp;caveats</a><span style="color:#3d444d;">/</span>
+  <a style="color:#58a6ff; text-decoration:none;" href="#breakdown">12&nbsp;breakdown</a>
+</nav>
+
+<!-- ===================== 1. WHY ===================== -->
+<h2 id="why"><span class="n">01</span>Why this setup exists — goals</h2>
+
+<p>
+  ECA (Editor Code Assistant) is an AI coding agent that runs inside an editor, backed by a JSON-RPC server.
+  Left unsandboxed, that server is effectively root on the desktop: its tools — shell commands, file edits,
+  hooks, MCP servers — all execute on the host with the same privileges as the user. The paiton setup wraps
+  the server in <strong>microsandbox</strong> (<code>msb</code>, v0.8.2), a per-project microVM, so that the whole
+  tool surface runs inside a guest with a default-deny network policy, published loopback dev ports, and no
+  access to host credentials.
+</p>
+
+<div class="grid cols-3">
+  <div class="card">
+    <span class="tag sbx">VM isolation</span>
+    <h3>Tools can't hurt the host</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      Shell, file edits, hooks and MCP stdio processes all run inside the microVM. The host is only
+      touched through published loopback ports and the host-side MCP servers.
+    </p>
+  </div>
+  <div class="card">
+    <span class="tag svc">Default-deny egress</span>
+    <h3>Network allowlist</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      Outbound access is denied by default. Only DNS, a handful of host service ports, and a small set of HTTPS
+      domains (LLM provider, model catalog, Maven/Clojars/GitHub) are reachable.
+    </p>
+  </div>
+  <div class="card">
+    <span class="tag host">Secrets never leave the host</span>
+    <h3>Host-side secret injection</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      Credentials live in a host-only env file. The guest receives only placeholders; the real values are
+      substituted by msb on the host side, only into requests to allowed hosts.
+    </p>
+  </div>
+</div>
+
+<div class="grid cols-3" style="margin-top:16px;">
+  <div class="card">
+    <span class="tag sbx">Per-project sandboxes</span>
+    <h3>One VM per repo</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      Sandboxes are named <code>eca-&lt;repo-name&gt;</code> and replaceable (<code>--replace</code>), so sessions
+      on the same project never tangle, but stale sandboxes from crashed sessions are discarded.
+    </p>
+  </div>
+  <div class="card">
+    <span class="tag svc">Dev tooling in the guest</span>
+    <h3>Clojure dev inside the VM</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      The <code>eca-clojure</code> image carries JDK&nbsp;21, the Clojure CLI, clj-surgeon and brepl. An on-demand dev JVM
+      (nREPL + refactor-nrepl + remontoire + Portal, ClojureStorm compiler) is started inside the sandbox.
+    </p>
+  </div>
+  <div class="card">
+    <span class="tag host">One host-side workflow</span>
+    <h3>Host UI, guest runtime</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      FlowStorm debugger UI runs natively on the host and connects to the guest dev JVM via the published nREPL port.
+    </p>
+  </div>
+</div>
+
+<h4>Design goals, in one sentence</h4>
+<p>
+  Give the agent full autonomy over the project — tests, refactors, eval, debug — without giving it an unrestricted
+  path to the host desktop, the network, or host credentials. Every capability gets a deliberate, visible lane.
+</p>
+
+<!-- ===================== 2. ARCHITECTURE ===================== -->
+<h2 id="architecture"><span class="n">02</span>Architecture at a glance</h2>
+
+<p>
+  A session has three zones: the <span style="color:var(--accent-host);">editor</span> (unsandboxed host process), the
+  <span style="color:var(--accent-sandbox);">microVM</span> (where ECA's tool surface lives), and the
+  <span style="color:var(--accent-service);">host services</span> the guest is allowed to reach over a fixed set of ports.
+</p>
+
+<figure>
+<svg class="diagram" viewBox="0 0 1140 640" role="img" aria-label="ECA architecture diagram">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.8 5 L 0 8.8 z" fill="#7f8c99"></path>
+    </marker>
+    <marker id="arrP" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.8 5 L 0 8.8 z" fill="#58a6ff"></path>
+    </marker>
+    <marker id="arrO" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.8 5 L 0 8.8 z" fill="#f0883e"></path>
+    </marker>
+    <marker id="arrG" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.8 5 L 0 8.8 z" fill="#3fb27f"></path>
+    </marker>
+  </defs>
+
+  <!-- host zone -->
+  <rect x="8" y="8" width="1124" height="624" rx="16" fill="none" stroke="#3d444d" stroke-width="1.5" stroke-dasharray="7 5"></rect>
+  <text x="34" y="36" font-family="ui-monospace,monospace" font-size="12" fill="#f0883e" letter-spacing="2">HOST — this machine</text>
+
+  <!-- left column: editor / wrapper / secrets / libkrun -->
+  <rect x="32" y="56" width="230" height="70" rx="10" fill="#1a1f2b" stroke="#f0883e" stroke-width="1.6"></rect>
+  <text x="48" y="80" font-size="13" font-weight="700" fill="#f0a35e">Editor (host)</text>
+  <text x="48" y="100" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">Emacs / doom / ECA Desktop</text>
+  <text x="48" y="116" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">M-x eca → custom command</text>
+
+  <rect x="32" y="146" width="230" height="112" rx="10" fill="#12203a" stroke="#58a6ff" stroke-width="1.6"></rect>
+  <text x="48" y="170" font-size="13" font-weight="700" fill="#79c0ff">eca-msb</text>
+  <text x="48" y="190" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">source secrets</text>
+  <text x="48" y="208" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">msb create</text>
+  <text x="48" y="226" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">exec --stream · overrides</text>
+  <text x="48" y="246" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">trap cleanup on exit</text>
+
+  <rect x="32" y="278" width="230" height="52" rx="10" fill="#2a1d12" stroke="#f0883e" stroke-width="1.2" stroke-dasharray="4 3"></rect>
+  <text x="48" y="302" font-size="12.5" font-weight="700" fill="#f0a35e">eca-secrets.env</text>
+  <text x="48" y="322" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">host-only · never mounted</text>
+
+  <rect x="32" y="350" width="230" height="64" rx="10" fill="#12203a" stroke="#58a6ff" stroke-width="1.4"></rect>
+  <text x="48" y="374" font-size="12.5" font-weight="700" fill="#79c0ff">msb / libkrun</text>
+  <text x="48" y="394" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3">image · 2 vCPU · 4G · --replace</text>
+  <text x="48" y="408" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3">mounts · network · ports</text>
+
+  <!-- microVM zone -->
+  <rect x="310" y="44" width="460" height="510" rx="14" fill="#0e1a2b" stroke="#58a6ff" stroke-width="2"></rect>
+  <text x="330" y="70" font-family="ui-monospace,monospace" font-size="12" fill="#79c0ff" letter-spacing="1.5">microVM — eca-&lt;project&gt;</text>
+
+  <rect x="326" y="88" width="428" height="74" rx="10" fill="#161b28" stroke="#58a6ff" stroke-width="1.3"></rect>
+  <text x="342" y="112" font-size="13" font-weight="700" fill="#79c0ff">eca server</text>
+  <text x="342" y="132" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">JSON-RPC stdio (editor ↔ server)</text>
+  <text x="342" y="149" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">shell · edits · hooks · MCP clients</text>
+
+  <rect x="326" y="176" width="428" height="102" rx="10" fill="#101c2a" stroke="#31445f" stroke-width="1.2"></rect>
+  <text x="342" y="200" font-size="11.5" font-weight="700" fill="#7eaed8">tool surface (sandboxed)</text>
+  <text x="342" y="222" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">shell commands · brepl · git · file edits</text>
+  <text x="342" y="240" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">clj-surgeon (bb + clj-kondo)</text>
+  <text x="342" y="258" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">approval: allow + ask on destructive ops</text>
+
+  <rect x="326" y="294" width="428" height="152" rx="10" fill="#0d1622" stroke="#24425f" stroke-width="1.2"></rect>
+  <text x="342" y="318" font-size="11.5" font-weight="700" fill="#7eaed8">dev JVM — on demand (eca-repl)</text>
+  <text x="342" y="340" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">nREPL :7889 · refactor-nrepl</text>
+  <text x="342" y="358" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">remontoire :7888 · Portal :7777</text>
+  <text x="342" y="376" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">ClojureStorm 1.12.5-1 · FlowStorm</text>
+  <text x="342" y="394" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">detached; dies with the VM</text>
+  <text x="342" y="412" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">mounts: workspace · config (ro) · m2</text>
+
+  <text x="330" y="474" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">guest fixed ports · own netns</text>
+  <text x="330" y="492" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">host publishes only the dev ports</text>
+
+  <!-- right column: socat / services / host dev tools -->
+  <rect x="812" y="56" width="296" height="100" rx="10" fill="#131a16" stroke="#3fb27f" stroke-width="1.3"></rect>
+  <text x="828" y="80" font-size="12" font-weight="700" fill="#6fd6a3">socat forwards</text>
+  <text x="828" y="100" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">guest 127.0.0.1 → host.microsandbox.internal</text>
+  <text x="828" y="117" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:8005 redshift · :8042 paiton</text>
+  <text x="828" y="133" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5555 kagi · :5556 kiwix · :5557 distill</text>
+  <text x="828" y="150" font-family="ui-monospace,monospace" font-size="9" fill="#6e7a8a">Host: localhost preserved</text>
+
+  <rect x="812" y="176" width="296" height="164" rx="10" fill="#0e2a1d" stroke="#3fb27f" stroke-width="1.3"></rect>
+  <text x="828" y="200" font-size="12" font-weight="700" fill="#6fd6a3">Host services</text>
+  <text x="828" y="224" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5556  kiwix — kiwix-mcp.service</text>
+  <text x="828" y="242" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5555  kagi — kagi-mcp.service</text>
+  <text x="828" y="260" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5557  distill — distill-mcp.service</text>
+  <text x="828" y="278" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:8005  redshift — local LLM</text>
+  <text x="828" y="296" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">:8042  paiton — vLLM (verified)</text>
+  <text x="828" y="314" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">openrouter.ai + models.dev (:443)</text>
+
+  <rect x="812" y="356" width="296" height="112" rx="10" fill="#161b22" stroke="#3fb27f" stroke-width="1.3"></rect>
+  <text x="828" y="380" font-size="12" font-weight="700" fill="#6fd6a3">Host dev tools</text>
+  <text x="828" y="402" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">CIDER — nREPL :7889</text>
+  <text x="828" y="420" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">Portal (browser) — :17777</text>
+  <text x="828" y="438" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">FlowStorm UI — ws :7722</text>
+  <text x="828" y="456" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">eca-repl · eca-flowstorm</text>
+
+  <rect x="812" y="484" width="296" height="68" rx="10" fill="none" stroke="#3d444d" stroke-width="1.2" stroke-dasharray="4 3"></rect>
+  <text x="828" y="510" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">published — host loopback</text>
+  <text x="828" y="528" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">7889 · 7888 · 17777</text>
+  <text x="828" y="545" font-family="ui-monospace,monospace" font-size="9" fill="#6e7a8a">(+ flowstorm 7722 outbound)</text>
+
+  <!-- arrows -->
+  <line x1="147" y1="126" x2="147" y2="146" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr)"></line>
+  <line x1="147" y1="278" x2="147" y2="258" stroke="#f0883e" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrO)"></line>
+  <line x1="262" y1="205" x2="310" y2="140" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrP)"></line>
+  <line x1="262" y1="380" x2="310" y2="380" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrP)"></line>
+  <line x1="770" y1="108" x2="812" y2="108" stroke="#3fb27f" stroke-width="1.6" marker-end="url(#arrG)"></line>
+  <line x1="960" y1="176" x2="960" y2="156" stroke="#3fb27f" stroke-width="1.6" marker-end="url(#arrG)"></line>
+  <line x1="770" y1="360" x2="812" y2="404" stroke="#3fb27f" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrG)"></line>
+</svg>
+<figcaption>FIG 1 — Zone diagram. The editor launches a wrapper on the host; everything the agent does beyond JSON-RPC stdio happens inside the VM, whose only escape hatches are published ports and the host services listed on the right.</figcaption>
+</figure>
+
+<!-- ===================== 3. LIFECYCLE ===================== -->
+<h2 id="lifecycle"><span class="n">03</span>Session lifecycle</h2>
+
+<p>
+  One editor session per project. <code>eca-msb</code> is the only entry point editors call (it is configured as the
+  editor's <code>eca</code> command). It creates (or replaces) the sandbox, boots the ECA server inside it, streams the
+  JSON-RPC stdio, and tears the sandbox down on exit.
+</p>
+
+<figure>
+<svg class="diagram" viewBox="0 0 1100 330" role="img" aria-label="Session lifecycle flowchart">
+  <defs>
+    <marker id="arr2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.8 5 L 0 8.8 z" fill="#7f8c99"></path>
+    </marker>
+    <marker id="arrR" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.8 5 L 0 8.8 z" fill="#f85149"></path>
+    </marker>
+  </defs>
+  <!-- row -->
+  <rect x="14" y="96" width="170" height="70" rx="10" fill="#1a1f2b" stroke="#f0883e" stroke-width="1.4"></rect>
+  <text x="99" y="126" font-size="13" font-weight="700" fill="#f0a35e" text-anchor="middle">Editor session</text>
+  <text x="99" y="146" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">M-x eca → eca-msb server</text>
+
+  <rect x="206" y="96" width="150" height="70" rx="10" fill="#12203a" stroke="#58a6ff" stroke-width="1.4"></rect>
+  <text x="281" y="121" font-size="12.5" font-weight="700" fill="#79c0ff" text-anchor="middle">eca-msb</text>
+  <text x="281" y="141" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">source secrets.env</text>
+
+  <rect x="378" y="96" width="172" height="70" rx="10" fill="#12203a" stroke="#58a6ff" stroke-width="1.4"></rect>
+  <text x="464" y="118" font-size="12.5" font-weight="700" fill="#79c0ff" text-anchor="middle">msb create</text>
+  <text x="464" y="136" font-family="ui-monospace,monospace" font-size="8.5" fill="#9da7b3" text-anchor="middle">net policy + secrets</text>
+  <text x="464" y="150" font-family="ui-monospace,monospace" font-size="8.5" fill="#9da7b3" text-anchor="middle">mounts + dev ports + 4G</text>
+
+  <rect x="572" y="96" width="186" height="70" rx="10" fill="#12203a" stroke="#58a6ff" stroke-width="1.4"></rect>
+  <text x="665" y="118" font-size="12.5" font-weight="700" fill="#79c0ff" text-anchor="middle">msb exec --stream</text>
+  <text x="665" y="136" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">eca server + socat forwards</text>
+  <text x="665" y="150" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">(live stdin/stdout)</text>
+
+  <rect x="786" y="44" width="220" height="62" rx="10" fill="#161b22" stroke="#3d444d" stroke-width="1.3"></rect>
+  <text x="896" y="68" font-size="12.5" font-weight="700" fill="#e6edf3" text-anchor="middle">ECA session runs</text>
+  <text x="896" y="88" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">agent edits / runs tools</text>
+
+  <rect x="786" y="126" width="220" height="62" rx="10" fill="#131a16" stroke="#3fb27f" stroke-width="1.3"></rect>
+  <text x="896" y="150" font-size="12.5" font-weight="700" fill="#6fd6a3" text-anchor="middle">eca-repl (on demand)</text>
+  <text x="896" y="170" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">guest dev JVM · .nrepl-port</text>
+
+  <rect x="786" y="208" width="220" height="62" rx="10" fill="#131a16" stroke="#3fb27f" stroke-width="1.3"></rect>
+  <text x="896" y="232" font-size="12.5" font-weight="700" fill="#6fd6a3" text-anchor="middle">eca-flowstorm (host)</text>
+  <text x="896" y="252" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">debugger UI → guest nREPL</text>
+
+  <line x1="184" y1="131" x2="206" y2="131" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr2)"></line>
+  <line x1="356" y1="131" x2="378" y2="131" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr2)"></line>
+  <line x1="550" y1="131" x2="572" y2="131" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr2)"></line>
+  <line x1="758" y1="131" x2="786" y2="80" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr2)"></line>
+  <line x1="758" y1="131" x2="786" y2="161" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr2)"></line>
+  <line x1="758" y1="131" x2="786" y2="240" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr2)"></line>
+
+  <path d="M 1006 75 H 1034 V 297 H 1008" fill="none" stroke="#f85149" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrR)"></path>
+  <rect x="786" y="276" width="220" height="44" rx="10" fill="#1a1320" stroke="#f85149" stroke-width="1.3"></rect>
+  <text x="896" y="294" font-size="11.5" font-weight="700" fill="#ff7b72" text-anchor="middle">session ends</text>
+  <text x="896" y="310" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">msb stop + rm the sandbox</text>
+</svg>
+<figcaption>FIG 2 — Flow. The dev JVM is started on demand inside the VM; the debug UI runs on the host and connects to the published nREPL port; on session end the wrapper tears the VM down.</figcaption>
+</figure>
+
+<ul>
+  <li><strong>Two-stage launch</strong>: <code>msb create</code> boots an idle sandbox (the image command is not run), then <code>msb exec --stream</code> runs the server with byte-faithful stdin/stdout streaming. <code>msb run</code> is deliberately avoided — with non-TTY stdio it buffers all guest output until exit, so the editor never receives the initialize reply and hangs (verified on msb 0.8.2).</li>
+  <li><strong>Cleanup by trap</strong>: the wrapper traps <code>EXIT</code>/<code>TERM</code>/<code>INT</code> and runs <code>msb stop</code> + <code>msb rm</code>, so the VMs do not accumulate across sessions.</li>
+  <li><strong>One sandbox per project root</strong>: named <code>eca-&lt;basename&gt;</code>, started from the project root (its own subdirectories are handled by mounting the root at the same absolute path).</li>
+</ul>
+
+<!-- ===================== 4. CONFIG ===================== -->
+<h2 id="config"><span class="n">04</span>Configuration — ~/.config/eca/config.json</h2>
+
+<p>
+  The global config is plain JSON. It is read-only-mounted into the sandbox at <code>/root/.config/eca</code>
+  (so sandboxed code cannot tamper with it), while unsandboxed host sessions read the same file directly with
+  <code>${cmd:...}</code> interpolation resolving against host-only secret managers.
+</p>
+
+<pre>{
+  <span class="k">"providers"</span>: {
+    <span class="k">"openrouter"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"https://openrouter.ai/api/v1"</span>, <span class="k">"key"</span>: <span class="k">"${cmd:...}"</span>,  <span class="c">// qwen/qwen4-max</span> },
+    <span class="k">"paiton"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8042/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { <span class="k">"inkling-2-mini"</span>: {} } },
+    <span class="k">"redshift"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8005/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { <span class="k">"Inkling-2-Mini"</span>: {} } }
+  },
+  <span class="k">"defaultModel"</span>: <span class="k">"paiton/qwen/inkling-2-mini"</span>,
+  <span class="k">"defaultAgent"</span>: <span class="k">"my-code"</span>,
+  <span class="k">"mcpServers"</span>: {
+    <span class="k">"kiwix"</span>:      { <span class="k">"url"</span>: <span class="k">"http://localhost:5556/mcp"</span> },                 <span class="c">// openzim-mcp behind the host bridge</span>
+    <span class="k">"kagi"</span>:       { <span class="k">"url"</span>: <span class="k">"http://localhost:5555/mcp"</span> },                 <span class="c">// kagimcp behind the host bridge (no secrets in the guest)</span>
+    <span class="k">"remontoire"</span>: { <span class="k">"url"</span>: <span class="k">"http://localhost:7888/mcp"</span> },            <span class="c">// dev JVM, started by eca-repl</span>
+    <span class="k">"distill"</span>:    { <span class="k">"url"</span>: <span class="k">"http://localhost:5557/mcp"</span> }              <span class="c">// web→markdown MCP</span>
+  },
+  <span class="k">"disabledTools"</span>: [<span class="k">"kagi__kagi_extract"</span>],
+  <span class="k">"remote"</span>: { <span class="k">"enabled"</span>: <span class="k">true</span>, <span class="k">"password"</span>: <span class="k">"something"</span> },
+  <span class="k">"toolCall"</span>: { <span class="k">"approval"</span>: { <span class="k">"byDefault"</span>: <span class="k">"allow"</span>, <span class="k">"ask"</span>: { … } } }   <span class="c">// see §4.3</span>
+}</pre>
+
+<h3>4.1 Providers</h3>
+<table>
+  <thead><tr><th>Provider</th><th>Endpoint</th><th>Models</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>openrouter</code></td>
+      <td><code>https://openrouter.ai/api/v1</code></td>
+      <td><code>qwen/qwen4-max</code></td>
+      <td>Hosted. Key injected via msb protected secret / <code>${cmd:...}</code>.</td>
+    </tr>
+    <tr>
+      <td><code>paiton</code></td>
+      <td><code>http://localhost:8042/v1</code></td>
+      <td><code>inkling-2-mini</code></td>
+      <td>Local. <code>fetchModels</code> enabled; http-1.1 client.</td>
+    </tr>
+    <tr>
+      <td><code>redshift</code></td>
+      <td><code>http://localhost:8005/v1</code></td>
+      <td><code>Inkling-2-Mini</code> (196k ctx, 8k out, $0 cost)</td>
+      <td>Local. <code>fetchModels</code> enabled; http-1.1 client.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>4.2 Agent — my-code</h3>
+<p>
+  <code>~/.config/eca/agents/my-code.md</code> (primary mode), based on ECA's built-in code prompt. It adds
+  <strong>style constraints</strong>: first/second person pronouns are banned, outputs are declarative documents,
+  conversational openers and filler are stripped, findings over confessions, and no meta-commentary about the
+  answer. Also pins the hardware profile: amd radeon R9700, Ubuntu 26.04 GNOME 51, z690 / 92&nbsp;GB DDR4 / i5-13600k,
+  editing in doom-emacs, Clojure.
+</p>
+
+<h3>4.3 Tool approval — allow, ask on destructive patterns</h3>
+<p>The policy lives <em>in</em> the global config and applies unchanged inside the guest:</p>
+<ul>
+  <li><strong>byDefault: allow</strong> — everything else proceeds without a prompt.</li>
+  <li><strong>ask</strong> for <code>eca__shell_command</code> matching <code>.*\brm\b.*</code>,
+      <code>.*\b(dd|mkfs|shred)\b.*</code>.</li>
+  <li><strong>ask</strong> for <code>eca__git</code> matching <code>.*\bpush\b.*(--force|-f\b|--delete).*</code>,
+      <code>.*\breset\s+--hard\b.*</code>, <code>.*\bclean\s+-\w*f.*</code>, <code>.*\bbranch\s+-D\b.*</code>,
+      <code>.*\bcheckout\s+--\s.*</code>.</li>
+</ul>
+
+<h3>4.4 Remote UI</h3>
+<p>
+  <code>remote.enabled: true</code> with a password — currently the literal placeholder <code>something</code>.
+  In the sandbox the remote UI is turned off by the override file (its API binds container port 7777, which is
+  Portal's guest port and is unreachable anyway). Host Desktop sessions keep it enabled. <span class="warn">Flagged as caveat (§11).</span>
+</p>
+
+<h3>4.5 Disabled tool</h3>
+<p><code>kagi__kagi_extract</code> is disabled in the global config — the kagi MCP's page-extraction tool is not
+granted to the agent (search tools remain available).</p>
+
+<!-- ===================== 5. SECRETS ===================== -->
+<h2 id="secrets"><span class="n">05</span>Secrets and the trust model</h2>
+
+<p>
+  The file <code>~/.config/eca-secrets.env</code> is <strong>host-only</strong> — never mounted into the guest — and
+  defines two credentials, each with its own delivery path:
+</p>
+<ul>
+  <li><code>OPENROUTER_API_KEY</code> — the openrouter key. Delivered via an msb protected secret in the sandbox
+      (<code>--secret</code> flag, <code>headers=authorization@openrouter.ai</code>) and via <code>${cmd:...}</code> interpolation in the global config for host sessions.</li>
+  <li><code>KAGI_MCP_TOKEN</code> — the kagi MCP token. Never delivered to the guest: it lives in the host-only
+      file and is read host-side by the <code>kagi-mcp-bridge</code> shim, which exports it as
+      <code>KAGI_API_KEY</code> to the stdio <code>kagimcp</code> process behind supergateway.</li>
+</ul>
+
+<p>
+  The same file is read by the wrapper at sandbox start. The guest never sees the values — for openrouter it sees only
+  msb placeholders <code>$MSB_*</code>, and the sandbox config is overlaid with an override file that replaces
+  credential references with <code>${env:...}</code>. The kagi token is never in the guest at all.
+</p>
+
+<figure>
+<svg class="diagram" viewBox="0 0 1140 470" role="img" aria-label="Secret flow">
+  <defs>
+    <marker id="arr3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.8 5 L 0 8.8 z" fill="#7f8c99"></path>
+    </marker>
+  </defs>
+  <rect x="24" y="40" width="240" height="118" rx="10" fill="#2a1d12" stroke="#f0883e" stroke-width="1.4"></rect>
+  <text x="40" y="64" font-size="13" font-weight="700" fill="#f0a35e">eca-secrets.env</text>
+  <text x="40" y="88" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">host-only · never mounted</text>
+  <text x="40" y="108" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">OPENROUTER_API_KEY</text>
+  <text x="40" y="130" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">KAGI_MCP_TOKEN</text>
+  <text x="40" y="148" font-family="ui-monospace,monospace" font-size="9" fill="#8a6f55">(two credentials only)</text>
+
+  <line x1="264" y1="88" x2="294" y2="88" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr3)"></line>
+  <line x1="264" y1="120" x2="294" y2="120" stroke="#7f8c99" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr3)"></line>
+
+  <rect x="294" y="40" width="240" height="86" rx="10" fill="#12203a" stroke="#58a6ff" stroke-width="1.4"></rect>
+  <text x="310" y="64" font-size="12.5" font-weight="700" fill="#79c0ff">msb create (openrouter)</text>
+  <text x="310" y="84" font-family="ui-monospace,monospace" font-size="8.5" fill="#9da7b3">--secret OPENROUTER_API_KEY:</text>
+  <text x="310" y="99" font-family="ui-monospace,monospace" font-size="8.5" fill="#9da7b3">  headers=authorization@openrouter.ai</text>
+  <text x="310" y="118" font-family="ui-monospace,monospace" font-size="8" fill="#6e7a8a">one protected secret</text>
+
+  <line x1="534" y1="83" x2="564" y2="83" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr3)"></line>
+
+  <rect x="564" y="40" width="240" height="86" rx="10" fill="#0d1622" stroke="#58a6ff" stroke-width="1.3"></rect>
+  <text x="580" y="64" font-size="12.5" font-weight="700" fill="#79c0ff">guest env (openrouter)</text>
+  <text x="580" y="84" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">only ${env:OPENROUTER_API_KEY}</text>
+  <text x="580" y="101" font-family="ui-monospace,monospace" font-size="9" fill="#6e7a8a">→ placeholder at the wire</text>
+
+  <line x1="804" y1="83" x2="834" y2="83" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr3)"></line>
+
+  <rect x="834" y="40" width="240" height="86" rx="10" fill="#131a16" stroke="#3fb27f" stroke-width="1.3"></rect>
+  <text x="850" y="64" font-size="12.5" font-weight="700" fill="#6fd6a3">openrouter.ai</text>
+  <text x="850" y="84" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">msb injects the key</text>
+  <text x="850" y="101" font-family="ui-monospace,monospace" font-size="9" fill="#6e7a8a">Authorization: Bearer &lt;key&gt;</text>
+
+  <!-- kagi bridge (host-side) -->
+  <line x1="144" y1="158" x2="144" y2="206" stroke="#7f8c99" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr3)"></line>
+  <rect x="24" y="206" width="640" height="122" rx="10" fill="#101c2a" stroke="#58a6ff" stroke-width="1.2"></rect>
+  <text x="40" y="230" font-size="12.5" font-weight="700" fill="#79c0ff">kagi bridge (host-side, shared)</text>
+  <text x="40" y="252" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">kagi-mcp-bridge shim reads the file · export KAGI_API_KEY</text>
+  <text x="40" y="270" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">→ supergateway → 127.0.0.1:5555 (shared MCP endpoint)</text>
+  <text x="40" y="291" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">stdio kagimcp keeps the key in its own environment</text>
+  <text x="40" y="312" font-family="ui-monospace,monospace" font-size="9" fill="#6e7a8a">guest never sees the token — no msb secret, no header</text>
+
+  <!-- unsandboxed host sessions -->
+  <path d="M 264 150 L 660 262" fill="none" stroke="#7f8c99" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr3)"></path>
+  <rect x="660" y="242" width="450" height="112" rx="10" fill="#161b22" stroke="#3d444d" stroke-width="1.2"></rect>
+  <text x="676" y="268" font-size="11.5" font-weight="700" fill="#e6edf3">Unsandboxed host sessions</text>
+  <text x="676" y="290" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">global config ${cmd:...} resolves against the file</text>
+  <text x="676" y="308" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">host Desktop reaches the same bridges</text>
+  <text x="676" y="328" font-family="ui-monospace,monospace" font-size="9" fill="#6e7a8a">openrouter key via ${cmd:...} at launch</text>
+</svg>
+<figcaption>FIG 3 — Secret flow. Two delivery paths: msb protected secrets for the openrouter LLM traffic, and a host-side bridge for kagi (secret never enters the guest). Host sessions ride the same services via direct URLs.</figcaption>
+</figure>
+
+<h3>5.1 Why two delivery paths</h3>
+<p>
+  The same global config file serves both environments:
+</p>
+<ul>
+  <li><strong>Host sessions</strong> (ECA Desktop, Emacs): <code>${cmd:if test -r …; then . … && printf %s "$VAR"; fi}</code> interpolates the real value at launch, resolving straight against the host-only file.</li>
+  <li><strong>Guest sessions</strong>: the <code>${cmd:...}</code> must not run (host secret managers don't exist inside the VM). The wrapper copies <code>eca-sandbox-overrides.json</code> into the VM and activates it via <code>ECA_CONFIG</code>'s <code>extraConfigs</code> at merge priority 8 — above the global file. The overrides swap the credentials for <code>${env:...}</code> references (which resolve to msb placeholders) and disable the remote UI in the guest.</li>
+</ul>
+<div class="callout danger">
+  <div class="ttl">Trust boundary</div>
+  <p>The mounted config contains <strong>no credential values</strong> — only <code>${cmd:...}</code> shell snippets that reference the host file. The guest gets placeholders and the override file with <code>${env:...}</code> references. The real values never enter the sandbox, and msb refuses to substitute a secret into a request whose Host doesn't match the secret's allowed host.</p>
+</div>
+
+<h3>5.2 The kagi bridge — secret never enters the guest</h3>
+<p>
+  kagi is delivered host-side, exactly like distill and kiwix: a stdio server behind <code>supergateway</code> on
+  <code>127.0.0.1:5555</code>. The secret travels in the host's environment only — never as a URL parameter, a header
+  in the sandbox config, or a placeholder through msb.
+</p>
+<ul>
+  <li>Unit: <code>~/.config/systemd/user/kagi-mcp.service</code> → <code>~/.local/bin/kagi-mcp-bridge</code> shim.</li>
+  <li>The shim sources the host-only file on the host, exports <code>KAGI_API_KEY="$KAGI_MCP_TOKEN"</code> (the env var <code>kagimcp</code> reads in stdio mode), and execs <code>supergateway</code> with <code>--stdio</code>.</li>
+  <li>Anything that connects to the bridge is just a consumer of a shared MCP endpoint — host Desktop and every sandbox alike — and never presents a token.</li>
+</ul>
+
+<h3>5.3 msb protected-secret binding (openrouter)</h3>
+<table>
+  <thead><tr><th>Secret</th><th>Binding</th><th>Allowed host</th><th>TLS identity</th></tr></thead>
+  <tbody>
+    <tr><td><code>OPENROUTER_API_KEY</code></td><td>CLI flag: <code>headers=authorization@openrouter.ai</code></td><td><code>openrouter.ai</code></td><td>Required (protected secret ⇒ TLS interception for the LLM traffic)</td></tr>
+  </tbody>
+</table>
+<div class="callout">
+  <div class="ttl">Why the kagi token is not an msb protected secret anymore</div>
+  <p>The msb protected-secret route existed because the guest presented a Bearer token over the direct
+  <code>host.microsandbox.internal</code> path. With the stdio server reading its key from the host's environment, the guest holds no token at all — the direct path, the <code>--secret-conf</code> binding, and the URL rewrite all went away with it. TLS interception is no longer needed for kagi traffic.</p>
+</div>
+
+<!-- ===================== 6. PORTS ===================== -->
+<h2 id="ports"><span class="n">06</span>Ports and services</h2>
+
+<p>
+  Guest ports are <strong>fixed</strong> (each VM has its own network namespace, so they never collide). Only the
+  host-side published ports differ between projects, via <code>.eca-ports.edn</code> at the repo root.
+  The <code>focus</code> project's file matches the defaults exactly.
+</p>
+
+<pre><span class="c">;; focus/.eca-ports.edn</span>
+{<span class="k">:nrepl</span> 7889 <span class="k">:remontoire</span> 7888 <span class="k">:portal</span> 17777 <span class="k">:flowstorm</span> 7722}</pre>
+
+<table>
+  <thead><tr><th>Service</th><th>Guest port</th><th>Host port</th><th>Direction</th><th>Consumer</th></tr></thead>
+  <tbody>
+    <tr><td>nREPL (dev JVM)</td><td>7889</td><td>7889 <span class="pill">published</span></td><td>host → guest</td><td>CIDER, FlowStorm UI, brepl (via shadow forward)</td></tr>
+    <tr><td>remontoire (MCP)</td><td>7888</td><td>7888 <span class="pill">published</span></td><td>host → guest</td><td>ECA tools (host Desktop and sandbox via forward)</td></tr>
+    <tr><td>Portal (web UI)</td><td>7777</td><td>17777 <span class="pill">published</span></td><td>host → guest</td><td>browser (tap&gt; values)</td></tr>
+    <tr><td>FlowStorm runtime</td><td>— <span class="pill">outbound</span></td><td>7722</td><td>guest → host</td><td>guest runtime → host debugger UI websocket</td></tr>
+    <tr><td>redshift (local LLM)</td><td>8005</td><td>8005 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>redshift</code> provider</td></tr>
+    <tr><td>kiwix (MCP)</td><td>5556</td><td>5556 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA → kiwix MCP (socat preserves Host)</td></tr>
+    <tr><td>distill (MCP)</td><td>5557</td><td>5557 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA → distill MCP (supergateway)</td></tr>
+    <tr><td>kagi (MCP)</td><td>5555</td><td>5555 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA → kagi MCP (supergateway bridge)</td></tr>
+    <tr><td>paiton (local LLM)</td><td>8042</td><td>8042 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>paiton</code> provider — vLLM on the host</td></tr>
+  </tbody>
+</table>
+
+<h3>Why these groupings</h3>
+<ul>
+  <li><strong>Published dev ports</strong> (7889, 7888, 17777) are claimed <em>at create time</em> — startup fails
+      if a host port is taken, so each project gets its own <code>.eca-ports.edn</code> to run several sandboxes concurrently.</li>
+  <li><strong>Forwarded ports</strong> (8005, 8042, 5555, 5556, 5557) get socat listeners on guest loopback that preserve the
+      <code>Host: localhost</code> header (kiwix enforces DNS-rebinding protection; the LLM needs no auth). Keep the
+      <code>HOST_PORTS</code> list and the <code>allow@host:tcp:$p</code> rules in sync.</li>
+  <li><strong>Web fetching</strong> deliberately stays host-side, so distill's loopback SSRF guard stays default.</li>
+</ul>
+
+<!-- ===================== 7. DEV STACK ===================== -->
+<h2 id="devstack"><span class="n">07</span>Clojure dev stack in the image</h2>
+
+<p>
+  The sandbox image <code>eca-clojure:latest</code> is built from
+  <code>~/.local/share/eca-images/clojure/</code>. It is based on
+  <code>ghcr.io/editor-code-assistant/eca-sandbox-image:latest</code> and adds JDK&nbsp;21, the Clojure CLI,
+  socat, pre-warmed project deps, clj-surgeon (babashka + clj-kondo) and brepl.
+</p>
+
+<h3>7.1 The image (Dockerfile), in order</h3>
+<ol>
+  <li><strong>Base</strong> — <code>ghcr.io/editor-code-assistant/eca-sandbox-image:latest</code>.</li>
+  <li><strong>JDK 21 headless</strong> + rlwrap + socat (Apt). socat runs the host forwarder for the LLM/MCP services.</li>
+  <li><strong>Clojure CLI</strong> — official <code>linux-install.sh</code>.</li>
+  <li><strong>Pre-warm deps</strong> — the focus project's <code>deps.edn</code> is copied to <code>/tmp/prewarm</code> and resolved under three alias combos (<code>:test</code>, <code>:test:build</code>, plain), then removed. Drift is harmless — Clojure re-resolves stale entries.</li>
+  <li><strong>clj-surgeon</strong> — babashka <code>1.13.230</code> + clj-kondo <code>2026.10.26</code>, then a pinned commit of the clj-surgeon checkout (<code>838ff88</code>), installed to <code>/usr/local/bin/clj-surgeon</code>. <code>install-clj-kondo-admission</code> is required — every clj-kondo call goes through the admission gate; without it <code>:ls</code>/<code>:fix-declares!</code> refuse.</li>
+  <li><strong>brepl</strong> — version <code>2.8.0</code> single bb uberscript at <code>/usr/local/bin/brepl</code>.</li>
+  <li><strong>Smoke tests</strong> — <code>bb --version</code>, <code>clj-kondo --version</code>, <code>clj-surgeon :op :ls</code>, <code>brepl --version</code>, and a <code>brepl eca validate</code> contract check (unbalanced form → repaired output via <code>updatedInput</code>).</li>
+</ol>
+
+<h3>7.2 eca-msb — the launcher editors actually call</h3>
+<ul>
+  <li><strong>Image</strong> — <code>eca-clojure:latest</code> (override via <code>ECA_MSB_IMAGE</code>); <code>--pull never</code>.</li>
+  <li><strong>Resources</strong> — <code>-c 2 -m 4G</code> (the JVM + FlowStorm recording can be memory-hungry).</li>
+  <li><strong>Mounts</strong> — workspace at the same absolute path (no URI translation), config read-only, <code>~/.cache/eca-sandbox</code> (chat history), <code>~/.cache/eca-sandbox-m2</code> → <code>/root/.m2</code>, <code>~/.cache/eca-sandbox-gitlibs</code> → <code>/root/.gitlibs</code>. Persistent deps, deliberately not the host's live <code>~/.m2</code> (jars are executable code; concurrent resolution can corrupt the repo).</li>
+  <li><strong>Network</strong> — default-deny egress with an explicit allowlist (§9); <code>--net-strict=false</code> so host rules match on DNS/SNI instead of requiring TLS interception (interception would MITM every connection and break the JVM truststore).</li>
+  <li><strong>Ports</strong> — published dev ports at create time (7889/7888/17777); forwarded host ports 8005/8042/5555/5556/5557; outbound flowstorm port 7722 (or per-project overrides). <code>host</code> group rules carry the port rules; strict hostname checks are off, which is what makes the forwarded <code>Host: localhost</code> traffic pass.</li>
+  <li><strong>Config overlay</strong> — the copied overrides file is activated via <code>ECA_CONFIG={"extraConfigs":["/root/.eca-sandbox-overrides.json"]}</code> (merge priority 8).</li>
+</ul>
+
+<h3>7.3 eca-repl — the dev JVM, on demand</h3>
+<ul>
+  <li>Requires the sandbox running (<code>eca-&lt;project&gt;</code>); otherwise exits with guidance to start an ECA session first.</li>
+  <li>Reads host ports from <code>.eca-ports.edn</code> (defaults 7889/7888/17777).</li>
+  <li>Boots inside the guest via <code>msb exec -d</code> (runtime-owned, detached): a <code>-Sdeps</code> alias <code>:storm</code> over the project deps, swapping the compiler for <strong>ClojureStorm 1.12.5-1</strong> (matching the project's Clojure 1.12) plus flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire 0.10.0, Portal 0.69.2.</li>
+  <li>In the boot expression: nREPL on <code>0.0.0.0:7889</code> with <code>wrap-refactor</code>, remontoire on <code>0.0.0.0:7888</code>, Portal on <code>0.0.0.0:7777</code>, and <code>(add-tap portal/submit)</code> so <code>tap&gt;</code> values land in the web UI.</li>
+  <li>Writes the <strong>host</strong> nREPL port to <code>.nrepl-port</code> at the repo root so CIDER's auto-discovery finds the sandboxed REPL. Note: this clobbers any host REPL's <code>.nrepl-port</code> — last starter wins.</li>
+  <li>First run downloads deps into the persistent <code>~/.cache/eca-sandbox-m2</code> mount; alias combos resolve independently.</li>
+</ul>
+
+<h3>7.4 eca-flowstorm — the debugger UI, on the host</h3>
+<ul>
+  <li>Host-side: <code>clojure -Sforce -Sdeps '{:deps {com.github.flow-storm/flow-storm-dbg {:mvn/version "4.8.1"}}}' -X flow-storm.debugger.main/start-debugger :port $P_NREPL :ws-port $P_FLOWSTORM :debugger-host host.microsandbox.internal</code>.</li>
+  <li>Two connections: <strong>UI → guest nREPL</strong> via the published port (localhost:7889), and <strong>guest runtime → UI websocket</strong> via <code>host.microsandbox.internal:7722</code> (the <code>:debugger-host</code> value the UI tells the guest runtime to connect back to — must be resolvable inside the sandbox, hence the msb host name rather than <code>localhost</code>).</li>
+  <li>Host ports come from <code>.eca-ports.edn</code> (nrepl 7889, flowstorm 7722), so several project sandboxes can run alongside.</li>
+  <li>The GUI stays native on the host; nothing graphical runs in the VM.</li>
+</ul>
+
+<h3>7.5 Remontoire — the MCP eval path</h3>
+<ul>
+  <li><code>co.multiply/remontoire</code> 0.10.0 runs inside the guest dev JVM on port 7888 and is the MCP path for ECA (<code>http://localhost:7888/mcp</code>).</li>
+  <li>It is <em>an alternative</em> to brepl: brepl does bracket repair and is the shell/heredoc path; remontoire needs the dev JVM already running. Both connect to the same guest nREPL.</li>
+</ul>
+
+<!-- ===================== 8. SKILLS ===================== -->
+<h2 id="skills"><span class="n">08</span>Skills and pre/post hooks</h2>
+
+<p>The ECA config directory carries two skills (<code>~/.config/eca/skills/</code>), plus the per-project
+<strong>brepl hooks</strong> that wire bracket repair into the write tools.</p>
+
+<h3>8.1 brepl</h3>
+<ul>
+  <li><strong>What it is</strong> — bracket-fixing REPL client (v2.8.0). Writes/edits on Clojure files can be auto-repaired <em>before</em> writing, and evaluated after.</li>
+  <li><strong>In the sandbox</strong> — <code>/usr/local/bin/brepl</code> inside the image (bb uberscript, bb installed above); host copy in <code>~/.local/bin/brepl</code> for unsandboxed sessions.</li>
+  <li><strong>Hooks</strong> — projects may run <code>brepl eca install</code>, which installs pre/post-tool-call shell actions: <code>write_file</code>/<code>edit_file</code> on Clojure files are bracket-validated and auto-repaired before writing and evaluated in the running nREPL afterwards. Repair notes arrive as tool-result context — don't re-repair them.</li>
+  <li><strong>Port discovery</strong> — the dev JVM writes the host port to <code>.nrepl-port</code>; the guest shadow-forwards that number to guest 7889 so discovery works in both environments.</li>
+</ul>
+
+<h3>8.2 clj-surgeon</h3>
+<ul>
+  <li><strong>What it is</strong> — structural Clojure reads/refactors with the clj-surgeon CLI (babashka + clj-kondo, rewrite-clj). No MCP server exists; the CLI is the only route.</li>
+  <li><strong>Routing</strong> — native read + patch stays the default; clj-surgeon is for <code>:extract!</code>, <code>:rename-ns!</code>, <code>:fix-declares!</code>, <code>:ls-deps</code>/<code>:topo</code>/<code>:deps</code>, one known multi-form decision as a <code>:change!</code> transaction, and structural <code>:cat</code>/<code>:match-form</code>/<code>:xray</code> reads.</li>
+  <li><strong>Writes</strong> — one <code>:change!</code> with <code>:expect</code> cardinality guards + <code>:receipt-out</code>; a successful receipt is terminal read-back evidence. Undo only when hashes still match.</li>
+</ul>
+
+<!-- ===================== 9. NETWORK ===================== -->
+<h2 id="network"><span class="n">09</span>Network policy — default-deny</h2>
+
+<p>
+  Egress is denied by default (<code>--net-default-egress deny</code>). Ingress stays default-allow — that only matters
+  for the published dev ports anyway. The allowlist:
+</p>
+
+<table>
+  <thead><tr><th>Rule</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td><code>allow@dns</code></td><td>Gateway DNS resolution (everything else is hostname-matched via SNI/strict=false).</td></tr>
+    <tr><td><code>allow@host:tcp:8005</code> / <code>8042</code> / <code>5555</code> / <code>5556</code> / <code>5557</code></td><td>Forwarded redshift/paiton/kagi/kiwix/distill (socat forwarders on guest loopback).</td></tr>
+    <tr><td><code>allow@host:tcp:$P_FLOWSTORM</code> (7722)</td><td>Outbound: guest FlowStorm runtime → host debugger UI websocket.</td></tr>
+    <tr><td><code>allow@openrouter.ai:tcp:443</code></td><td>LLM provider (secret-injected).</td></tr>
+    <tr><td><code>allow@models.dev:tcp:443</code></td><td>ECA's model catalog.</td></tr>
+    <tr><td><code>allow@repo1.maven.org / repo.clojars.org / github.com / codeload.github.com / *.githubusercontent.com :443</code></td><td>Clojure dependency downloads (Maven + Clojars + gitlibs/github). Bypassed from TLS interception — JDK truststore doesn't know msb's CA, and those downloads carry no secrets.</td></tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <div class="ttl">--net-strict=false</div>
+  <p>Host rules are matched on DNS/SNI rather than requiring full TLS interception. Interception would MITM every connection and break the JVM truststore (ECA + Clojure). Trade-off: SNI-based matching is weaker than full request inspection.</p>
+</div>
+
+<h3>9.1 TLS interception</h3>
+<p>
+  Protected secrets (the openrouter token) <em>enable</em> TLS interception — msb installs its CA into the
+  guest system trust store, which ECA's native-image honors. The Clojure repositories are deliberately bypassed
+  from interception for the reasons above.
+</p>
+
+<!-- ===================== 10. LIVE STATE ===================== -->
+<h2 id="live"><span class="n">10</span>Live state — snapshot 2026-12-01</h2>
+
+<h3>Running sandboxes (msb list)</h3>
+<table>
+  <thead><tr><th>Sandbox</th><th>Image</th><th>Command</th><th>CPUs</th><th>Memory</th><th>Ports</th></tr></thead>
+  <tbody>
+    <tr><td><code>eca-drift</code></td><td><code>eca-clojure:latest</code></td><td><code>eca server</code></td><td>2/2</td><td>4 GiB / 4 GiB</td><td>7889 · 7888 · 17777 published</td></tr>
+    <tr><td><code>eca-eca-images</code></td><td><code>eca-clojure:latest</code></td><td><code>eca server</code></td><td>2/2</td><td>2 GiB / 2 GiB</td><td>—</td></tr>
+    <tr><td><code>eca-bin</code></td><td><code>eca-clojure:latest</code></td><td><code>eca server</code></td><td>2/2</td><td>2 GiB / 2 GiB</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="color:var(--muted); font-size:13px;"><code>eca-drift</code> maps to the <code>drift</code> project
+(<code>~/src/clojure/drift</code>). The <code>eca-eca-images</code> (the in-image test) and <code>eca-bin</code> sandboxes are helper
+sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
+
+<h3>Host services (listening on the host right now)</h3>
+<table>
+  <thead><tr><th>Port</th><th>Process</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td>5556</td><td><code>kiwix-mcp.service</code></td><td>kiwix MCP — stdio <code>openzim-mcp</code> behind supergateway; serves a ZIM archive (DNS-rebinding protected)</td></tr>
+    <tr><td>5555</td><td><code>kagi-mcp.service</code></td><td>kagi MCP — stdio <code>kagimcp</code> behind supergateway; token held host-side by the <code>kagi-mcp-bridge</code> shim</td></tr>
+    <tr><td>5557</td><td><code>distill-mcp.service</code></td><td>distill MCP — stdio <code>distill-mcp</code> behind supergateway, <code>--stateful --healthEndpoint /healthz</code></td></tr>
+    <tr><td>7889</td><td><code>libkrun</code>/<code>pasta</code></td><td><code>eca-drift</code> nREPL publish (host loopback)</td></tr>
+    <tr><td>7888</td><td><code>libkrun</code>/<code>pasta</code></td><td><code>eca-drift</code> remontoire publish (host loopback)</td></tr>
+    <tr><td>17777</td><td><code>libkrun</code>/<code>pasta</code></td><td><code>eca-drift</code> Portal publish (host loopback)</td></tr>
+    <tr><td>7778</td><td><code>eca server</code> (pid 1885723)</td><td>Host (Desktop) ECA server — remote UI, per host config</td></tr>
+    <tr><td>8042</td><td><code>pasta</code></td><td>vLLM (inkling-2-mini) on the host — <code>curl :8042/v1/models</code> verified from inside a sandbox</td></tr>
+  </tbody>
+</table>
+
+<h3>MCP bridges — systemd</h3>
+<p>
+  Three per-unit systemd user services bridge stdio MCP servers to streamable HTTP on loopback, so host Desktop
+  sessions and sandboxed sessions (via the socat forward and <code>allow@host:tcp:5555/5556/5557</code>) share one
+  instance each:
+</p>
+<ul>
+  <li><code>~/.config/systemd/user/kagi-mcp.service</code> → <code>~/.local/bin/kagi-mcp-bridge</code> shim, bridging stdio
+      <code>kagimcp</code> to 127.0.0.1:5555. The shim sources the host-only secrets file on the host and exports the
+      token as <code>KAGI_API_KEY</code> — the env var <code>kagimcp</code> reads in stdio mode.</li>
+  <li><code>~/.config/systemd/user/kiwix-mcp.service</code> — <code>npx -y supergateway@4.3.0 --stdio &quot;openzim-mcp /mnt/.../kiwix&quot;</code>, stdio <code>openzim-mcp</code> to 127.0.0.1:5556. No secrets involved.</li>
+  <li><code>~/.config/systemd/user/distill-mcp.service</code> — <code>npx -y supergateway@4.3.0 --stdio ~/.local/bin/distill-mcp</code> to 127.0.0.1:5557. The SSRF guard stays at its default —
+      <code>DISTILL_ALLOW_PRIVATE_HOSTS</code> must NOT be set.</li>
+</ul>
+<p>
+  All three share the same shape: <code>--host 127.0.0.1</code> (supergateway defaults to every interface),
+  <code>--stateful</code>, <code>--healthEndpoint /healthz</code>; <code>Restart=on-failure</code>; the stdio tool is kept
+  on the host only — guests speak MCP over HTTP to the loopback endpoint.
+</p>
+
+<!-- ===================== 11. CAVEATS ===================== -->
+<h2 id="caveats"><span class="n">11</span>Observations and caveats — as written</h2>
+
+<div class="callout danger">
+  <div class="ttl">① remote password is the literal placeholder</div>
+  <p><code>config.json</code> sets <code>remote.password</code> to <code>something</code>. Any host-side session
+  that binds the remote UI should be given a real password — and the port is only reachable on loopback by default,
+  keeping this low-risk for now.</p>
+</div>
+
+<div class="callout">
+  <div class="ttl">② defaultModel carries a prefix the paiton provider doesn't serve</div>
+  <p><code>defaultModel</code> is <code>paiton/qwen/inkling-2-mini</code>, but the <code>paiton</code> provider declares only
+  <code>inkling-2-mini</code> (and the openrouter provider's only declared model is <code>qwen/qwen4-max</code>). Rechecked
+  2026-12-01: <code>curl http://localhost:8042/v1/models</code> returns exactly one model —
+  <code>inkling-2-mini</code> (vLLM, max_model_len 1,048,576) — so the <code>qwen/</code> prefix in the
+  default matches no served id. Not fixed here; the config is the user's to own.</p>
+</div>
+
+<div class="callout ok">
+  <div class="ttl">③ paiton (:8042) — resolved</div>
+  <p><code>paiton</code> is now included in <code>HOST_PORTS</code> alongside the other forwarded services. The wrapper starts a socat forwarder on guest localhost:8042 and allows the host rule, so a sandboxed session reaches vLLM (inkling-2-mini) at <code>http://localhost:8042/v1</code>. Verified end-to-end on 2026-12-01: <code>curl http://127.0.0.1:8042/v1/models</code> inside a scratch sandbox returned the model list. The redshift service on the host (port 8005) is currently not running — the forwarder is in place whenever it is.</p>
+</div>
+
+<div class="callout">
+  <div class="ttl">④ brepl hook repair is per-project</div>
+  <p><code>brepl eca install</code> must be run inside each project; a fresh project gets none. Also, the hooks write
+  via tools that <em>duplicate</em> file edits (the hook can rewrite the file) — the repair notes arrive as context and
+  should be respected, not re-repaired.</p>
+</div>
+
+<div class="callout">
+  <div class="ttl">⑤ .nrepl-port clobbering</div>
+  <p><code>eca-repl</code> overwrites <code>.nrepl-port</code> at the repo root — last starter wins, and any host
+  REPL started in the same directory is silently replaced.</p>
+</div>
+
+<div class="callout ok">
+  <div class="ttl">What's NOT in this document</div>
+  <p>Secret values, the xi config (a separate local-LLM tool reachable <em>through the same services</em> — same
+  MCP ports, same redshift-style local model), and the drift project's own dev stack. Those are intentionally
+  omitted from this file.</p>
+</div>
+
+<!-- ===================== 12. CANDID BREAKDOWN ===================== -->
+<h2 id="breakdown"><span class="n">12</span>A candid breakdown — improvements not yet done</h2>
+
+<p>
+  Items the 2026-12-01 review surfaced that are <strong>not already listed above</strong>. None of these was fixed or
+  implemented in this session; each is a posture or hygiene change, not a bug fix. The candid breakdown is a
+  review, not a checklist — nothing here is required to be true of the described setup.
+</p>
+
+<div class="grid cols-2">
+  <div class="card">
+    <span class="tag sbx">by design, not finished</span>
+    <h3>Image pre-warms one project's deps</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      The sandbox image <code>COPY deps.edn</code>'s one project's dependencies (<code>focus</code>) and warms the
+      <code>:test</code> / <code>:test:build</code> basis paths before the image is sealed. Other projects re-download on
+      first run inside the guest. A project-agnostic image would drop the project <code>deps.edn</code> and warm the Clojure
+      CLI baseline instead; per-project pre-warms are the other option (one image per project).
+    </p>
+  </div>
+  <div class="card">
+    <span class="tag sbx">stale config</span>
+    <h3>xi still sends Bearer headers</h3>
+    <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
+      <code>~/.config/xi/mcp.edn</code> points <code>:kiwix</code> and <code>:kagi</code> at the shared bridges
+      (<code>localhost:5556</code> / <code>localhost:5555</code>) with <code>Authorization: Bearer</code> headers via
+      <code>ext-config "render"</code> / <code>"kagi"</code>. The bridges serve without auth — the token is read host-side
+      by the <code>kagi-mcp-bridge</code> shim — so the headers are now ignored and could be dropped when xi is next
+      touched. The plaintext openrouter key in <code>~/.config/xi/config.edn</code> never enters any config this page
+      shows; it is xi's own config, intentionally omitted here.
+    </p>
+  </div>
+</div>
+
+<div class="callout">
+  <div class="ttl">Not re-listed</div>
+  <p>The remaining candid-breakdown points are the ones already in §11 — the remote-password placeholder (①), the
+  <code>defaultModel</code> prefix mismatch (②), the per-project <code>brepl eca install</code> hooks and the
+  brepl-hook edit duplication (④), and the <code>.nrepl-port</code> clobber (⑤) — plus the two already-fixed items
+  (the <code>paiton</code> port now in <code>HOST_PORTS</code>, ③). Duplicate coverage would add noise without
+  adding information.</p>
+</div>
+
+<footer class="pagefoot">
+  <span>ECA setup — paiton</span>
+  <span>Snapshot 2026-12-01</span>
+  <span>Config: ~/.config/eca/config.json</span>
+  <span>Wrapper: ~/.local/bin/eca-msb</span>
+  <span>This page is a read-only description, not a spec or a checklist.</span>
+</footer>
+
+</div>
+</body>
+</html>

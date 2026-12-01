@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# eca-repl — start the dev JVM inside the running ECA microsandbox.
+#
+# One JVM serves all dev tools (guest ports are fixed; every VM has its own
+# network namespace, so they never clash between projects):
+#   nREPL      0.0.0.0:7889  — CIDER / FlowStorm UI; includes refactor-nrepl
+#                             middleware for clj-refactor
+#   remontoire 0.0.0.0:7888  — MCP for ECA; /probe for health checks
+#   Portal     0.0.0.0:7777  — web UI, tap> lands here
+#   FlowStorm runtime (flow-storm-inst + ClojureStorm compiler): connects out
+#              to the host UI's websocket when you run eca-flowstorm.
+#
+# HOST-side published ports are per-project: the wrapper reads .eca-ports.edn
+# from the repo root (see eca-msb). This script writes the host nREPL port to
+# .nrepl-port so CIDER's connection auto-discovery finds the sandboxed REPL.
+# NOTE: that clobbers any host REPL's .nrepl-port — last starter wins.
+#
+# The compiler is swapped for ClojureStorm (1.12 line, matching the project's
+# Clojure 1.12) via a -Sdeps alias, so the project's deps.edn stays untouched.
+# First run downloads deps into the persistent ~/.cache/eca-sandbox-m2 mount.
+#
+# Usage: eca-repl [project-dir]   (default: git root of $PWD)
+# Stop:  msb jobs <sandbox> / msb kill <sandbox> --job <job>, or just end the
+#        ECA session — the JVM dies with the sandbox.
+set -euo pipefail
+
+DIR="${1:-$PWD}"
+ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
+NAME="eca-$(basename "$ROOT")"
+
+if ! msb status "$NAME" 2>/dev/null | grep -qi running; then
+	echo "eca-repl: sandbox '$NAME' is not running — start an ECA session first (M-x eca)" >&2
+	exit 1
+fi
+
+# Host-side published ports (must match what eca-msb published for this repo).
+port_of() {
+	local v=""
+	if [ -r "$ROOT/.eca-ports.edn" ]; then
+		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
+	fi
+	printf '%s' "${v:-$2}"
+}
+P_NREPL=$(port_of nrepl 7889)
+P_REMONTOIRE=$(port_of remontoire 7888)
+P_PORTAL=$(port_of portal 17777)
+
+DEPS='{:aliases
+ {:storm
+  {:classpath-overrides {org.clojure/clojure nil}
+   :extra-deps {com.github.flow-storm/clojure {:mvn/version "1.12.5-1"}
+                com.github.flow-storm/flow-storm-inst {:mvn/version "4.8.1"}
+                nrepl/nrepl {:mvn/version "1.8.0"}
+                refactor-nrepl/refactor-nrepl {:mvn/version "3.16.0"}
+                co.multiply/remontoire {:mvn/version "0.10.0"}
+                djblue/portal {:mvn/version "0.69.2"}}}}}'
+
+BOOT='(require (quote [nrepl.server :as nrepl])
+               (quote [refactor-nrepl.middleware :as refactor])
+               (quote [co.multiply.remontoire :as remontoire])
+               (quote [portal.api :as portal]))
+       (nrepl/start-server :bind "0.0.0.0" :port 7889
+                           :handler (nrepl/default-handler
+                                      (var refactor/wrap-refactor)))
+       (remontoire/init! {:bind "0.0.0.0"
+                          :describe "sandboxed dev JVM (ECA microsandbox)"})
+       (portal/open {:host "0.0.0.0" :port 7777 :launcher false})
+       (add-tap portal/submit)
+       (println :dev-jvm-ready)
+       @(promise)'
+
+# -d: runtime-owned detached job; it keeps running after this script exits
+# and dies with the sandbox.
+msb exec -d "$NAME" -w "$ROOT" -- \
+	clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
+
+# CIDER auto-discovery: point .nrepl-port at the HOST published port.
+printf '%s\n' "$P_NREPL" > "$ROOT/.nrepl-port"
+
+cat <<EOF
+Dev JVM starting in sandbox '$NAME' (first run downloads dependencies).
+Check progress:  msb jobs $NAME   /   msb attach $NAME --job <id> --read-only
+Once ready:
+  CIDER:      M-x cider-connect-clj  host localhost  port $P_NREPL
+              (.nrepl-port written — cider-connect auto-discovery works)
+  Portal:     http://localhost:$P_PORTAL  (tap> values land here)
+  Remontoire: ECA connects automatically (guest localhost:7888/mcp;
+              host Desktop: http://localhost:$P_REMONTOIRE/mcp)
+  FlowStorm:  run eca-flowstorm on the host
+EOF

@@ -1,0 +1,19 @@
+[Unit]
+Description=kagi MCP bridge (stdio -> streamable HTTP on 127.0.0.1:5555)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The kagimcp API token lives host-side only: the shim sources the host-only
+# ECA secrets file and exports KAGI_API_KEY before exec'ing supergateway, so
+# the sandbox and the guest never see any token.
+Environment="PATH=/home/mj/.local/share/mise/installs/node/latest/bin:/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+ExecStart=/home/mj/.local/bin/kagi-mcp-bridge
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# eca-msb — run `eca server` inside a microsandbox microVM.
+#
+# Sandboxing pattern (https://eca.dev/config/sandboxing/): the editor spawns
+# this wrapper instead of `eca`, and the JSON-RPC stdio between editor and
+# server flows through the sandbox transparently. Sandboxing the server
+# process sandboxes ECA's whole tool surface: shell commands, file edits,
+# MCP stdio servers, hooks and plugins all run inside the VM.
+#
+# Two-stage launch: `msb create` boots an idle sandbox, then `msb exec
+# --stream` runs the server with byte-faithful live stdin/stdout streaming.
+# Do NOT use `msb run` here: with non-TTY stdio it buffers guest output
+# until the command exits, so the editor never sees the initialize reply
+# and hangs (verified on msb 0.8.2). `exec --stream` has no PTY, hence no
+# echo or CRLF translation to corrupt the Content-Length framing.
+#
+# Editor setup (example for Emacs):
+#   (setq eca-custom-command '("/home/mj/.local/bin/eca-msb" "server"))
+#   (setq eca-send-process-id nil)  ; host PID doesn't exist in the VM's
+#                                   ; PID namespace; the server's liveness
+#                                   ; watchdog would exit immediately
+#
+# Requires msb with `exec --stream` (0.8.x).
+#
+# The default image is built from ~/.local/share/eca-images/clojure/Dockerfile
+# (ECA sandbox image + JDK 21 + Clojure CLI + socat + pre-warmed project deps).
+# Deps persist across sessions via the m2/gitlibs mounts below, so rebuilding
+# after deps.edn changes is optional (just re-seeds the cache):
+#   cp ~/src/focus/deps.edn ~/.local/share/eca-images/clojure/
+#   docker build -t eca-clojure:latest ~/.local/share/eca-images/clojure
+#   docker save eca-clojure:latest | msb load -t eca-clojure:latest
+set -euo pipefail
+
+# Resolve the repo root from this script's own real path (the live command
+# is a symlink into the eca-setup repo), so the mounts and the overrides
+# copy follow the repo regardless of how the editor invokes the wrapper.
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do SOURCE="$(readlink "$SOURCE")"; done
+REPO="$(cd "$(dirname "$SOURCE")/.." && pwd)"
+CONFIG_ROOT="$REPO/eca-config"
+OVERRIDES="$REPO/images/eca-sandbox-overrides.json"
+
+# Image override for non-Clojure projects, e.g.
+#   ECA_MSB_IMAGE=ghcr.io/editor-code-assistant/eca-sandbox-image:latest
+IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
+
+# Host services the sandboxed server must reach (LLM API + MCP servers).
+# FORWARDED ports get a guest-loopback listener (socat) so ECA's config can
+# keep http://localhost:PORT URLs: kiwix enforces DNS-rebinding protection
+# (Host: localhost only). The forward preserves the Host header.
+# 8005 = redshift (LLM API, not currently running on the host).
+# 8042 = paiton (vLLM, local LLM — inkling-2-mini).
+# 5555 = kagi (MCP, stdio kagimcp behind the host-side supergateway bridge).
+# 5556 = kiwix (MCP, openzim-mcp behind the host-side supergateway bridge).
+# 5557 = distill (web->markdown MCP, supergateway bridge on the host).
+# Web fetching deliberately stays HOST-side: the guest's default-deny
+# egress would need a wildcard HTTPS hole to fetch arbitrary pages.
+HOST_PORTS="8005 8042 5555 5556 5557"
+
+# Host-only credentials for msb protected secrets. msb reads them at sandbox
+# start and puts only PLACEHOLDERS ($MSB_*) in the guest env; the real values
+# are substituted host-side, and only into the Authorization header of
+# traffic to the allowed hosts. The mounted config contains no secrets:
+# - Host sessions (Desktop/Emacs) resolve config.json's ${cmd:...} against
+#   this file directly — no env vars or re-login needed.
+# - In the guest that file doesn't exist, so the wrapper copies
+#   eca-sandbox-overrides.json into the VM and activates it via ECA_CONFIG's
+#   extraConfigs (merge priority 8, above the global file). It replaces the
+#   credentials with ${env:...} references, which resolve to the msb
+#   placeholders inside the guest.
+# The kagi MCP token is NOT a protected msb secret anymore: kagimcp reads its
+# key from the host-side environment (via the kagi-mcp-bridge shim), so the
+# guest never sees any token.
+SECRETS_FILE="$HOME/.config/eca-secrets.env"
+if [ ! -r "$SECRETS_FILE" ]; then
+	echo "eca-msb: missing $SECRETS_FILE (host credentials for msb --secret)" >&2
+	exit 1
+fi
+set -a; . "$SECRETS_FILE"; set +a
+
+# Explicit network allowlist (default deny). The `host` group rules are
+# built from HOST_PORTS so the forwarders and the policy stay in sync.
+# Group/IP rules are not subject to strict hostname checks, which matters
+# because the forwarded MCP traffic carries Host: localhost headers.
+# Egress-only deny: --net-default would also deny INGRESS, breaking the
+# published dev ports (host->guest). Ingress stays at its default (allow),
+# which only matters for published ports anyway.
+NET_ARGS=(--net-default-egress deny --net-rule "allow@dns")
+for p in $HOST_PORTS; do
+	NET_ARGS+=(--net-rule "allow@host:tcp:$p")
+done
+# FlowStorm: the guest runtime connects OUT to the debugger UI's websocket
+# server on the host. The UI itself runs natively on the host (eca-flowstorm)
+# and reaches the guest nREPL via the published port. Port comes from the
+# per-project file below (default 7722).
+
+# Editors may start the server from a project SUBdirectory (Emacs uses the
+# current buffer's default-directory). Mount the project root so the whole
+# workspace is visible in the guest at the same absolute path.
+ROOT="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$PWD")"
+# One sandbox per project root. A second session on the same project would
+# replace the first one's sandbox (--replace); use distinct projects or
+# extend the naming scheme if you need parallel sessions.
+NAME="eca-$(basename "$ROOT")"
+
+# Per-project HOST ports: .eca-ports.edn at the repo root, e.g.
+#   {:nrepl 8889 :remontoire 8888 :portal 18777 :flowstorm 8722}
+# Guest ports are FIXED (7889/7888/7777) — each VM has its own network
+# namespace, so only the host-side published ports need to differ between
+# concurrent project sandboxes. Defaults below match the focus project.
+port_of() {
+	local v=""
+	if [ -r "$ROOT/.eca-ports.edn" ]; then
+		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
+	fi
+	printf '%s' "${v:-$2}"
+}
+P_NREPL=$(port_of nrepl 7889)
+P_REMONTOIRE=$(port_of remontoire 7888)
+P_PORTAL=$(port_of portal 17777)
+P_FLOWSTORM=$(port_of flowstorm 7722)
+NET_ARGS+=(--net-rule "allow@host:tcp:$P_FLOWSTORM")
+
+# Dev-tool ports published to HOST LOOPBACK (host:guest), claimed at create
+# time (startup fails if a host port is taken — give each project its own
+# .eca-ports.edn to run several sandboxes concurrently):
+#   nREPL      — CIDER from host Emacs, FlowStorm UI
+#   remontoire — MCP for ECA (guest-direct AND host Desktop via publish)
+#   Portal     — web UI in a host browser (host 7777 is ECA's own remote UI)
+# The dev JVM itself is started on demand by eca-repl, not by this wrapper.
+DEV_PORT_ARGS=(-p "$P_NREPL:7889" -p "$P_REMONTOIRE:7888" -p "$P_PORTAL:7777")
+# HTTPS allowlist: LLM provider, ECA's model catalog, Clojure deps (Maven
+# Central, Clojars, gitlibs via GitHub). --net-strict=false matches hostname
+# rules on DNS/SNI instead of requiring TLS interception — interception
+# would MITM every connection and break the JVM truststore (ECA + Clojure).
+# Trade-off: SNI-based matching is weaker than full request inspection.
+NET_ARGS+=(
+	--net-strict=false
+	--net-rule "allow@openrouter.ai:tcp:443"
+	--net-rule "allow@models.dev:tcp:443"
+	--net-rule "allow@repo1.maven.org:tcp:443"
+	--net-rule "allow@repo.clojars.org:tcp:443"
+	--net-rule "allow@github.com:tcp:443"
+	--net-rule "allow@codeload.github.com:tcp:443"
+	--net-rule "allow@*.githubusercontent.com:tcp:443"
+)
+
+# Always tear the sandbox down when the server session ends (stdin EOF,
+# eca exit, or the editor killing this wrapper), so VMs don't accumulate.
+cleanup() {
+	msb stop "$NAME" >/dev/null 2>&1 || true
+	msb rm "$NAME" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+# Boot an idle sandbox (create does not run the image command). --replace
+# discards any leftover sandbox from a crashed previous session.
+#
+# Protected secrets: declaring them enables TLS interception (msb installs
+# its CA into the guest system trust store, which eca's native-image uses).
+# The Clojure repos are BYPASSED from interception: the JDK has its own
+# truststore that doesn't know msb's CA, and downloads carry no secrets.
+msb create --quiet \
+	--name "$NAME" --replace \
+	--pull never \
+	"${NET_ARGS[@]}" \
+	--secret 'OPENROUTER_API_KEY:headers=authorization@openrouter.ai' \
+	--tls-bypass repo1.maven.org \
+	--tls-bypass repo.clojars.org \
+	--tls-bypass github.com \
+	--tls-bypass codeload.github.com \
+	--tls-bypass '*.githubusercontent.com' \
+	--copy "$OVERRIDES:/root/.eca-sandbox-overrides.json" \
+	"${DEV_PORT_ARGS[@]}" \
+	-c 2 -m 4G \
+	-v "$ROOT:$ROOT" -w "$ROOT" \
+	-v "$CONFIG_ROOT:/root/.config/eca:ro" \
+	-v "$HOME/.cache/eca-sandbox:/root/.cache/eca" \
+	-v "$HOME/.cache/eca-sandbox-m2:/root/.m2" \
+	-v "$HOME/.cache/eca-sandbox-gitlibs:/root/.gitlibs" \
+	"$IMAGE"
+
+# Run the server with live bidirectional stdio. "$@" carries the editor's
+# args (usually just "server") into the guest script via sh -c's argv.
+# ECA_CONFIG activates the copied credential overrides via extraConfigs
+# (merged last, above the global config). The overrides also disable ECA's
+# remote UI in the guest: it binds 7777 at initialize (Portal's guest port,
+# see eca-repl) and is unreachable from outside anyway (not published).
+# Tool approval — trust mode plus
+# ask rules for destructive shell/git patterns — comes from the global
+# config's toolCall.approval and applies here unchanged.
+msb exec --quiet --stream "$NAME" \
+	-e 'ECA_CONFIG={"extraConfigs":["/root/.eca-sandbox-overrides.json"]}' \
+	-- sh -c '
+	pids=""
+	for p in '"$HOST_PORTS"'; do
+		socat TCP-LISTEN:"$p",bind=127.0.0.1,fork,reuseaddr \
+		      TCP:host.microsandbox.internal:"$p" >/dev/null 2>&1 &
+		pids="$pids $!"
+	done
+	# brepl shadow forward: brepl resolves the nREPL port from .nrepl-port,
+	# which eca-repl writes with the HOST port (for CIDER) — and that file
+	# takes precedence over BREPL_PORT. The guest nREPL listens on fixed
+	# 7889, so also listen on the host-port number and forward to it.
+	# Skipped when both are equal (e.g. focus).
+	if [ '"$P_NREPL"' != 7889 ]; then
+		socat TCP-LISTEN:'"$P_NREPL"',bind=127.0.0.1,fork,reuseaddr \
+		      TCP:127.0.0.1:7889 >/dev/null 2>&1 &
+		pids="$pids $!"
+	fi
+	eca "$@"
+	rc=$?
+	kill $pids 2>/dev/null
+	exit $rc
+' eca "$@"
+
+# Flag notes:
+# --quiet            No progress output on stdout — it is the JSON-RPC
+#                    channel. --stream implies no PTY.
+# --pull never       The default image is local (msb load); never hit a
+#                    registry. Drop this if you use a remote ECA_MSB_IMAGE.
+# -c 2 -m 4G         2 vCPUs / 4G RAM — the JVM-backed Clojure toolchain plus
+#                    an on-demand dev JVM (eca-repl) with FlowStorm recording
+#                    can be memory-hungry.
+# -v "$ROOT:$ROOT"   Mount the workspace at the SAME absolute path so the
+#                    file URIs the editor sends need no translation.
+# -w "$ROOT"         Start the server at the project root.
+# config mount       Global ECA config (repo copy), read-only (:ro) so sandboxed code
+#                    can't tamper with it — the same dir is read by
+#                    unsandboxed sessions (ECA Desktop), where injected
+#                    hooks/MCP servers would run on the host. Read by the
+#                    server as /root/.config/eca.
+#                    NOTE: ${cmd:...} interpolation resolves INSIDE the VM,
+#                    where host secret managers don't exist. Credentials use
+#                    ${env:...} + msb protected secrets instead (see above).
+# cache mount        Persist chat history/DB/logins across sessions in a
+#                    dedicated host dir (kept separate from host ECA's
+#                    ~/.cache/eca so the two don't mix state).
+# m2/gitlibs mounts  Persist Clojure dependency downloads across sessions.
+#                    Deliberately NOT the host's live ~/.m2/~/.gitlibs:
+#                    jars are executable code the host JVM loads, so a
+#                    read-write share would let sandboxed code tamper with
+#                    host builds (and concurrent resolution can corrupt
+#                    the repo). Seeded once from the image's baked-in
+#                    prewarm; drift is harmless, Clojure re-resolves.
+# network policy     Explicit allowlist, default-deny EGRESS (see NET_ARGS):
+#                    gateway DNS, the host group on HOST_PORTS +
+#                    FlowStorm's 7722, and HTTPS to the
+#                    LLM provider / model catalog / Clojure repos. Everything
+#                    else outbound is denied. Ingress stays default-allow so
+#                    the published dev ports work (only published ports are
+#                    reachable from outside at all). Add domains/ports to
+#                    NET_ARGS when the agent needs them.
+# guest command      Start one socat forwarder per HOST_PORTS entry on guest
+#                    loopback (output redirected so it can't hold the stdio
+#                    pipes open), plus the brepl nREPL shadow forward
+#                    (P_NREPL -> 7889, see above), run eca in the foreground,
+#                    then kill the forwarders and propagate eca's exit code.
+#                    Requires sh + socat in the image; eca-clojure has both.
+#                    Everything after `--` is the guest command, not msb
+#                    flags.

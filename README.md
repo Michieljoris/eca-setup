@@ -1,0 +1,44 @@
+# ECA setup — versioned source of truth
+
+Single git repo for the paiton ECA setup: the launcher, the host-side MCP
+bridges, the sandbox image definition, the global config, the agents/skills,
+and the documentation.
+
+## Layout
+
+- `eca-config/` — the global ECA config directory (mounted read-only into the
+  guest at `/root/.config/eca`; `config.json` holds `${cmd:...}` snippets and
+  no secret values — credentials live in `~/.config/eca-secrets.env`, which is
+  never tracked here).
+- `bin/` — the host-side scripts: `eca-msb` (the launcher the editor calls),
+  `kagi-mcp-bridge` (host-side kagi shim), `eca-repl` (guest dev JVM),
+  `eca-flowstorm` (host debug UI).
+- `systemd/` — the three bridge units (`kagi`, `kiwix`, `distill`), each
+  bridging a stdio MCP server to streamable HTTP on 127.0.0.1:5555/5556/5557.
+- `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image) and
+  `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
+- `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
+- `.env.example` — the shape of the host-only secrets file. **Values never
+  live here.**
+
+## How it stays in sync with the live system
+
+Everything is symlinked from the live path to the repo (e.g.
+`~/.local/bin/eca-msb` → `bin/eca-msb`; the guest mounts the repo's
+`eca-config/` directory directly). Edits go to the repo, never to a stray
+copy elsewhere. `./scripts/check.sh` verifies the repo is coherent.
+
+## Never commit
+
+- `~/.config/eca-secrets.env` — the host-only credentials file.
+- Anything matching `*.env` / `*.key` in this repo (enforced by `.gitignore`).
+- `~/.config/xi/**` — the xi tool's own config (plaintext openrouter key).
+- `.nrepl-port` / `.eca-ports.edn` — project-local runtime files.
+
+## Source control hygiene
+
+- Commit after each deliberate change to the setup; no stray temp files.
+- `./scripts/check.sh` before committing (and whenever the wrapper, units, or
+  image change).
+- Keep `eca-setup-paiton.html` and `eca-setup-paiton-agents.md` (in `eca-config/`)
+  in sync with the setup.

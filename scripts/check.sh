@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# check.sh — standalone verification for the ECA setup repo.
+# Fails loudly on anything unhealthy; run from anywhere.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+echo "==> repo: $REPO"
+
+echo "==> config.json parses"
+python3 -m json.tool "$REPO/eca-config/config.json" > /dev/null
+echo "  ok"
+
+echo "==> overrides parse"
+python3 -m json.tool "$REPO/images/eca-sandbox-overrides.json" > /dev/null
+echo "  ok"
+
+echo "==> no credential values in the tracked config"
+if grep -E 'sk-[A-Za-z0-9]|Bearer[[:space:]]' "$REPO/eca-config/config.json" > /dev/null; then
+	echo "check: suspicious credential-looking content in config.json" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "==> the secrets example has no values"
+if grep -v -E '^\s*#|^\s*$' "$REPO/.env.example" | grep -vE '^[A-Z0-9_]+=$' > /dev/null; then
+	echo "check: .env.example contains a value — must be empty" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "==> systemd units verify"
+systemd-analyze verify "$REPO/systemd/kagi-mcp.service" "$REPO/systemd/kiwix-mcp.service" "$REPO/systemd/distill-mcp.service"
+echo "  ok"
+
+echo "==> wrapper scripts syntax"
+for f in "$REPO/bin/eca-msb" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm"; do
+	bash -n "$f"
+done
+echo "  ok"
+
+echo "==> live paths resolve (symlinks)"
+for l in \
+	"$HOME/.config/eca" \
+	"$HOME/.local/bin/eca-msb" \
+	"$HOME/.local/bin/kagi-mcp-bridge" \
+	"$HOME/.local/bin/eca-repl" \
+	"$HOME/.local/bin/eca-flowstorm" \
+	"$HOME/.config/systemd/user/kagi-mcp.service" \
+	"$HOME/.config/systemd/user/kiwix-mcp.service" \
+	"$HOME/.config/systemd/user/distill-mcp.service" \
+	"$HOME/.local/share/eca-images/clojure/Dockerfile" \
+	"$HOME/.local/share/eca-images/eca-sandbox-overrides.json"; do
+	if [ ! -e "$l" ]; then
+		echo "check: missing live path: $l" >&2
+		exit 1
+	fi
+done
+echo "  ok"
+
+echo "==> no secrets/env files reachable in the repo"
+if find "$REPO" -name "*.env" ! -name ".env.example" -not -path "*/.git/*" | grep . > /dev/null; then
+	echo "check: found .env files in the repo" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "check: OK"

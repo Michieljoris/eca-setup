@@ -1,0 +1,10 @@
+# Secrets — never track (see README.md). .env.example IS tracked.
+.env
+*.env
+!.env.example
+*.key
+secrets.env
+.nrepl-port
+.eca-ports.edn
+node_modules/
+.DS_Store

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# eca-flowstorm — run the FlowStorm debugger UI on the HOST, debugging the
+# dev JVM inside the ECA microsandbox of the current project.
+#
+# Two connections:
+#   UI -> guest nREPL:        localhost:<nrepl port> (msb published port)
+#   guest runtime -> UI ws:   host.microsandbox.internal:<flowstorm port> —
+#     the :debugger-host value below is what the UI tells the guest runtime
+#     to connect back to; it must be resolvable INSIDE the sandbox, hence
+#     the msb host name rather than localhost. The wrapper allows that port.
+#
+# Host ports come from .eca-ports.edn at the repo root (same file eca-msb
+# and eca-repl read), so several project sandboxes + UIs can run at once.
+#
+# Prereq: an ECA session is running and eca-repl has started the dev JVM.
+# The GUI is native on your desktop; nothing graphical runs in the VM.
+#
+# Usage: eca-flowstorm [project-dir]   (default: git root of $PWD)
+set -euo pipefail
+
+DIR="${1:-$PWD}"
+ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
+
+port_of() {
+	local v=""
+	if [ -r "$ROOT/.eca-ports.edn" ]; then
+		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
+	fi
+	printf '%s' "${v:-$2}"
+}
+P_NREPL=$(port_of nrepl 7889)
+P_FLOWSTORM=$(port_of flowstorm 7722)
+
+exec clojure -Sforce \
+	-Sdeps '{:deps {com.github.flow-storm/flow-storm-dbg {:mvn/version "4.8.1"}}}' \
+	-X flow-storm.debugger.main/start-debugger \
+	:port "$P_NREPL" \
+	:ws-port "$P_FLOWSTORM" \
+	:debugger-host '"host.microsandbox.internal"'

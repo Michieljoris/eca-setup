@@ -1,0 +1,10 @@
+{
+  "remote": {
+    "enabled": false
+  },
+  "providers": {
+    "openrouter": {
+      "key": "${env:OPENROUTER_API_KEY}"
+    }
+  }
+}
