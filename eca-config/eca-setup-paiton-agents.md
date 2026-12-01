@@ -25,8 +25,9 @@ default-deny network policy.
   secrets file, exports `KAGI_API_KEY`, and execs supergateway in front of
   stdio `kagimcp`.
 - `~/.local/bin/eca-repl`, `~/.local/bin/eca-flowstorm` (symlinks) — guest dev JVM / host debug UI.
-- `~/.local/share/eca-images/clojure/Dockerfile` (symlink) — the
-  `eca-clojure:latest` image (focus-specific deps live next to it).
+- `images/clojure/Dockerfile` + `images/clojure/eca-dev-jvm.edn` — the
+  `eca-clojure:latest` image (built by `scripts/build-image.sh`; the focus
+  `deps.edn` that pre-warms the project is not tracked and is copied in at build time).
 - `~/.local/share/eca-images/eca-sandbox-overrides.json` (symlink) — guest config
   override (`${env:...}` refs, remote UI disabled).
 - `~/.config/eca/agents/my-code.md`, `~/.config/eca/skills/{brepl,clj-surgeon}`
@@ -73,8 +74,8 @@ default-deny network policy.
 1. `defaultModel` — resolved 2026-12-02: `paiton/inkling-2-mini`, matching the declared
    and served id (was `paiton/qwen/inkling-2-mini` at the 2026-12-01 review).
 2. `remote.password` is the placeholder `something`.
-3. The image pre-warms the `focus` project's deps (`COPY deps.edn`); other
-   projects re-download inside the guest.
+3. The image pre-warms the `focus` project's deps plus the dev-JVM deps
+   (`eca-dev-jvm.edn`); the project deps of OTHER projects still re-download inside the guest.
 4. xi's `mcp.edn` still carries Bearer headers to the bridges (now ignored); xi
    also carries a plaintext openrouter key in its own config.
 5. `brepl eca install` is per-project; hooks duplicate file edits.
@@ -90,13 +91,15 @@ Findings only — nothing here is fixed by this file. Full detail: HTML §12.
 High:
 1. Paiton unreachable from the sandbox — RESOLVED (8042 forwarded).
 2. `defaultModel` mismatch — RESOLVED 2026-12-02 (see item 1 above).
-3. Image pre-warms project deps (`COPY deps.edn`, focus only), not the dev-JVM
-   deps the sandbox runs — OPEN (dev JVM re-resolves per session).
+3. Image pre-warms focus project deps + dev-JVM deps (`eca-dev-jvm.edn`,
+   single source for the image pre-warm and the guest-side `eca-repl` boot — resolved 2026-12-02);
+   OTHER projects' project deps still re-download — OPEN (by design).
 
 Medium:
 - Three `port_of()` helpers with the same defaults — OPEN.
-- Two-and-a-half parallel pin lists (eca-repl inline; eca-flowstorm; Dockerfile)
-  — OPEN; the compiler ↔ flow-storm-inst coupling is hard to keep in sync.
+- Two-and-a-half parallel pin lists (eca-repl now reads shared `eca-dev-jvm.edn`;
+  eca-flowstorm inline; Dockerfile) — half-solved (2026-12-02); eca-flowstorm and
+  the Dockerfile should reference the same file.
 - `.nrepl-port` clobbering — OPEN (§11 ⑤).
 - Approval regexes are a weak boundary by design — OPEN; belt-and-braces, not a
   security control (plain `push` passes; `-delete`/`-f` catches are suffix-matched).
@@ -152,9 +155,10 @@ Everything lives in `~/src/clojure/eca-setup` (not a branch of any project repo)
 - `bin/` — the launcher and the host-side scripts: `eca-msb`, `kagi-mcp-bridge`,
   `eca-repl`, `eca-flowstorm` (all symlinked from `~/.local/bin/`).
 - `systemd/` — the three bridge units (symlinked from `~/.config/systemd/user/`).
-- `images/` — `clojure/Dockerfile` (symlinked; the focus-specific `deps.edn` it
-  pre-warms lives next to it and is not tracked) and `eca-sandbox-overrides.json`
-  (symlinked; copied into the guest by the wrapper).
+- `images/` — `clojure/Dockerfile`, `clojure/eca-dev-jvm.edn` (the shared dev-JVM
+  deps), and `eca-sandbox-overrides.json` (symlinked; copied into the guest by
+  the wrapper). Built via `scripts/build-image.sh` (scratch context assembled
+  from these files + `<project>/deps.edn`); the focus project deps are not tracked.
 - `scripts/check.sh` — the gate: configs parse, no credential-looking content in
   the config, `.env.example` value-free, units verify, wrappers syntax-check,
   live paths resolve, no env files leak in.

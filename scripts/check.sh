@@ -49,7 +49,6 @@ for l in \
 	"$HOME/.config/systemd/user/kagi-mcp.service" \
 	"$HOME/.config/systemd/user/kiwix-mcp.service" \
 	"$HOME/.config/systemd/user/distill-mcp.service" \
-	"$HOME/.local/share/eca-images/clojure/Dockerfile" \
 	"$HOME/.local/share/eca-images/eca-sandbox-overrides.json"; do
 	if [ ! -e "$l" ]; then
 		echo "check: missing live path: $l" >&2

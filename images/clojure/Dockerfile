@@ -29,6 +29,15 @@ RUN cd /tmp/prewarm \
     && clojure -Spath -M:test:build >/dev/null \
     && rm -rf /tmp/prewarm
 
+# Pre-warm the DEV JVM deps (same file eca-repl uses at boot time) so the
+# guest's first boot needn't download the world: ClojureStorm + FlowStorm
+# runtime, nREPL, refactor-nrepl, remontoire, Portal. Single source of truth
+# lives in the repo at images/clojure/eca-dev-jvm.edn — do not fork it here.
+COPY eca-dev-jvm.edn /usr/local/share/eca-dev-jvm.edn
+RUN cd /tmp \
+    && clojure -Sdeps /usr/local/share/eca-dev-jvm.edn -A:storm -Spath >/dev/null \
+    && rm -rf /tmp/*
+
 # clj-surgeon: structural Clojure reads/refactors (rewrite-clj based).
 # Babashka is its runtime (rewrite-clj + cheshire are built in), clj-kondo
 # its analyzer (:ls, :fix-declares!, forward-reference detection). Pinned

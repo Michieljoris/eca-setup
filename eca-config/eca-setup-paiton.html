@@ -872,10 +872,11 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
         <code>inkling-2-mini</code> and the served id. Was <code>paiton/qwen/inkling-2-mini</code> (mismatch) at the review</td>
     </tr>
     <tr>
-      <td>The image pre-warms the project's deps, not the dev-JVM deps the sandbox actually runs</td>
-      <td><span class="warn">Open</span> — <code>Dockerfile</code> <code>COPY deps.edn</code>'s the focus project only; the
-        dev-JVM deps (ClojureStorm 1.12.5-1, flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire
-        0.10.0, Portal 0.69.2) re-resolve into the m2 mount per session</td>
+      <td>The image pre-warms only the project's deps — the dev-JVM deps were not carried</td>
+      <td><span class="good">Resolved 2026-12-02</span> — the image now pre-warms the dev-JVM deps from
+        <code>eca-dev-jvm.edn</code> (the same file <code>eca-repl</code> reads inside the guest at boot; ClojureStorm 1.12.5-1,
+        flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire 0.10.0, Portal 0.69.2). The project-deps
+        pre-warm is unchanged — one project per image build.</td>
     </tr>
   </tbody>
 </table>
@@ -889,8 +890,8 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
       <td><span class="warn">Open</span> — one sourcing/shared-library file would make the defaults auditable</td>
     </tr>
     <tr>
-      <td>Two-and-a-half parallel pin lists for the same dev stack — eca-repl pins ClojureStorm/flow-storm-inst/nrepl/refactor-nrepl/remontoire/Portal inline; eca-flowstorm pins flow-storm-dbg; the Dockerfile pins brepl + clj-surgeon</td>
-      <td><span class="warn">Open</span> — one compiler ↔ flow-storm-inst coupling to keep in sync; a single versions source would help</td>
+      <td>Two-and-a-half parallel pin lists for the same dev stack — eca-repl reads a shared <code>eca-dev-jvm.edn</code> (2026-12-02); eca-flowstorm pins flow-storm-dbg; the Dockerfile pins brepl + clj-surgeon</td>
+      <td><span class="warn">Open</span> — half the coupling is now a single source; eca-flowstorm and the Dockerfile should reference the same file</td>
     </tr>
     <tr>
       <td><code>.nrepl-port</code> clobbering — any host REPL in the same directory is silently replaced</td>

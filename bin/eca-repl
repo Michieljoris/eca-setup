@@ -28,6 +28,10 @@ DIR="${1:-$PWD}"
 ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
 NAME="eca-$(basename "$ROOT")"
 
+# The guest reads the dev-JVM deps file baked into the image by the
+# Dockerfile (single source: images/clojure/eca-dev-jvm.edn in the repo).
+DEPS="/usr/local/share/eca-dev-jvm.edn"
+
 if ! msb status "$NAME" 2>/dev/null | grep -qi running; then
 	echo "eca-repl: sandbox '$NAME' is not running — start an ECA session first (M-x eca)" >&2
 	exit 1
@@ -44,16 +48,6 @@ port_of() {
 P_NREPL=$(port_of nrepl 7889)
 P_REMONTOIRE=$(port_of remontoire 7888)
 P_PORTAL=$(port_of portal 17777)
-
-DEPS='{:aliases
- {:storm
-  {:classpath-overrides {org.clojure/clojure nil}
-   :extra-deps {com.github.flow-storm/clojure {:mvn/version "1.12.5-1"}
-                com.github.flow-storm/flow-storm-inst {:mvn/version "4.8.1"}
-                nrepl/nrepl {:mvn/version "1.8.0"}
-                refactor-nrepl/refactor-nrepl {:mvn/version "3.16.0"}
-                co.multiply/remontoire {:mvn/version "0.10.0"}
-                djblue/portal {:mvn/version "0.69.2"}}}}}'
 
 BOOT='(require (quote [nrepl.server :as nrepl])
                (quote [refactor-nrepl.middleware :as refactor])

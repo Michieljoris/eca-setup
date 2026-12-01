@@ -1,0 +1,13 @@
+;; Dev JVM deps — the storm alias (ClojureStorm + FlowStorm instrumentation).
+;; Single source of truth: baked into the image by the Dockerfile (which
+;; pre-warms them) and read at boot time by eca-repl in the guest. Do not
+;; fork this list — edit it here, rebuild the image, and re-run eca-repl.
+{:aliases
+ {:storm
+  {:classpath-overrides {org.clojure/clojure nil}
+   :extra-deps {com.github.flow-storm/clojure {:mvn/version "1.12.5-1"}
+                com.github.flow-storm/flow-storm-inst {:mvn/version "4.8.1"}
+                nrepl/nrepl {:mvn/version "1.8.0"}
+                refactor-nrepl/refactor-nrepl {:mvn/version "3.16.0"}
+                co.multiply/remontoire {:mvn/version "0.10.0"}
+                djblue/portal {:mvn/version "0.69.2"}}}}}

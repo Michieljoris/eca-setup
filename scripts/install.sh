@@ -83,8 +83,15 @@ link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
 link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true
-link "$HOME/.local/share/eca-images/clojure/Dockerfile"                "$REPO/images/clojure/Dockerfile"     || true
 link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/eca-sandbox-overrides.json" || true
+
+# The clojure image context is built by scripts/build-image.sh from the repo;
+# the only repo-adjacent input it needs is the focus project's deps.edn.
+if [ -r "$HOME/src/focus/deps.edn" ]; then
+	info "focus deps.edn: present (build will pre-warm it)"
+else
+	info "note: focus deps.edn missing at ~/src/focus/deps.edn — build-image.sh will refuse to build"
+fi
 
 # --- 3. units -----------------------------------------------------------
 echo "==> systemd units"

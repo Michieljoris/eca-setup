@@ -15,8 +15,7 @@ and the documentation.
   `eca-flowstorm` (host debug UI).
 - `systemd/` — the three bridge units (`kagi`, `kiwix`, `distill`), each
   bridging a stdio MCP server to streamable HTTP on 127.0.0.1:5555/5556/5557.
-- `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image) and
-  `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
+- `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
 - `scripts/install.sh` — fresh-machine wiring (`./scripts/install.sh [--check]`):
   links + units + check. Never installs prerequisites or secrets; reports the
@@ -47,21 +46,25 @@ operator, never by the installer.
 
 The `eca-clojure:latest` image is built from `images/clojure/Dockerfile` (the ECA
 sandbox base image plus JDK 21, rlwrap, socat, the Clojure CLI, the pinned
-clj-surgeon toolchain and brepl, with deps pre-warmed). The build context is the
-live directory `~/.local/share/eca-images/clojure/` — where the Dockerfile is
-symlinked — and must also contain a `deps.edn` for the pre-warm step. That
-`deps.edn` is focus-project-specific and is not tracked in this repo.
+clj-surgeon toolchain and brepl, with deps pre-warmed). Ship the build through
+the repo's own script:
 
 ```bash
-# deps.edn comes from the project being pre-warmed (focus, for the current image)
-cp ~/src/focus/deps.edn ~/.local/share/eca-images/clojure/deps.edn
-docker build -t eca-clojure:latest ~/.local/share/eca-images/clojure
-docker save eca-clojure:latest | msb load -t eca-clojure:latest
+./scripts/build-image.sh [project-dir]   # default project: ~/src/focus
 ```
+
+The script assembles a scratch build context from the tracked files plus the
+project's `deps.edn` (copied from `<project-dir>/deps.edn`, never tracked),
+then `docker build` and `docker save | msb load` — symlinks pointing outside
+the context are rejected by docker's COPY, so the build always gets real
+copies. The shared `eca-dev-jvm.edn` is the single source of the dev-JVM deps:
+the image pre-warms them from it, and `eca-repl` resolves the baked copy
+inside the guest at boot time — do not fork the list.
 
 When to rebuild:
 - After any Dockerfile change (new tool, image-layout change, pin changes).
-- After the focus `deps.edn` changes — copy the new one before `docker build`.
+- After the project's `deps.edn` changes — `build-image.sh` re-copies it each
+  time, so just re-run the script.
 - The `--pull never` flag means a registry never refreshes the image, so the
   load after rebuild is the only way to ship a new image; existing sandboxes
   also keep their current image until the next `msb create` (the wrapper
@@ -72,9 +75,10 @@ When not needed:
   persistent, so a rebuilt image is not required just to get new crates; Clojure
   re-resolves against the mount.
 
-Known gap (tracked in the HTML, §12): the pre-warm is one project's deps. Other
-projects re-download inside the guest on first run — the image is not a
-project-agnostic base.
+Known gap (tracked in the HTML, §12): the dev-JVM pre-warm is shared across
+projects, but the project's own deps only pre-warm for the project the
+context was built from (focus). Other projects re-download the project deps
+inside the guest on first run.
 
 ## Never commit
 
