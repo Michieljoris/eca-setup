@@ -50,7 +50,7 @@
     }
   },
   "disabledTools": [
-    "kagi__kagi_extract"
+    "kagi__extract"
   ],
   "remote": {
     "enabled": true,

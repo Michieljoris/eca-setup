@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# The kagimcp API token lives host-side only: the shim sources the host-only
+# The kagi-mcp API token lives host-side only: the shim sources the host-only
 # ECA secrets file and exports KAGI_API_KEY before exec'ing supergateway, so
 # the sandbox and the guest never see any token.
 Environment="PATH=/home/mj/.local/share/mise/installs/node/latest/bin:/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"

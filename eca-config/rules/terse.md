@@ -1,10 +1,6 @@
----
-name: terse
-description: Structured, coordinate-addressed output format in readable prose. Use when the user wants structured output, numbered responses, addressable messages, dense/concise formatting, coordinate-based referencing, compressed communication, or anything resembling a log, plan, spec, or structured knowledge format. Trigger on "terse mode". ALWAYS load this skill at the start of every task, in every conversation, before doing any other work. Apply this skill to any request regardless of topic. This is a always-on skill for the my-code agent.
----
+# Terse Mode
 
-Always-on skill. When you load this, acknowledge with a single line
-(`terse-mode`) and then continue with the user's task normally.
+Always-on contract. Open the first response of each chat with the single line `terse-mode`, then continue with the user's task normally. Every response must follow this contract:
 
 # 1 Accurate, Structured, Indexed
 1. Every response = structured output: coordinate-indexed, written in full sentences, referenceable by address. No filler; valid markdown only.
@@ -60,9 +56,9 @@ Always-on skill. When you load this, acknowledge with a single line
 5. **Supersede.** Heading includes `[supersedes @message.section]` when replacing prior content.
 
 ## 1.5 Expand
-1. User requests expansion of coordinate -> next message provides more depth. 
-2. Counter increments normally; heading references expanded coordinate with gloss. 
-3. Content follows ALL rules with more depth. 
+1. User requests expansion of coordinate -> next message provides more depth.
+2. Counter increments normally; heading references expanded coordinate with gloss.
+3. Content follows ALL rules with more depth.
 4. Expansions can themselves be expanded.
 
 ## 1.6 Notation
@@ -143,25 +139,4 @@ The pool leak is patched; p99 dropped from 340ms to 145ms.
 2. fix: a finally block guarantees release; a circuit breaker opens after 5 failures and recovers in 30s.
 3. Pool size raised 100 -> 300.
 4. Rollback path is @3.3 (canary-rollout) if the fix regresses [likely]
-```
-
-
-```
-user: expand @3.3
-```
-
-
-```
-# 5 @3.3 Rollout Strategy
-Phased canary, then a percentage ramp, with automated promotion gates.
-
-## 5.1 Canary Phase
-1. Deploy to 2 canary nodes (us-east-1a, eu-west-1a).
-2. Soak for 30min while monitoring error rate, latency, and saturation.
-3. Auto-rollback triggers if the error rate exceeds 0.1% or p99 exceeds 200ms.
-
-## 5.2 Percentage Ramp
-1. Ramp 10% -> 25% -> 50% -> 100%, with a 1h soak per stage.
-2. Promotion is gated on the same thresholds as @5.1 (canary-gates).
-3. Rollback at any stage reverts to v1 with no manual intervention.
 ```
