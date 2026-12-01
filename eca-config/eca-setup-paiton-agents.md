@@ -13,24 +13,31 @@ default-deny network policy.
 
 ## Where everything lives
 
-- `~/.config/eca/config.json` — global config (plain JSON; `mcpServers` entries are
-  shared loopback URLs; `${cmd:...}` interpolation for the openrouter key; the kagi
-  token never appears here).
-- `~/.local/bin/eca-msb` — the launcher the editor calls. Sources the host-only
-  secrets file, creates/replaces the sandbox, starts socat forwarders, execs the
-  server with `--stream`.
-- `~/.local/bin/kagi-mcp-bridge` — shim that sources the host-only secrets file,
-  exports `KAGI_API_KEY`, and execs supergateway in front of stdio `kagimcp`.
-- `~/.local/bin/eca-repl`, `~/.local/bin/eca-flowstorm` — guest dev JVM / host debug UI.
-- `~/.local/share/eca-images/clojure/Dockerfile` — `eca-clojure:latest` image.
-- `~/.local/share/eca-images/eca-sandbox-overrides.json` — guest config override
-  (`${env:...}` refs, remote UI disabled).
-- `~/.config/eca/agents/my-code.md` — the primary agent.
-- `~/.config/eca/skills/{brepl,clj-surgeon}` — the two skills.
+- `~/.config/eca/config.json` (symlink into the repo at
+  `~/src/clojure/eca-setup/eca-config/config.json`) — global config (plain JSON;
+  `mcpServers` entries are shared loopback URLs; `${cmd:...}` interpolation for
+  the openrouter key; the kagi token never appears here).
+- `~/.local/bin/eca-msb` (symlink) — the launcher the editor calls. Sources the
+  host-only secrets file, creates/replaces the sandbox, starts socat forwarders,
+  execs the server with `--stream`. The guest mounts the repo's `eca-config/`
+  directory directly.
+- `~/.local/bin/kagi-mcp-bridge` (symlink) — shim that sources the host-only
+  secrets file, exports `KAGI_API_KEY`, and execs supergateway in front of
+  stdio `kagimcp`.
+- `~/.local/bin/eca-repl`, `~/.local/bin/eca-flowstorm` (symlinks) — guest dev JVM / host debug UI.
+- `~/.local/share/eca-images/clojure/Dockerfile` (symlink) — the
+  `eca-clojure:latest` image (focus-specific deps live next to it).
+- `~/.local/share/eca-images/eca-sandbox-overrides.json` (symlink) — guest config
+  override (`${env:...}` refs, remote UI disabled).
+- `~/.config/eca/agents/my-code.md`, `~/.config/eca/skills/{brepl,clj-surgeon}`
+  (via symlinked `~/.config/eca`) — the agent and the two skills.
 - `~/.config/eca/eca-setup-paiton.html` — the full human-readable doc. Read it first.
 - `~/.config/eca-secrets.env` — host-only secrets (never mount, never commit,
-  never echo). Git-unaware.
-- `~/.config/systemd/user/{kagi,kiwix,distill}-mcp.service` — the three bridge units.
+  never echo). Never reachable from the repo.
+- `~/.config/systemd/user/{kagi,kiwix,distill}-mcp.service` (symlinks) — the three
+  bridge units.
+- `~/src/clojure/eca-setup/` — the git repo holding all of the above. See that
+  repo's README.md + `./scripts/check.sh`.
 - `~/.bun/bin/xi` (the `xi` tool) + `~/.config/xi/` — a separate host-side local-LLM
   tool; its own config is intentionally omitted from the doc (see §11/§12 of the HTML).
 
@@ -73,8 +80,9 @@ default-deny network policy.
    also carries a plaintext openrouter key in its own config.
 5. `brepl eca install` is per-project; hooks duplicate file edits.
 6. `eca-repl` clobbers the host `.nrepl-port` file in the same directory.
-7. Source control for the setup (see proposal below) — none exists yet; do not
-   `git init` unilaterally.
+7. Source control for the setup — DONE (2026-12-02): everything above lives in
+   `~/src/clojure/eca-setup`, tracked by git. Edits go in the repo and are
+   symlinked into the live system.
 
 ## Conventions and rules for future agents
 
@@ -89,23 +97,33 @@ default-deny network policy.
 - After wrapper/service changes: `bash -n` the wrappers, `curl /healthz`,
   `msb list`; after config/doc changes: re-render the HTML (headless Chrome)
   and check the changed regions.
-- `paths`: the wrapper, units, image and secret shims all live outside any git
-  repo (see §7 of the HTML for the full inventory); the setup is not under version
-  control yet (proposal below).
+- All setup files are in the git repo `~/src/clojure/eca-setup` — edits go in the
+  repo, not at live paths; live paths are symlinks into the repo.
+- Run `./scripts/check.sh` from the repo before committing.
+- Commit on deliberate changes; no stray temp files.
 
-## Source control proposal (not implemented)
+## Source control — implemented
 
-Add a git repo, e.g. `~/src/clojure/eca-setup`, tracking: `~/.local/bin/eca-msb`,
-`~/.local/bin/kagi-mcp-bridge`, `eca-repl`, `eca-flowstorm`,
-`~/.config/systemd/user/{kagi,kiwix,distill}-mcp.service`,
-`~/.local/share/eca-images/clojure/Dockerfile`, the overrides file,
-`~/.config/eca/config.json` (holds no secret values — keys are `${cmd:...}` refs),
-`agents/my-code.md`, `skills/`, `eca-setup-paiton.html`, and this file.
-Do not track: `~/.config/eca-secrets.env` (track a `.env.example` instead),
-`~/.config/xi/**` (plaintext keys), `.nrepl-port`, `.eca-ports.edn`.
-Suggested gate: a small pre-commit (or just a `make check`) running
-`python3 -m json.tool` on the config, `systemd-analyze verify` on the units, and
-`bash -n` on the wrappers. Keep it local or on a private remote.
+Everything lives in `~/src/clojure/eca-setup` (not a branch of any project repo):
+
+- `eca-config/` — the global ECA config directory: `config.json` (holds no secret
+  values — keys are `${cmd:...}` refs), `agents/my-code.md`, `skills/`,
+  `eca-setup-paiton.html`, `eca-setup-paiton-agents.md`. The guest mounts this
+  directory directly; `~/.config/eca` is a symlink to it.
+- `bin/` — the launcher and the host-side scripts: `eca-msb`, `kagi-mcp-bridge`,
+  `eca-repl`, `eca-flowstorm` (all symlinked from `~/.local/bin/`).
+- `systemd/` — the three bridge units (symlinked from `~/.config/systemd/user/`).
+- `images/` — `clojure/Dockerfile` (symlinked; the focus-specific `deps.edn` it
+  pre-warms lives next to it and is not tracked) and `eca-sandbox-overrides.json`
+  (symlinked; copied into the guest by the wrapper).
+- `scripts/check.sh` — the gate: configs parse, no credential-looking content in
+  the config, `.env.example` value-free, units verify, wrappers syntax-check,
+  live paths resolve, no env files leak in.
+- `.env.example` — the shape of `~/.config/eca-secrets.env`. Tracked, never filled.
+
+Do not track: `~/.config/eca-secrets.env` (the live secrets file),
+`~/.config/xi/**` (plaintext keys), `.nrepl-port`, `.eca-ports.edn`, or the
+focus-project `deps.edn` pre-warm file.
 
 ## How to verify the setup end-to-end
 
