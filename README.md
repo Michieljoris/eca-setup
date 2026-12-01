@@ -43,6 +43,39 @@ bridge shim's pinned node/kagimcp paths) — it reports them; a new machine may
 need the repo paths adjusted by hand. The secrets file is created by the
 operator, never by the installer.
 
+## Building + updating the clojure image
+
+The `eca-clojure:latest` image is built from `images/clojure/Dockerfile` (the ECA
+sandbox base image plus JDK 21, rlwrap, socat, the Clojure CLI, the pinned
+clj-surgeon toolchain and brepl, with deps pre-warmed). The build context is the
+live directory `~/.local/share/eca-images/clojure/` — where the Dockerfile is
+symlinked — and must also contain a `deps.edn` for the pre-warm step. That
+`deps.edn` is focus-project-specific and is not tracked in this repo.
+
+```bash
+# deps.edn comes from the project being pre-warmed (focus, for the current image)
+cp ~/src/focus/deps.edn ~/.local/share/eca-images/clojure/deps.edn
+docker build -t eca-clojure:latest ~/.local/share/eca-images/clojure
+docker save eca-clojure:latest | msb load -t eca-clojure:latest
+```
+
+When to rebuild:
+- After any Dockerfile change (new tool, image-layout change, pin changes).
+- After the focus `deps.edn` changes — copy the new one before `docker build`.
+- The `--pull never` flag means a registry never refreshes the image, so the
+  load after rebuild is the only way to ship a new image; existing sandboxes
+  also keep their current image until the next `msb create` (the wrapper
+  replaces sandboxes by design on session end).
+
+When not needed:
+- Dependency drift without a Dockerfile change — the `m2`/`gitlibs` mounts are
+  persistent, so a rebuilt image is not required just to get new crates; Clojure
+  re-resolves against the mount.
+
+Known gap (tracked in the HTML, §12): the pre-warm is one project's deps. Other
+projects re-download inside the guest on first run — the image is not a
+project-agnostic base.
+
 ## Never commit
 
 - `~/.config/eca-secrets.env` — the host-only credentials file.
