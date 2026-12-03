@@ -24,7 +24,7 @@ default-deny network policy.
 - `~/.local/bin/kagi-mcp-bridge` (symlink) — shim that sources the host-only
   secrets file, exports `KAGI_API_KEY`, and execs supergateway in front of
   stdio `kagimcp`.
-- `~/.local/bin/eca-repl`, `~/.local/bin/eca-flowstorm` (symlinks) — guest dev JVM / host debug UI.
+- `~/.local/bin/eca-repl`, `~/.local/bin/eca-flowstorm`, `~/.local/bin/eca-reveal` (symlinks) — guest dev JVM / host debug UI / host Reveal GUI.
 - `images/clojure/Dockerfile` + `images/clojure/eca-dev-jvm.edn` — the
   `eca-clojure:latest` image (built by `scripts/build-image.sh`; the focus
   `deps.edn` that pre-warms the project is not tracked and is copied in at build time).
@@ -41,6 +41,25 @@ default-deny network policy.
   repo's README.md + `./scripts/check.sh`.
 - `~/.bun/bin/xi` (the `xi` tool) + `~/.config/xi/` — a separate host-side local-LLM
   tool; its own config is intentionally omitted from the doc (see §11/§12 of the HTML).
+
+## Key decisions (2026-12-02)
+
+- **Reveal GUI on the host for the sandboxed dev JVM** (2026-12-03): the guest
+  dev JVM (`eca-repl` BOOT) starts a second socket listener alongside nREPL —
+  `clojure.core.server/io-prepl` on fixed guest 0.0.0.0:7890 — and
+  `eca-msb` publishes host localhost:<.eca-ports.edn :reveal> to it. The host
+  side is `eca-reveal` (new, mirrors `eca-flowstorm`): opens the Reveal GUI
+  against that socket via `-X vlaaad.reveal/remote-prepl :port <host-port>`.
+  No new guest deps (`clojure.core.server` ships in the ClojureStorm fork);
+  no image rebuild; no network-policy change (host→guest published ingress
+  is default-allow; the guest makes no outbound Reveal requests); no MCP/cred
+  wiring (Reveal is a dev tool, not an ECA MCP server). The guest GUI is
+  impossible (microVM is headless); nREPL middleware was rejected (opens the
+  window in-process in the VM); the 3-machine socket-REPL-server pattern was
+  rejected (editor path is already nREPL via CIDER; ECA speaks JSON-RPC).
+- **Prepl `:address "0.0.0.0"`** is explicit — `clojure.core.server` defaults
+  `:address` to loopback, which would strand the prepl on guest 127.0.0.1 and
+  make it unreachable via the published port (nREPL binds 0.0.0.0 for the same reason).
 
 ## Key decisions (2026-12-01)
 

@@ -12,7 +12,7 @@ and the documentation.
   never tracked here).
 - `bin/` — the host-side scripts: `eca-msb` (the launcher the editor calls),
   `kagi-mcp-bridge` (host-side kagi shim), `eca-repl` (guest dev JVM),
-  `eca-flowstorm` (host debug UI).
+  `eca-flowstorm` (host debug UI), `eca-reveal` (host Reveal GUI).
 - `systemd/` — the three bridge units (`kagi`, `kiwix`, `distill`), each
   bridging a stdio MCP server to streamable HTTP on 127.0.0.1:5555/5556/5557.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).

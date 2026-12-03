@@ -80,6 +80,7 @@ link "$HOME/.local/bin/eca-msb"                        "$REPO/bin/eca-msb"      
 link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-bridge"    || true
 link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
 link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true
+link "$HOME/.local/bin/eca-reveal"                     "$REPO/bin/eca-reveal"          || true
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
 link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true

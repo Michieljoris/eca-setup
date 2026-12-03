@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# eca-reveal — open the Reveal GUI on the HOST, connected to the dev JVM
+# inside the ECA microsandbox (socket io-prepl on guest 0.0.0.0:7890,
+# published to localhost:<host port> by the eca-msb wrapper).
+#
+# Reveal is a desktop GUI (Swing); it never runs inside the VM. The guest
+# is a headless microVM — the GUI lives on the host desktop, where the
+# user already works. The io-prepl listener is a socket; the host-side
+# Reveal client is a plain TCP client of it.
+#
+# Host ports come from .eca-ports.edn (same file eca-msb and eca-repl read),
+# so several project sandboxes can expose their REVEAL sockets at once
+# (default 7890).
+#
+# Prereq: an ECA session is running AND eca-repl has started the dev JVM
+# (the io-prepl listener is started by the BOOT block).
+#
+# Usage: eca-reveal [project-dir]   (default: git root of $PWD)
+set -euo pipefail
+
+DIR="${1:-$PWD}"
+ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
+NAME="eca-$(basename "$ROOT")"
+
+port_of() {
+	local v=""
+	if [ -r "$ROOT/.eca-ports.edn" ]; then
+		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
+	fi
+	printf '%s' "${v:-$2}"
+}
+P_REVEAL=$(port_of reveal 7890)
+
+if ! msb status "$NAME" 2>/dev/null | grep -qi running; then
+	echo "eca-reveal: sandbox '$NAME' is not running — start an ECA session first (M-x eca), then eca-repl" >&2
+	exit 1
+fi
+
+exec clojure \
+	-Sdeps '{:deps {vlaaad/reveal {:mvn/version "1.3.327"}}}' \
+	-X vlaaad.reveal/remote-prepl \
+	:port "$P_REVEAL"

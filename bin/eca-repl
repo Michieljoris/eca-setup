@@ -7,6 +7,7 @@
 #                             middleware for clj-refactor
 #   remontoire 0.0.0.0:7888  — MCP for ECA; /probe for health checks
 #   Portal     0.0.0.0:7777  — web UI, tap> lands here
+#   io-prepl   0.0.0.0:7890  — socket prepl for the host-side Reveal GUI
 #   FlowStorm runtime (flow-storm-inst + ClojureStorm compiler): connects out
 #              to the host UI's websocket when you run eca-flowstorm.
 #
@@ -48,8 +49,10 @@ port_of() {
 P_NREPL=$(port_of nrepl 7889)
 P_REMONTOIRE=$(port_of remontoire 7888)
 P_PORTAL=$(port_of portal 17777)
+P_REVEAL=$(port_of reveal 7890)
 
-BOOT='(require (quote [nrepl.server :as nrepl])
+BOOT='(require (quote [clojure.core.server :as core-server])
+               (quote [nrepl.server :as nrepl])
                (quote [refactor-nrepl.middleware :as refactor])
                (quote [co.multiply.remontoire :as remontoire])
                (quote [portal.api :as portal]))
@@ -59,7 +62,11 @@ BOOT='(require (quote [nrepl.server :as nrepl])
        (remontoire/init! {:bind "0.0.0.0"
                           :describe "sandboxed dev JVM (ECA microsandbox)"})
        (portal/open {:host "0.0.0.0" :port 7777 :launcher false})
+       (core-server/start-server
+        {:name "reveal" :address "0.0.0.0" :port 7890
+         :accept core-server/io-prepl})
        (add-tap portal/submit)
+       (println :reveal-ready)
        (println :dev-jvm-ready)
        @(promise)'
 
@@ -81,4 +88,6 @@ Once ready:
   Remontoire: ECA connects automatically (guest localhost:7888/mcp;
               host Desktop: http://localhost:$P_REMONTOIRE/mcp)
   FlowStorm:  run eca-flowstorm on the host
+  Reveal:     run eca-reveal on the host
+              (socket io-prepl on guest 0.0.0.0:7890; host localhost:$P_REVEAL)
 EOF

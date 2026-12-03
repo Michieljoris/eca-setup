@@ -34,7 +34,7 @@ systemd-analyze verify "$REPO/systemd/kagi-mcp.service" "$REPO/systemd/kiwix-mcp
 echo "  ok"
 
 echo "==> wrapper scripts syntax"
-for f in "$REPO/bin/eca-msb" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm"; do
+for f in "$REPO/bin/eca-msb" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal"; do
 	bash -n "$f"
 done
 echo "  ok"
@@ -46,6 +46,7 @@ for l in \
 	"$HOME/.local/bin/kagi-mcp-bridge" \
 	"$HOME/.local/bin/eca-repl" \
 	"$HOME/.local/bin/eca-flowstorm" \
+	"$HOME/.local/bin/eca-reveal" \
 	"$HOME/.config/systemd/user/kagi-mcp.service" \
 	"$HOME/.config/systemd/user/kiwix-mcp.service" \
 	"$HOME/.config/systemd/user/distill-mcp.service" \

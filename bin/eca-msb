@@ -104,8 +104,8 @@ ROOT="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$PWD
 NAME="eca-$(basename "$ROOT")"
 
 # Per-project HOST ports: .eca-ports.edn at the repo root, e.g.
-#   {:nrepl 8889 :remontoire 8888 :portal 18777 :flowstorm 8722}
-# Guest ports are FIXED (7889/7888/7777) — each VM has its own network
+#   {:nrepl 8889 :remontoire 8888 :portal 18777 :flowstorm 8722 :reveal 7890}
+# Guest ports are FIXED (7889/7888/7777/7890) — each VM has its own network
 # namespace, so only the host-side published ports need to differ between
 # concurrent project sandboxes. Defaults below match the focus project.
 port_of() {
@@ -119,6 +119,7 @@ P_NREPL=$(port_of nrepl 7889)
 P_REMONTOIRE=$(port_of remontoire 7888)
 P_PORTAL=$(port_of portal 17777)
 P_FLOWSTORM=$(port_of flowstorm 7722)
+P_REVEAL=$(port_of reveal 7890)
 NET_ARGS+=(--net-rule "allow@host:tcp:$P_FLOWSTORM")
 
 # Dev-tool ports published to HOST LOOPBACK (host:guest), claimed at create
@@ -127,8 +128,9 @@ NET_ARGS+=(--net-rule "allow@host:tcp:$P_FLOWSTORM")
 #   nREPL      — CIDER from host Emacs, FlowStorm UI
 #   remontoire — MCP for ECA (guest-direct AND host Desktop via publish)
 #   Portal     — web UI in a host browser (host 7777 is ECA's own remote UI)
+#   reveal     — host-side Reveal GUI (socket io-prepl on guest 7890)
 # The dev JVM itself is started on demand by eca-repl, not by this wrapper.
-DEV_PORT_ARGS=(-p "$P_NREPL:7889" -p "$P_REMONTOIRE:7888" -p "$P_PORTAL:7777")
+DEV_PORT_ARGS=(-p "$P_NREPL:7889" -p "$P_REMONTOIRE:7888" -p "$P_PORTAL:7777" -p "$P_REVEAL:7890")
 # HTTPS allowlist: LLM provider, ECA's model catalog, Clojure deps (Maven
 # Central, Clojars, gitlibs via GitHub). --net-strict=false matches hostname
 # rules on DNS/SNI instead of requiring TLS interception — interception
