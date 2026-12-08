@@ -43,7 +43,7 @@ default-deny network policy.
   `audit-view`, `jai-net-log.py`) and the `llmhub/` app directory, which the
   unit runs by its real path. The mitmproxy binaries are prerequisites, never tracked.
 - `~/src/clojure/eca-setup/` — the git repo holding all of the above. See that
-  repo's README.md + `./scripts/check.sh`.
+  repo's `README.md` + `docs/setup.md` + `./scripts/check.sh`.
 - `~/.bun/bin/xi` (the `xi` tool) + `~/.config/xi/` — a separate host-side local-LLM
   tool; its own config is intentionally omitted from the doc (see §11/§12 of the HTML).
 
