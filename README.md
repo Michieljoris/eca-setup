@@ -27,9 +27,11 @@ and the documentation.
 - `llmhub/` — the llmhub app (`llmhub.py`, `dashboard.html`,
   `fake-backend.py`, `config-example.toml`; stdlib Python only, no pip
   dependencies). Its unit is `systemd/llmhub.service` on 127.0.0.1:8377. The
-  live config (`~/.config/llmhub/config.toml`) is machine-local and never
-  tracked; the unit names this directory's `llmhub.py` by its real path, so no
-  `~/src/llmhub` alias is needed.
+  dashboard's Services box runs `scripts/check-services.sh` on an interval, so
+  the same gate that backs `./scripts/check-services.sh` on the command line
+  also appears in the UI. The live config (`~/.config/llmhub/config.toml`) is
+  machine-local and never tracked; the unit names this directory's `llmhub.py`
+  by its real path, so no `~/src/llmhub` alias is needed.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
 - `scripts/reload.sh` — daemon-reload + restart the repo's units (all, or

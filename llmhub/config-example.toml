@@ -14,6 +14,13 @@ interval = 1.0
 # mounts shown in the Disk space tile (plus the auto-detected second disk).
 # disks = ["/home", "/root"]
 
+# The Services box shells out to a health-check script and shows one row per
+# unit. Default script: ../scripts/check-services.sh relative to llmhub.py.
+[services]
+# script = "/home/mj/src/clojure/eca-setup/scripts/check-services.sh"
+# seconds between runs; floored at 5.
+interval = 15
+
 # One [[backend]] per LLM server. url must be the base URL of its OpenAI API.
 # models: the model names the backend serves (used for routing).
 # At most one backend should be running at a time; if several are up, the

@@ -14,9 +14,9 @@
   symlink to it, and its `ExecStart` names
   `~/src/clojure/eca-setup/llmhub/llmhub.py` directly, so edits here take
   effect on restart with no path indirection.
-- Config: `~/.config/llmhub/config.toml` (port, metrics, `[[backend]]`
-  list). `config-example.toml` in the repo mirrors the live config;
-  `config-test.toml` is a port-8378 copy for side-by-side runs.
+- Config: `~/.config/llmhub/config.toml` (port, metrics, `[services]`,
+  `[[backend]]` list). `config-example.toml` in the repo mirrors the live
+  config; `config-test.toml` is a port-8378 copy for side-by-side runs.
 
 ## Architecture
 
@@ -36,6 +36,13 @@
 5. Routing (`pick_backend`): request `"backend"` field, then `name/model`
    alias in the model string, then model-name match, then first online
    backend. Backends are matched by name from config, not URL.
+6. `check_services` — daemon thread running `../scripts/check-services.sh`
+   via `subprocess.run` every `[services] interval` seconds (default 15,
+   floored at 5). `parse_check_services` splits each line on the literal
+   ` enabled=` marker (state fields hold free text, not single tokens) and
+   classifies each unit `ok` / `warn` / `bad` / `unknown`. The payload is
+   published with one dict assignment, so dashboard readers never see a
+   half-updated set of rows.
 
 ## Python 3.14 gotchas (already hit once each)
 
@@ -73,6 +80,11 @@
    `llmhub.py` or `dashboard.html`, run
    `systemctl --user restart llmhub` (the ECA sandbox usually has no
    access to the user bus; ask the user or use the 8378 instance).
+4. Services box: unit states need the systemd user bus, so inside the ECA
+   sandbox every row lands in `unknown` and only the probe column carries
+   meaning; on the host the same code yields `ok`/`warn`/`bad`. Render check
+   without a browser session:
+   `google-chrome --headless=new --no-sandbox --window-size=1400,1200 --screenshot=/tmp/dash.png --virtual-time-budget=8000 http://localhost:8378/`.
 
 ## Conventions
 
@@ -84,3 +96,6 @@
    `dashboard.html` needs a matching entry for sparklines.
 4. Backend additions are config-only (`[[backend]]` blocks); avoid
    hardcoding names other than in docs/tests.
+5. Periodic threads publish a whole payload dict in one assignment; never
+   mutate the published structure in place, because `/api/stats` reads it
+   from the event loop while the thread is filling it.

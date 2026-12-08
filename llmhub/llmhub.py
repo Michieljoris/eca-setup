@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import time
 import tomllib
@@ -28,6 +29,13 @@ from datetime import datetime
 
 HISTORY = 120  # samples kept per metric for sparklines
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# Default source of the service-status box: the repo's own health gate, one
+# directory up. Override with [services] script in the config.
+SERVICES_SCRIPT = os.path.normpath(
+    os.path.join(_HERE, "..", "scripts", "check-services.sh"))
+SERVICES_INTERVAL = 15.0  # seconds between check-services.sh runs
+
 
 # ---------------------------------------------------------------- config ----
 
@@ -36,6 +44,7 @@ def load_config(path):
         cfg = tomllib.load(f)
     proxy = cfg.get("proxy", {})
     metrics = cfg.get("metrics", {})
+    services = cfg.get("services", {})
     backends = []
     for b in cfg.get("backend", []):
         backends.append({
@@ -54,6 +63,8 @@ def load_config(path):
         "interval": float(metrics.get("interval", 1.0)),
         "gpu_card": metrics.get("gpu_card", ""),
         "disks": list(metrics.get("disks", ["/home", "/root"])),
+        "svc_script": services.get("script") or SERVICES_SCRIPT,
+        "svc_interval": float(services.get("interval", SERVICES_INTERVAL)),
         "backends": backends,
         "config_path": path,
     }
@@ -545,6 +556,102 @@ def probe_backends(cfg, shared, log):
         time.sleep(max(5.0, interval * 5))
 
 
+SVC_LINE = re.compile(r"^(?P<name>\S+)\s+active=(?P<rest>.*)$")
+SVC_PROBE = re.compile(r"(?P<url>https?://\S+)\s*->\s*(?P<code>\d{3})")
+# systemctl is-active / is-enabled vocabularies; anything else is an error
+# string (a missing user bus prints a long "Failed to connect ..." message).
+SVC_STATES = {"active", "activating", "deactivating", "inactive", "failed",
+              "reloading", "enabled", "enabled-runtime", "disabled", "masked",
+              "linked", "linked-runtime", "alias", "static", "generated",
+              "transient", "indirect", "bad", "not-found"}
+
+
+def parse_check_services(text):
+    """Turn check-services.sh output into rows for the dashboard.
+
+    Each data line looks like:
+        <unit>  active=<state> enabled=<state>[  <url> -> <code>]
+    The state fields hold free text (a missing user bus prints a long error),
+    so they are split on the literal ' enabled=' marker rather than on
+    whitespace. The trailing 'services: ...' line becomes the verdict.
+    """
+    units, verdict = [], None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("services:"):
+            verdict = line
+            continue
+        m = SVC_LINE.match(line)
+        if not m:
+            continue
+        state, _, tail = m.group("rest").partition(" enabled=")
+        probe = SVC_PROBE.search(tail)
+        enabled = (tail[:probe.start()] if probe else tail).strip()
+        u = {
+            "name": m.group("name"),
+            "active": state.strip(),
+            "enabled": enabled,
+            "url": probe.group("url") if probe else None,
+            "code": int(probe.group("code")) if probe else None,
+        }
+        # ok: unit active and enabled, probe silent or answering 2xx/3xx.
+        # warn: enabled state wrong, or the port answers with 4xx/5xx.
+        # bad: not active at all, or the probe never answered.
+        # unknown: neither state field is a systemd state (no user bus), so
+        # only the probe verdict carries information.
+        state_ok = u["active"] in SVC_STATES and u["enabled"] in SVC_STATES
+        probe_ok = u["code"] is None or 200 <= u["code"] < 400
+        if not state_ok:
+            u["status"] = "unknown" if probe_ok else "bad"
+        elif u["active"] != "active":
+            u["status"] = "bad"
+        elif u["enabled"] != "enabled" or (u["code"] is not None and u["code"] >= 400):
+            u["status"] = "warn"
+        else:
+            u["status"] = "ok"
+        units.append(u)
+    return {"units": units, "verdict": verdict,
+            "ok": verdict == "services: OK",
+            "no_bus": any("user scope bus" in (u["active"] or "") for u in units)}
+
+
+def check_services(cfg, shared):
+    """Poll check-services.sh and publish the parsed rows into shared state.
+
+    Failures degrade to an error string, never to an exception: a missing
+    script, a timeout, or a non-zero exit all leave the box readable.
+    """
+    script = cfg["svc_script"]
+    interval = max(5.0, cfg["svc_interval"])
+    argv = ["bash", script] if script.endswith(".sh") else [script]
+    while True:
+        payload = {
+            "at": time.time(), "script": script, "interval": interval,
+            "units": [], "verdict": None, "ok": False, "rc": None,
+            "error": None,
+        }
+        try:
+            if not os.path.exists(script):
+                raise FileNotFoundError(script)
+            proc = subprocess.run(argv, capture_output=True, text=True,
+                                  timeout=interval)
+            payload["rc"] = proc.returncode
+            text = proc.stdout or ""
+            if proc.stderr:
+                text += "\n" + proc.stderr
+            payload.update(parse_check_services(text))
+        except FileNotFoundError:
+            payload["error"] = "script not found: " + script
+        except subprocess.TimeoutExpired:
+            payload["error"] = "check-services.sh exceeded %ss" % int(interval)
+        except Exception as e:  # noqa: BLE001
+            payload["error"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+        shared["services"] = payload  # single assignment: readers never see a mix
+        time.sleep(interval)
+
+
 def pick_backend(cfg, model, backend_name=None):
     """Explicit backend name / 'name/model' alias first, then model match,
     then any online backend."""
@@ -934,6 +1041,7 @@ def build_stats(cfg, log, shared):
             "kv_usage": b.get("kv_usage"),
         } for b in cfg["backends"]],
         "speed": speed,
+        "services": shared.get("services"),
         "config_path": cfg["config_path"],
     }
 
@@ -964,6 +1072,8 @@ def main():
     t.start()
     h = threading.Thread(target=probe_backends, args=(cfg, shared, log), daemon=True)
     h.start()
+    s = threading.Thread(target=check_services, args=(cfg, shared), daemon=True)
+    s.start()
 
     async def run():
         server = await asyncio.start_server(
@@ -975,6 +1085,7 @@ def main():
         print(f"  openai api: http://localhost:{cfg['port']}/v1")
         print(f"  backends: " + ", ".join(
             f"{b['name']}@{b['url']}" for b in cfg["backends"]))
+        print(f"  services: {cfg['svc_script']} every {cfg['svc_interval']:.0f}s")
         async with server:
             await server.serve_forever()
 

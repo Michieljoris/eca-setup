@@ -57,6 +57,13 @@ backend wins (fine when one server runs at a time).
   carries the same numbers per request.
 - Probes backends every 5 s on `/v1/models` and scrapes vllm
   `/metrics` for KV-cache usage, shown as the Context fill bar.
+- The Services box runs `../scripts/check-services.sh` on an interval
+  (default 15 s) and shows one row per repo-managed unit: green when the unit
+  is active and enabled and its probe answers 2xx/3xx, orange when the enabled
+  state is wrong or the port answers 4xx/5xx, red when the unit is not active
+  or the probe never answered, grey when the systemd state is unreadable and
+  only the probe verdict carries information. Configure with
+  `[services] script` and `[services] interval`.
 
 ## Notes / gaps
 
