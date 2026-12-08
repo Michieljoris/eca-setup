@@ -51,6 +51,26 @@ if [ "$verify_rc" -ne 0 ]; then
 fi
 echo "  ok"
 
+# The repo-hosted apps (llmhub, eca-changes-web) are started by their units
+# under an absolute path, because the units are symlinked into
+# ~/.config/systemd/user and cannot be relative. Verify those paths still land
+# inside THIS repo: a moved or renamed checkout would otherwise only show up as
+# a unit failing to start.
+echo "==> unit ExecStart repo paths exist"
+unit_repo_paths=0
+while IFS= read -r tok; do
+	if [ ! -e "$tok" ]; then
+		echo "check: a unit's ExecStart points at missing $tok" >&2
+		exit 1
+	fi
+	unit_repo_paths=$((unit_repo_paths + 1))
+done < <(grep -ho "$REPO[^ \"]*" "$REPO"/systemd/*.service | sort -u)
+if [ "$unit_repo_paths" -lt 2 ]; then
+	echo "check: found only $unit_repo_paths repo paths in the units; expected llmhub + eca-changes-web" >&2
+	exit 1
+fi
+echo "  ok ($unit_repo_paths paths)"
+
 echo "==> wrapper scripts syntax"
 for f in "$REPO/bin/eca-msb" "$REPO/bin/eca-jailed" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
 	bash -n "$f"
@@ -61,10 +81,14 @@ done
 echo "  ok"
 
 echo "==> python scripts compile"
-for f in "$REPO/bin/jai-watch-view" "$REPO/bin/audit-view" "$REPO/bin/jai-net-log.py" "$REPO/llmhub/llmhub.py" "$REPO/llmhub/fake-backend.py"; do
+for f in "$REPO/bin/jai-watch-view" "$REPO/bin/audit-view" "$REPO/bin/jai-net-log.py" "$REPO/llmhub/llmhub.py" "$REPO/llmhub/fake-backend.py" "$REPO/eca-changes-web/server.py"; do
 	python3 -m py_compile "$f"
 done
-find "$REPO" -name __pycache__ -type d -exec rm -rf {} +
+# __pycache__ never lives under .git, and pruning it also keeps find away from
+# the object database, where the jail's overlayfs can leave a dangling readdir
+# entry (a name that lists but does not stat). The cleanup is cosmetic, so a
+# failed traversal must not fail the gate.
+find "$REPO" -name .git -prune -o -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 echo "  ok"
 
 echo "==> live paths resolve (symlinks)"
@@ -97,7 +121,10 @@ done
 echo "  ok"
 
 echo "==> no secrets/env files reachable in the repo"
-if find "$REPO" -name "*.env" ! -name ".env.example" -not -path "*/.git/*" | grep . > /dev/null; then
+# Prune .git rather than filtering with -not -path: pruning skips the object
+# database entirely, so a dangling overlayfs entry there cannot leak a
+# "No such file or directory" into the log.
+if find "$REPO" -name .git -prune -o -name "*.env" ! -name ".env.example" -print | grep . > /dev/null; then
 	echo "check: found .env files in the repo" >&2
 	exit 1
 fi

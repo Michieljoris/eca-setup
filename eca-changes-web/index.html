@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eca-changes: overlay review</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1d2127; --panel2: #232830; --border: #333a45;
+    --fg: #d7dde6; --dim: #8a93a3; --accent: #6ea8fe;
+    --add: #3fb950; --mod: #d29922; --del: #f85149; --opa: #bc8cff;
+    --meta: #6e7681; --noop: #6e7681;
+    --diff-add-bg: #12261e; --diff-del-bg: #2a1418; --diff-hunk: #388bfd33;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+  header .meta { color: var(--dim); font-size: 12px; }
+  header input[type=search] {
+    background: var(--panel2); border: 1px solid var(--border); color: var(--fg);
+    border-radius: 6px; padding: 5px 9px; min-width: 220px;
+  }
+  header select, header button {
+    background: var(--panel2); border: 1px solid var(--border); color: var(--fg);
+    border-radius: 6px; padding: 5px 10px; cursor: pointer;
+  }
+  header label {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 10px; border-radius: 6px; cursor: pointer;
+  }
+  header label:hover { background: var(--panel2); }
+  input[type=checkbox] {
+    width: 18px; height: 18px; accent-color: #1f6feb; cursor: pointer;
+    margin: 0; flex: none;
+  }
+  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 600; }
+  button.danger  { background: #b62324; border-color: #b62324; color: #fff; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  main { display: grid; grid-template-columns: minmax(380px, 44%) 1fr; gap: 0; height: calc(100vh - 53px); }
+  #listpane { overflow: auto; border-right: 1px solid var(--border); }
+  #diffpane { overflow: auto; background: var(--panel); }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 4px 8px; text-align: left; vertical-align: top; }
+  thead th {
+    position: sticky; top: 0; background: var(--panel2); color: var(--dim);
+    font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border);
+    user-select: none;
+  }
+  thead th[data-col] { cursor: pointer; }
+  thead th[data-col]:hover { color: var(--fg); }
+  thead th .arr { font-size: 10px; }
+  tbody tr { border-bottom: 1px solid #22272e; cursor: pointer; }
+  tbody tr:hover { background: #20262e; }
+  tbody tr.selected { background: #1c2b3e; box-shadow: inset 3px 0 0 var(--accent); }
+  tbody td.check { width: 34px; }
+  tbody td.check input { pointer-events: none; }
+  .btn {
+    background: var(--panel2); border: 1px solid var(--border); color: var(--fg);
+    border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  td .btn.diffbtn { display: block; width: 100%; min-width: 80px; padding: 5px 12px; }
+  td.path { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 12.5px; word-break: break-all; }
+  td.size, td.changed { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .badge {
+    display: inline-block; min-width: 52px; text-align: center;
+    border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 700;
+    color: #0d1117;
+  }
+  .badge.ADD { background: var(--add); } .badge.MOD { background: var(--mod); }
+  .badge.DEL { background: var(--del); color: #fff; } .badge.OPAQUE { background: var(--opa); }
+  .badge.META, .badge.NOOP { background: var(--meta); color: #fff; }
+  #diffpane .placeholder { color: var(--dim); padding: 24px; }
+  #diffpane .diffhead {
+    position: sticky; top: 0; background: var(--panel2); padding: 8px 14px;
+    border-bottom: 1px solid var(--border); font-family: ui-monospace, monospace;
+    font-size: 12.5px; display: flex; gap: 12px; align-items: center;
+  }
+  pre.diff {
+    margin: 0; padding: 10px 0 20px; font-family: ui-monospace, "JetBrains Mono", monospace;
+    font-size: 12.5px; white-space: pre-wrap; word-break: break-all;
+  }
+  pre.diff .ln { display: block; padding: 0 14px; }
+  pre.diff .ln.add { background: var(--diff-add-bg); color: #7ee2a8; }
+  pre.diff .ln.del { background: var(--diff-del-bg); color: #ffa198; }
+  pre.diff .ln.hunk { background: var(--diff-hunk); color: #79c0ff; }
+  pre.diff .ln.meta { color: var(--dim); }
+  #toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 16px; max-width: 80vw; display: none; z-index: 20;
+    font-size: 13px; box-shadow: 0 6px 24px #0008;
+  }
+  #toast.err { border-color: var(--del); }
+  .warn {
+    padding: 8px 16px; background: #2d2412; color: #e3b341; font-size: 12.5px;
+    border-bottom: 1px solid var(--border);
+  }
+  .spinner { color: var(--dim); padding: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>eca-changes</h1>
+  <span class="meta" id="changesdir">loading&hellip;</span>
+  <input type="search" id="search" placeholder="filter paths&hellip;">
+  <select id="statusfilter">
+    <option value="">all statuses</option>
+    <option>MOD</option><option>ADD</option><option>DEL</option>
+    <option>OPAQUE</option><option>META</option><option>NOOP</option>
+  </select>
+  <label title="Hidden by default: atuin state and bash/zsh history (agent bash runs), the z.sh ranking database .z, jai-masked secret files, .jai, caches, .pyc/__pycache__, plus META (identical to home) and NOOP (whiteout of absent file) rows"><input type="checkbox" id="shownoise"> show noise</label>
+  <label><input type="checkbox" id="selectall"> select all visible</label>
+  <span class="meta" id="count"></span>
+  <span style="flex:1"></span>
+  <select id="poll" title="auto-refresh the overlay listing (the listing is re-run via eca-changes on every tick)">
+    <option value="0">poll off</option>
+    <option value="2000">poll 2s</option>
+    <option value="5000" selected>poll 5s</option>
+    <option value="15000">poll 15s</option>
+    <option value="60000">poll 60s</option>
+  </select>
+  <span class="meta" id="polstatus"></span>
+  <button id="refresh">refresh</button>
+  <button id="copybtn" class="primary" disabled>copy selected up</button>
+  <button id="delbtn" class="danger" disabled>delete selected</button>
+</header>
+<div class="warn">Copying writes into your real home directory. Whiteout (.wh.*) entries
+  delete the matching real file. Apply <b>after</b> unmounting the jail overlay
+  (<code>jai -u -j eca</code>); applying under a live mount can be masked or undone.</div>
+<main>
+  <div id="listpane">
+    <table>
+      <thead><tr>
+        <th style="width:34px"></th>
+        <th data-col="status" style="width:70px">status <span class="arr"></span></th>
+        <th data-col="path">path <span class="arr"></span></th>
+        <th data-col="size" style="width:110px">size / diff <span class="arr"></span></th>
+        <th data-col="changed" style="width:120px">changed <span class="arr"></span></th>
+        <th style="width:104px"></th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="spinner" id="loading">loading&hellip;</div>
+  </div>
+  <div id="diffpane"><div class="placeholder">Click a file to see its diff (real file vs staged overlay copy).</div></div>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+let ROWS = [];
+const SEL = new Set();
+let SORT = { col: null, dir: 1 };
+
+// Polling: re-run /api/list on a timer so live jail edits show up without a
+// manual refresh. A background tick only re-renders when the listing actually
+// changes (path/status/size/changed), so scroll position, selection and an
+// open diff survive. Polling pauses while a tab is hidden or a copy POST is
+// in flight; the interval is remembered in localStorage.
+const POLL_KEY = "eca-changes-web.poll";
+let POLL_MS = 5000;
+let POLL_TIMER = null;
+let POLL_FAILED = false;
+let IN_FLIGHT = false;
+let LAST_SIG = null;
+let LAST_UPDATED = "";
+let DIFF_PATH = null;
+let DIFF_SIG = null;
+
+// Noise: atuin/bash history churned by agent bash runs, secret files jai
+// masks for security, eca's own cache, and the .jai dir itself. Hidden
+// unless "show noise". Globs are relative to $HOME, bash-style (* spans
+// path segments). A pattern "X" or "X/*" hides the entry AND everything
+// under it, so whole-dir whiteouts (DEL .ssh, NOOP .aws) are caught too.
+// server.py appends ~/.jai/.defaults (jai's own mask list) when readable.
+// .atuin/* covers atuin's own state dir (logs/, bin/, DB) as well as the
+// older .local/share/atuin layout; .z is the classic z.sh (rake/z) ranking
+// database, rewritten on every cd (agent shells cd constantly).
+const NOISE_BUILTIN = [
+  ".atuin/*", ".local/share/atuin/*", ".bash_history", ".bash_history.*",
+  ".zsh_history", ".zsh_history.*", ".z",
+  ".ssh/*", ".gnupg/*", ".password-store/*", ".aws/*", ".azure/*",
+  ".config/gcloud/*", ".config/gh/*", ".config/google-chrome/*",
+  ".config/mozilla/*", ".mozilla/*", ".config/BraveSoftware/*", ".config/chromium/*",
+  ".config/Keybase/*", ".config/kube/*", ".config/OpenRA/*",
+  ".local/share/keyrings/*", ".netrc", ".git-credentials",
+  ".docker/*", ".java/.userPrefs/*", ".ivy2/*", ".m2/settings.xml",
+  ".cache/*", "*/.cache/*", ".jai/*",
+  "*.pyc", "*/__pycache__/*"
+];
+function escapeRe(s) { return s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"); }
+let NOISE_RES = [];
+function rebuildNoise(extra) {
+  const pats = [...NOISE_BUILTIN, ...(extra || [])]
+    .map(g => String(g).trim()).filter(Boolean);
+  NOISE_RES = pats.map(g => {
+    const base = g.replace(/\/\*$/, "");
+    return new RegExp("^" + base.split("*").map(escapeRe).join(".*") + "(/.*)?$");
+  });
+}
+rebuildNoise();
+const isNoise = p => NOISE_RES.some(r => r.test(p));
+
+function sizeBytes(s) {
+  const m = String(s).match(/^([\d.,]+)\s*([KMGTP]i)?B?/);
+  if (!m) return 0;
+  const mult = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
+  let v = parseFloat(String(m[1]).replace(",", ".")) || 0;
+  if (m[2]) v *= mult[m[2][0]] * (m[2][1] === "i" ? 1.024 : 1);
+  return v;
+}
+
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"']/g, c => ({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function toast(msg, isErr) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = isErr ? "err" : "";
+  t.style.display = "block";
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.style.display = "none", 6000);
+}
+
+// Content signature of the listing: ignores ordering noise from the server
+// and catches every change the UI shows (status flip, size, mtime column).
+function signature(rows) {
+  return rows.map(r => [r.path, r.status, r.size, r.changed].join("\u0001")).join("\u0002");
+}
+
+function fmtInterval(ms) {
+  return ms >= 1000 ? (ms / 1000) + "s" : ms + "ms";
+}
+
+function updatePollStatus() {
+  const parts = [];
+  if (!POLL_MS) parts.push("poll off");
+  else if (document.hidden) parts.push("poll paused (tab hidden)");
+  else parts.push("polling " + fmtInterval(POLL_MS));
+  if (LAST_UPDATED) parts.push("updated " + LAST_UPDATED);
+  $("polstatus").textContent = parts.join(" · ");
+}
+
+// opts: {quiet} = background tick (no spinner, no repeated error toast,
+// no-op when unchanged); {force} = ignore the signature check.
+async function loadList(opts) {
+  const quiet = !!(opts && opts.quiet);
+  const force = !!(opts && opts.force);
+  const pane = $("listpane");
+  const scrollTop0 = pane.scrollTop;
+  if (!quiet) $("loading").style.display = "block";
+  try {
+    const r = await fetch("/api/list", { cache: "no-store" });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    POLL_FAILED = false;
+    LAST_UPDATED = new Date().toTimeString().slice(0, 8);
+    $("changesdir").textContent = j.changes_dir;
+    const rows = j.rows || [];
+    const changed = force || signature(rows) !== LAST_SIG;
+    if (!changed) { updatePollStatus(); return; }
+    LAST_SIG = signature(rows);
+    ROWS = rows;
+    rebuildNoise(j.noise || []);
+    for (const p of [...SEL]) if (!ROWS.some(r => r.path === p)) SEL.delete(p);
+    render();
+    pane.scrollTop = scrollTop0; // render() rebuilds tbody; keep the reader's place
+    refreshOpenDiff();
+  } catch (e) {
+    if (!quiet || !POLL_FAILED) {
+      toast("list failed: " + e.message, true);
+      POLL_FAILED = true;
+    }
+    $("polstatus").textContent = "list failed: " + e.message;
+  } finally {
+    if (!quiet) $("loading").style.display = "none";
+    updatePollStatus();
+  }
+}
+
+// Keep the diff pane honest across ticks: reload when the row's own state
+// changed, and say so when the file left the overlay (copied up or removed).
+function refreshOpenDiff() {
+  if (!DIFF_PATH) return;
+  const r = ROWS.find(x => x.path === DIFF_PATH);
+  if (!r) {
+    DIFF_SIG = null;
+    $("diffpane").innerHTML =
+      `<div class="diffhead">${esc(DIFF_PATH)}</div>` +
+      `<div class="placeholder">no longer in the overlay (copied up or removed)</div>`;
+    return;
+  }
+  const sig = [r.status, r.size, r.changed].join("\u0001");
+  if (sig === DIFF_SIG) return;
+  DIFF_SIG = sig;
+  loadDiff(DIFF_PATH);
+}
+
+function visibleRows() {
+  const q = $("search").value.trim().toLowerCase();
+  const st = $("statusfilter").value;
+  const noise = $("shownoise").checked;
+  return ROWS.filter(r =>
+    (!st || r.status === st) &&
+    (noise || !isNoise(r.path)) &&
+    // META/NOOP hidden by default like the eca-changes CLI; an explicit
+    // status filter overrides this.
+    (noise || st || (r.status !== "META" && r.status !== "NOOP")) &&
+    (!q || r.path.toLowerCase().includes(q)));
+}
+
+function sortRows(rows) {
+  if (!SORT.col) return rows; // default: severity order from the server
+  const { col, dir } = SORT;
+  return [...rows].sort((a, b) => {
+    let r;
+    if (col === "size") r = sizeBytes(a.size) - sizeBytes(b.size);
+    else r = String(a[col]).localeCompare(String(b[col]));
+    return r * dir;
+  });
+}
+
+function render() {
+  const rows = sortRows(visibleRows());
+  const tb = $("rows");
+  tb.innerHTML = "";
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    if (SEL.has(r.path)) tr.className = "selected";
+    const isDel = r.status === "DEL";
+    const canDiff = !isDel;
+    tr.innerHTML =
+      `<td class="check"><input type="checkbox" tabindex="-1" ${SEL.has(r.path) ? "checked" : ""}></td>` +
+      `<td><span class="badge ${r.status}">${r.status}</span></td>` +
+      `<td class="path">${esc(r.path)}${isDel ? " <span style='color:var(--dim)'>(will be deleted)</span>" : ""}</td>` +
+      `<td class="size">${esc(r.size)}</td>` +
+      `<td class="changed">${esc(r.changed)}</td>` +
+      (canDiff ? `<td><button class="btn diffbtn" title="show diff">diff</button></td>`
+               : `<td></td>`);
+    // clicking anywhere on the row (including the checkbox cell) toggles
+    // selection; the checkbox itself is pointer-events:none so there is
+    // exactly one toggle per click
+    tr.addEventListener("click", ev => {
+      if (ev.target.closest(".diffbtn")) return;
+      const on = !SEL.has(r.path);
+      if (on) SEL.add(r.path); else SEL.delete(r.path);
+      tr.querySelector("input").checked = on;
+      tr.className = on ? "selected" : "";
+      updateButtons();
+    });
+    const dbtn = tr.querySelector(".diffbtn");
+    if (dbtn) dbtn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      loadDiff(r.path);
+    });
+    tb.appendChild(tr);
+  }
+  const st = $("statusfilter").value;
+  const hiddenCount = ROWS.filter(r => !SEL.has(r.path) &&
+    (!$("shownoise").checked &&
+     (isNoise(r.path) || (st === "" && (r.status === "META" || r.status === "NOOP"))))).length;
+  $("count").textContent = `${SEL.size} selected / ${rows.length} shown` +
+    (rows.length !== ROWS.length ? ` (of ${ROWS.length})` : "") +
+    (hiddenCount ? `, ${hiddenCount} hidden` : "");
+  for (const th of document.querySelectorAll("thead th[data-col]")) {
+    th.querySelector(".arr").textContent =
+      th.dataset.col === SORT.col ? (SORT.dir > 0 ? "\u25B2" : "\u25BC") : "";
+  }
+  $("selectall").checked = rows.length > 0 && rows.every(r => SEL.has(r.path));
+  updateButtons();
+}
+
+function updateButtons() {
+  let hasDel = false, hasCopy = false;
+  for (const p of SEL) {
+    const r = ROWS.find(x => x.path === p);
+    if (r && r.status === "DEL") hasDel = true; else hasCopy = true;
+  }
+  $("copybtn").disabled = !hasCopy;
+  $("copybtn").textContent = `copy up (${[...SEL].filter(p => {
+    const r = ROWS.find(x => x.path === p); return !(r && r.status === "DEL");
+  }).length})`;
+  $("delbtn").disabled = !hasDel;
+  $("delbtn").textContent = `delete (${[...SEL].filter(p => {
+    const r = ROWS.find(x => x.path === p); return r && r.status === "DEL";
+  }).length})`;
+}
+
+async function loadDiff(path) {
+  DIFF_PATH = path;
+  const row = ROWS.find(x => x.path === path);
+  DIFF_SIG = row ? [row.status, row.size, row.changed].join("\u0001") : null;
+  const pane = $("diffpane");
+  pane.innerHTML = `<div class="diffhead">${esc(path)}</div><div class="spinner">loading diff&hellip;</div>`;
+  try {
+    const r = await fetch("/api/diff?path=" + encodeURIComponent(path));
+    const j = await r.json();
+    if (j.error) { pane.innerHTML = `<div class="diffhead">${esc(path)}</div><div class="placeholder">${esc(j.error)}</div>`; return; }
+    pane.innerHTML = `<div class="diffhead">${esc(path)} <span style="color:var(--dim)">(real &rarr; staged)</span></div>` +
+      renderDiff(j.diff);
+  } catch (e) {
+    pane.innerHTML = `<div class="placeholder">diff failed: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderDiff(text) {
+  if (!text || !text.trim()) return `<pre class="diff"><span class="ln meta">no differences</span></pre>`;
+  if (/Binary files .* differ|diff: .* binary/i.test(text))
+    return `<pre class="diff"><span class="ln meta">binary file (no textual diff available)</span></pre>`;
+  const out = [];
+  for (const line of text.split("\n")) {
+    let cls = "";
+    if (line.startsWith("+++") || line.startsWith("---")) cls = "meta";
+    else if (line.startsWith("@@")) cls = "hunk";
+    else if (line.startsWith("+")) cls = "add";
+    else if (line.startsWith("-")) cls = "del";
+    out.push(`<span class="ln ${cls}">${esc(line) || "&nbsp;"}</span>`);
+  }
+  return `<pre class="diff">${out.join("")}</pre>`;
+}
+
+async function post(paths, forceDelete) {
+  const btns = [$("copybtn"), $("delbtn")];
+  btns.forEach(b => b.disabled = true);
+  IN_FLIGHT = true; // pause polling so ticks cannot interleave with the apply
+  DIFF_SIG = null;  // real home just changed; re-read the open diff after the reload
+  try {
+    const r = await fetch("/api/copy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: [...paths], force_delete: !!forceDelete })
+    });
+    const j = await r.json();
+    const ok = j.results.filter(x => x.ok);
+    const bad = j.results.filter(x => !x.ok);
+    toast(`${ok.length} applied` + (bad.length ? `, ${bad.length} failed: ` + bad.map(x => x.path + " (" + x.msg + ")").join("; ") : ""), bad.length > 0);
+    for (const p of paths) SEL.delete(p);
+    await loadList({ force: true });
+  } catch (e) {
+    toast("copy failed: " + e.message, true);
+  } finally {
+    IN_FLIGHT = false;
+    updateButtons();
+    schedulePoll();
+  }
+}
+
+function selectedSplit() {
+  const dels = [], copies = [];
+  for (const p of SEL) {
+    const r = ROWS.find(x => x.path === p);
+    (r && r.status === "DEL" ? dels : copies).push(p);
+  }
+  return { dels, copies };
+}
+
+$("copybtn").addEventListener("click", () => {
+  const { copies } = selectedSplit();
+  if (!copies.length) return;
+  if (!confirm(`Copy ${copies.length} staged file(s) into your real home directory?`)) return;
+  post(copies, false);
+});
+$("delbtn").addEventListener("click", () => {
+  const { dels } = selectedSplit();
+  if (!dels.length) return;
+  if (!confirm(`Delete ${dels.length} real file(s)/dir(s) from your home directory (whiteout apply)?`)) return;
+  post(dels, true);
+});
+function schedulePoll() {
+  clearTimeout(POLL_TIMER);
+  POLL_TIMER = null;
+  if (!POLL_MS || document.hidden) { updatePollStatus(); return; }
+  POLL_TIMER = setTimeout(async () => {
+    if (IN_FLIGHT || document.hidden) { schedulePoll(); return; }
+    await loadList({ quiet: true });
+    schedulePoll();
+  }, POLL_MS);
+  updatePollStatus();
+}
+
+$("poll").addEventListener("change", () => {
+  const v = parseInt($("poll").value, 10);
+  POLL_MS = isNaN(v) || v < 0 ? 0 : v;
+  try { localStorage.setItem(POLL_KEY, String(POLL_MS)); } catch (e) { /* private mode */ }
+  schedulePoll();
+  if (POLL_MS) loadList({ quiet: true });
+});
+
+document.addEventListener("visibilitychange", () => {
+  schedulePoll();
+  if (!document.hidden) loadList({ quiet: true });
+});
+
+$("refresh").addEventListener("click", () => loadList({ force: true }));
+$("search").addEventListener("input", render);
+$("statusfilter").addEventListener("change", render);
+$("shownoise").addEventListener("change", render);
+for (const th of document.querySelectorAll("thead th[data-col]")) {
+  th.addEventListener("click", () => {
+    const c = th.dataset.col;
+    if (SORT.col === c) SORT.dir = -SORT.dir; else { SORT.col = c; SORT.dir = 1; }
+    render();
+  });
+}
+$("selectall").addEventListener("change", () => {
+  const on = $("selectall").checked;
+  for (const r of visibleRows()) { if (on) SEL.add(r.path); else SEL.delete(r.path); }
+  render();
+});
+
+// Restore the remembered poll interval, but only if it is one of the
+// offered options (a stale value would blank the select).
+(function initPoll() {
+  let saved = null;
+  try { saved = parseInt(localStorage.getItem(POLL_KEY), 10); } catch (e) { saved = null; }
+  if (saved !== null && !isNaN(saved) &&
+      [...$("poll").options].some(o => parseInt(o.value, 10) === saved)) {
+    POLL_MS = saved;
+    $("poll").value = String(saved);
+  }
+})();
+
+loadList();
+schedulePoll();
+</script>
+</body>
+</html>

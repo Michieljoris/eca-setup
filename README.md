@@ -23,7 +23,8 @@ and the documentation.
   audit log).
 - `systemd/` — the three bridge units (`kagi`, `kiwix`, `distill`), each
   bridging a stdio MCP server to streamable HTTP on 127.0.0.1:5555/5556/5557,
-  plus `eca-changes-web` (jail overlay review UI on 127.0.0.1:8642),
+  plus `eca-changes-web` (jail overlay review UI on 127.0.0.1:8642, serving
+  `eca-changes-web/` from this repo),
   `jai-monitoring` (the jai watch stack), `jai-net` (the mitmdump proxy on
   127.0.0.1:3128; `mitmdump` writes its flow detail to stdout, so the flows
   land in the user journal — `journalctl --user -u jai-net -f` — and there is
@@ -38,6 +39,14 @@ and the documentation.
   also appears in the UI. The live config (`~/.config/llmhub/config.toml`) is
   machine-local and never tracked; the unit names this directory's `llmhub.py`
   by its real path, so no `~/src/llmhub` alias is needed.
+- `eca-changes-web/` — the jail overlay review UI (`server.py`, `index.html`;
+  stdlib Python only, no pip dependencies). Its unit is
+  `systemd/eca-changes-web.service` on 127.0.0.1:8642, and it runs on the host,
+  never in the jail, because copying staged changes into the real home has to
+  happen outside the sandbox. `server.py` serves `index.html` from its own
+  directory and shells out to `eca-changes`, so no path beyond the unit's
+  `ExecStart` is pinned; the noise-filter glob list lives in `index.html`
+  (`NOISE_BUILTIN`), merged with `~/.jai/.defaults` at load.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
 - `scripts/reload.sh` — daemon-reload + restart the repo's units (all, or
