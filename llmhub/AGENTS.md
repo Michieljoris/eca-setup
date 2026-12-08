@@ -9,7 +9,10 @@
   otherwise read from the directory next to `llmhub.py`).
 - `fake-backend.py` — minimal OpenAI-compatible SSE server for testing
   without a GPU (`python3 fake-backend.py 9100`).
-- `services/llmhub.service` — copy of the installed systemd user unit.
+- `../systemd/llmhub.service` — the systemd user unit, tracked one directory
+  up in the eca-setup repo; `~/.config/systemd/user/llmhub.service` is a
+  symlink to it. `ExecStart` points at `/home/mj/src/llmhub/llmhub.py`, which
+  is a symlink into this directory, so edits here take effect on restart.
 - Config: `~/.config/llmhub/config.toml` (port, metrics, `[[backend]]`
   list). `config-example.toml` in the repo mirrors the live config;
   `config-test.toml` is a port-8378 copy for side-by-side runs.

@@ -34,17 +34,6 @@
         }
       }
     },
-    "llmhub": {
-      "api": "openai-chat",
-      "url": "http://localhost:8377/v1",
-      "fetchModels": true,
-      "httpClient": {
-        "version": "http-1.1"
-      },
-      "models": {
-        "qwen4": { "imageInput": true, "limit": { "context": 262144 } }
-      }
-    },
     "redshift": {
       "api": "openai-chat",
       "url": "http://localhost:8005/v1",
@@ -55,9 +44,18 @@
       "models": {
         "Inkling-2-Mini": { "imageInput": true }
       }
+    },
+    "llmhub": {
+      "api": "openai-chat",
+      "url": "http://localhost:8377/v1",
+      "fetchModels": true,
+      "httpClient": {
+        "version": "http-1.1"
+      },
+      "models": {}
     }
   },
-  "defaultModel": "paiton/qwen4",
+  "defaultModel": "llmhub/qwen4",
   "defaultAgent": "my-code",
   "mcpServers": {
     "kiwix": {

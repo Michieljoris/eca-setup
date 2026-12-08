@@ -50,7 +50,7 @@ done
 echo "  ok"
 
 echo "==> python scripts compile"
-for f in "$REPO/bin/jai-watch-view" "$REPO/bin/audit-view" "$REPO/bin/jai-net-log.py" "$REPO/llmhub/llmhub.py"; do
+for f in "$REPO/bin/jai-watch-view" "$REPO/bin/audit-view" "$REPO/bin/jai-net-log.py" "$REPO/llmhub/llmhub.py" "$REPO/llmhub/fake-backend.py"; do
 	python3 -m py_compile "$f"
 done
 find "$REPO" -name __pycache__ -type d -exec rm -rf {} +

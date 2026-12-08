@@ -25,9 +25,10 @@ and the documentation.
   127.0.0.1:3128; the mitmweb binary itself is a prerequisite, never tracked),
   and `llmhub` (the local-LLM proxy).
 - `llmhub/` — the llmhub app (`llmhub.py`, `dashboard.html`,
-  `config-example.toml`; stdlib Python only). The live config
-  (`~/.config/llmhub/config.toml`) is machine-local and never tracked;
-  `~/src/llmhub` is a symlink to this directory.
+  `fake-backend.py`, `config-example.toml`; stdlib Python only, no pip
+  dependencies). Its unit is `systemd/llmhub.service` on 127.0.0.1:8377. The
+  live config (`~/.config/llmhub/config.toml`) is machine-local and never
+  tracked; `~/src/llmhub` is a symlink to this directory.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
 - `scripts/reload.sh` — daemon-reload + restart the repo's units (all, or

@@ -21,9 +21,9 @@ interval = 1.0
 # or the model alias "<name>/<model>" in any request.
 
 [[backend]]
-name = "paiton-qwen4"
+name = "paiton"
 url = "http://localhost:8000"
-models = ["qwen4", "paiton/qwen4"]
+models = ["qwen4", "inkling-2-mini"]
 
 [[backend]]
 name = "strata"
@@ -33,7 +33,7 @@ models = ["qwen4-35b-a3b-balanced"]
 [[backend]]
 name = "redshift"
 url = "http://localhost:8005"
-models = ["Inkling-2-Mini", "inkling-2-mini"]
+models = ["Inkling-2-Mini"]
 
 [[backend]]
 name = "fake-test"

@@ -63,4 +63,5 @@ backend wins (fine when one server runs at a time).
 - PCIe tile shows link generation and width only; instantaneous PCIe MB/s
   is not exposed by this ROCm's gpu_metrics (fields unpopulated).
 - "Experts in VRAM" row is a placeholder; no current backend exposes it.
-- `fake-backend.py` is a tiny test server (`python3 fake-backend.py 9100`).
+- `fake-backend.py` is a tiny test server (`python3 fake-backend.py 9100`);
+  it is tracked here and runnable straight from `llmhub/`.
