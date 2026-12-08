@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llmhub</title>
+<style>
+  :root {
+    --bg: #0b0b0b; --panel: #151515; --border: #262626;
+    --accent: #3fe0a5; --accent-dim: #1d7a58; --orange: #f2b04c;
+    --text: #e8e8e8; --dim: #8a8a8a; --err: #e05f5f;
+    --mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: var(--mono); font-size: 13px; padding: 10px;
+  }
+  h1 { font-size: 13px; color: var(--dim); margin: 0 0 10px; font-weight: normal; }
+  h1 b { color: var(--text); }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+  .tile {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px 6px; min-height: 118px;
+    display: flex; flex-direction: column;
+  }
+  .tile .label { color: var(--dim); margin-bottom: 2px; }
+  .tile .value { font-size: 19px; font-weight: 700; line-height: 1.2; }
+  .tile .value.temp { color: var(--orange); }
+  .tile .sub { color: var(--dim); margin: 2px 0 6px; font-size: 12px; }
+  .tile .dbars { margin-top: 4px; }
+  .tile .dm { display: flex; justify-content: space-between; margin: 5px 0 3px; font-size: 12px; }
+  .tile .dm .dl { color: var(--text); font-weight: 700; }
+  .tile .dm .dv { color: var(--dim); }
+  .tile .dbar { height: 5px; background: #232323; border-radius: 3px;
+                overflow: hidden; margin-bottom: 5px; }
+  .tile .dbar > div { height: 100%; background: var(--accent); border-radius: 3px; }
+  .tile .dbar > div.warn { background: var(--orange); }
+  .tile canvas { width: 100%; height: 42px; margin-top: auto; }
+
+  .mid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 16px; margin-top: 16px; }
+  @media (max-width: 1100px) { .mid { grid-template-columns: 1fr; } }
+
+  .meter { margin-bottom: 14px; }
+  .meter .mrow { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .meter .mrow .name { font-weight: 700; }
+  .meter .mrow .name.ctx { color: var(--accent); }
+  .meter .mrow .name.exp { color: var(--accent); }
+  .meter .mrow .name.ram { color: var(--accent); }
+  .meter .mrow .vals { color: var(--text); }
+  .meter .mrow .vals .pct { color: var(--dim); margin-left: 8px; }
+  .bar { height: 18px; background: #232323; border-radius: 4px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--accent); border-radius: 4px;
+               transition: width .5s; min-width: 0; }
+  .bar > div.orange { background: var(--orange); }
+
+  table { border-collapse: collapse; width: 100%; }
+  caption { text-align: left; color: var(--accent); font-weight: 700;
+            padding-bottom: 6px; caption-side: top; }
+  th { color: var(--dim); font-weight: normal; text-align: right;
+       padding: 2px 8px; border-bottom: 1px solid var(--border); }
+  th:first-child, td:first-child { text-align: left; }
+  td { padding: 3px 8px; text-align: right; white-space: nowrap; }
+  td.status { color: var(--accent); }
+  td.status.err { color: var(--err); }
+  td.status.run { color: var(--orange); }
+  tr:nth-child(odd) td { background: #101010; }
+
+  .backends { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .backend {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 12px; display: flex; align-items: center; gap: 10px;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--err); }
+  .dot.on { background: var(--accent); }
+  .backend .bname { font-weight: 700; }
+  .backend .bmeta { color: var(--dim); font-size: 12px; }
+  .backend .berr { color: var(--err); font-size: 12px; }
+  .footer { color: var(--dim); margin-top: 14px; font-size: 12px; }
+  .footer code { color: var(--text); }
+</style>
+</head>
+<body>
+<h1><b>llmhub</b> &nbsp;local LLM router + dashboard &nbsp;<span id="clock"></span></h1>
+
+<div class="tiles" id="tiles"></div>
+
+<div class="mid">
+  <div>
+    <div class="meter">
+      <div class="mrow">
+        <span class="name ctx">Context fill</span>
+        <span class="vals"><span id="ctx-tok">--</span>
+          <span id="ctx-win"></span>
+          <span class="pct" id="ctx-pct"></span></span>
+      </div>
+      <div class="bar"><div id="ctx-bar" style="width:0%"></div></div>
+    </div>
+    <div class="meter">
+      <div class="mrow">
+        <span class="name ram">System RAM</span>
+        <span class="vals"><span id="ram-val">--</span>
+          <span class="pct" id="ram-pct"></span></span>
+      </div>
+      <div class="bar"><div id="ram-bar" style="width:0%"></div></div>
+    </div>
+    <div class="backends" id="backends"></div>
+  </div>
+
+  <div>
+    <table>
+      <caption>Recent requests</caption>
+      <thead><tr>
+        <th>TIME</th><th>STATUS</th><th>BACKEND</th><th>PROMPT</th>
+        <th>REUSED</th><th>OUTPUT</th><th>TOK/S</th><th>TTFT</th>
+        <th>DECODE</th><th>PREFILL</th><th>DURATION</th>
+      </tr></thead>
+      <tbody id="reqs"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="footer">
+  agents: <code>http://localhost:<span id="port"></span>/v1</code>
+  &nbsp;config: <code id="cfgpath">loading...</code>
+  &nbsp;backends: <code id="backendlist"></code>
+</div>
+
+<script>
+"use strict";
+const TILES = [
+  { key: "speed",  label: "Speed",      fmt: v => v==null?"--":v.toFixed(1)+" tok/s", sub: () => "now" },
+  { key: "gpu",    label: "GPU load",   fmt: v => v==null?"--":v+" %",                 sub: s => s.gpu_name||"GPU" },
+  { key: "vram",   label: "VRAM",       fmt: s => s.vram_used_gb==null?"--":s.vram_used_gb+" / "+s.vram_total_gb+" GB", sub: () => "graphics memory" },
+  { key: "temp",   label: "GPU temp",   fmt: v => v==null?"--":v.toFixed(0)+" \u00b0C", sub: () => "", temp: true },
+  { key: "power",  label: "Power",      fmt: s => s.power_w==null?"--":s.power_w.toFixed(0)+" W", sub: s => s.power_cap_w?("of "+s.power_cap_w.toFixed(0)+" W limit"):"" },
+  { key: "cputemp", label: "CPU temp",  fmt: v => v==null?"--":v.toFixed(0)+" \u00b0C", sub: () => "" },
+  { key: "cpu",    label: "CPU",        fmt: v => v==null?"--":v.toFixed(0)+" %",      sub: s => s.cpu_threads?(s.cpu_threads+" threads"):"" },
+  { key: "disk",   label: "Disk IO",    bars: true },
+  { key: "net",    label: "Network",    bars: true },
+  { key: "uptime", label: "Uptime / OS", nograph: true, fmt: s => s.uptime_s==null?"--":fmtUptime(s.uptime_s), sub: s => [s.os_pretty, s.os_nick?("nick: "+s.os_nick):null, s.kernel?("linux "+s.kernel):null, s.rocm?("rocm "+s.rocm):null].filter(Boolean).join("  ") || "" },
+  { key: "diskfree", label: "Disk space", nograph: true, bars: true },
+];
+
+function renderBars(ref, rows) {
+  const box = ref.bars;
+  box.textContent = "";
+  for (const r of rows) {
+    const m = el("div", "dm");
+    m.append(el("span", "dl", r.label), el("span", "dv", r.text));
+    const bar = el("div", "dbar");
+    const fill = el("div", r.orange ? "warn" : "");
+    fill.style.width = Math.min(r.pct, 100).toFixed(1) + "%";
+    bar.append(fill);
+    box.append(m, bar);
+  }
+}
+
+function renderDiskTile(ref, disks) {
+  renderBars(ref, disks.map(d => {
+    const pct = d.total_gb ? 100 * (1 - d.free_gb / d.total_gb) : 0;
+    return { label: d.label,
+             text: fmtBytes(d.free_gb*1e9) + " free / " + fmtBytes(d.total_gb*1e9),
+             pct: pct, orange: pct >= 90 };
+  }));
+}
+
+function renderDiskIoTile(ref, s, hist) {
+  const rows = [];
+  for (const [label, v, hk, orange] of [
+      ["read",  s.disk_read_mbs,  "disk_read_mbs",  false],
+      ["write", s.disk_write_mbs, "disk_write_mbs", true]]) {
+    const vals = (hist[hk] || []).filter(x => x != null);
+    const max = vals.length ? Math.max(...vals, 1e-9) : 1e-9;
+    rows.push({ label: label, text: v == null ? "--" : fmtRate(v),
+                pct: v == null ? 0 : 100 * v / max, orange: orange });
+  }
+  renderBars(ref, rows);
+}
+
+function renderNetTile(ref, s, hist) {
+  const rows = [];
+  for (const [label, v, tot, hk, orange] of [
+      ["down", s.net_rx_mbs, s.net_rx_total, "net_rx_mbs", false],
+      ["up",   s.net_tx_mbs, s.net_tx_total, "net_tx_mbs", true]]) {
+    const vals = (hist[hk] || []).filter(x => x != null);
+    const max = vals.length ? Math.max(...vals, 1e-9) : 1e-9;
+    rows.push({ label: label,
+                text: fmtRate(v) + (tot != null ? "  " + fmtBytes(tot) + " total" : ""),
+                pct: v == null ? 0 : 100 * v / max, orange: orange });
+  }
+  renderBars(ref, rows);
+}
+
+function el(t, cls, txt) { const e = document.createElement(t); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+
+const tilesDiv = document.getElementById("tiles");
+const tileRefs = {};
+for (const t of TILES) {
+  const d = el("div", "tile");
+  const lab = el("div", "label", t.label);
+  const val = t.bars ? null : el("div", "value" + (t.temp ? " temp" : ""), "--");
+  const sub = t.bars ? null : el("div", "sub", "");
+  const bars = t.bars ? el("div", "dbars") : null;
+  const cv = t.nograph ? null : el("canvas");
+  if (cv) { cv.width = 260; cv.height = 42; }
+  d.append(lab);
+  if (val) d.append(val, sub);
+  if (bars) d.append(bars);
+  if (cv) d.append(cv);
+  tilesDiv.append(d);
+  tileRefs[t.key] = { val, sub, bars, cv };
+}
+
+function sparkline(cv, data, color) {
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const vals = data.filter(v => v != null);
+  if (vals.length < 2) return;
+  const max = Math.max(...vals, 1e-9);
+  const n = data.length, w = cv.width, h = cv.height;
+  ctx.beginPath();
+  let started = false;
+  for (let i = 0; i < n; i++) {
+    const v = data[i];
+    if (v == null) continue;
+    const x = (i / (n - 1)) * w;
+    const y = h - (v / max) * (h - 4) - 2;
+    if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+  ctx.fillStyle = color + "33"; ctx.fill();
+}
+
+// dual series: fillKey drawn filled, lineKey drawn as a line on top
+function dualSpark(cv, hist, fillKey, lineKey) {
+  const h = hist[fillKey] || [];
+  sparkline(cv, h, "#3fe0a5");
+  const lh = hist[lineKey] || [];
+  if (lh.length > 1) {
+    const ctx2 = cv.getContext("2d");
+    const all = h.concat(lh).filter(v => v != null);
+    const max = Math.max(...all, 1e-9);
+    ctx2.beginPath();
+    let started = false;
+    const n = lh.length;
+    for (let i = 0; i < n; i++) {
+      const v = lh[i];
+      if (v == null) continue;
+      const x = (i / (n - 1)) * cv.width;
+      const y = cv.height - (v / max) * (cv.height - 4) - 2;
+      if (!started) { ctx2.moveTo(x, y); started = true; } else ctx2.lineTo(x, y);
+    }
+    ctx2.strokeStyle = "#f2b04c"; ctx2.lineWidth = 1.2; ctx2.stroke();
+  }
+}
+
+function fmtK(n) {
+  if (n == null) return "--";
+  if (n >= 1000000) return (n/1000000).toFixed(1)+"M";
+  if (n >= 1000) return Math.round(n/1000)+"K";
+  return String(n);
+}
+
+function fmtRate(mbs) {
+  if (mbs == null) return "--";
+  if (mbs >= 1) return mbs.toFixed(1)+" MB/s";
+  return Math.round(mbs*1000)+" KB/s";
+}
+
+function fmtBytes(b) {
+  if (b == null) return "--";
+  if (b >= 1e9) return (b/1e9).toFixed(1)+" GB";
+  if (b >= 1e6) return (b/1e6).toFixed(1)+" MB";
+  return Math.round(b/1e3)+" KB";
+}
+
+function fmtUptime(s) {
+  if (s == null) return "--";
+  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  if (d) return d+"d "+h+"h";
+  if (h) return h+"h "+m+"m";
+  return m+"m";
+}
+
+async function tick() {
+  let d;
+  try { d = await (await fetch("/api/stats", {cache:"no-store"})).json(); }
+  catch (e) { return; }
+  const s = d.sample || {};
+  const merged = Object.assign({}, s, {
+    gpu_name: s.gpu_name, pcie_width: s.pcie_width, pcie_speed_gts: s.pcie_speed_gts,
+  });
+
+  for (const t of TILES) {
+    const ref = tileRefs[t.key];
+    if (t.bars) {
+      if (t.key === "disk") {
+        renderDiskIoTile(ref, s, d.hist || {});
+        dualSpark(ref.cv, d.hist || {}, "disk_read_mbs", "disk_write_mbs");
+      } else if (t.key === "net") {
+        renderNetTile(ref, s, d.hist || {});
+        dualSpark(ref.cv, d.hist || {}, "net_rx_mbs", "net_tx_mbs");
+      } else {
+        renderDiskTile(ref, s.disks || []);
+      }
+      continue;
+    }
+    let cur;
+    if (t.key === "speed") cur = d.speed;
+    else if (t.key === "gpu") cur = s.gpu_pct;
+    else if (t.key === "vram") cur = s;
+    else if (t.key === "temp") cur = s.temp_c;
+    else if (t.key === "power") cur = s;
+    else if (t.key === "cputemp") cur = s.cpu_temp_c;
+    else if (t.key === "cpu") cur = s.cpu_pct;
+    else if (t.key === "uptime") cur = s;
+    else if (t.key === "diskfree") cur = s;
+    ref.val.textContent = t.fmt(cur);
+    let subTxt = t.sub(s);
+    if (t.key === "speed") {
+      // breakdown of the latest request: ttft / decode / prefill
+      const r = (d.requests||[])[0];
+      if (r && r.status === "done") {
+        const bits = [];
+        if (r.ttft != null) bits.push("ttft " + (r.ttft*1000).toFixed(0) + " ms");
+        if (r.decode != null) bits.push("decode " + r.decode.toFixed(0) + " tok/s");
+        if (r.prefill != null) bits.push("prefill " + r.prefill.toFixed(0) + " tok/s");
+        if (bits.length) subTxt = bits.join("  ");
+      }
+    }
+    ref.sub.textContent = subTxt;
+    const histKey = {
+      speed: "speed", gpu: "gpu_pct", vram: "vram_used_gb", temp: "temp_c",
+      power: "power_w", cputemp: "cpu_temp_c", cpu: "cpu_pct",
+    }[t.key];
+    const hist = (d.hist || {})[histKey] || [];
+    if (t.key === "speed") { /* prepend live speed to history client-side */
+      d._speedHist = (d._speedHist || []); d._speedHist.push(d.speed);
+      if (d._speedHist.length > 120) d._speedHist.shift();
+      sparkline(ref.cv, d._speedHist, "#3fe0a5");
+    } else if (!t.nograph) {
+      sparkline(ref.cv, hist, t.temp || t.key === "cputemp" ? "#f2b04c" : "#3fe0a5");
+    }
+  }
+
+  // context fill: prompt tokens in flight, or kv-cache percentage
+  const ctx = d.ctx || {};
+  const win = ctx.ctx_window && (ctx.ctx_window.max_model_len || ctx.ctx_window.context_length || ctx.ctx_window.max_context_length);
+  document.getElementById("ctx-tok").textContent =
+    ctx.prompt_tokens ? fmtK(ctx.prompt_tokens) + (ctx.inflight ? "  ("+ctx.inflight+" in flight)" : "") :
+    (ctx.kv_usage != null ? "kv " + (ctx.kv_usage<=1?(ctx.kv_usage*100).toFixed(0):(ctx.kv_usage).toFixed(0)) + "%" : "--");
+  document.getElementById("ctx-win").textContent = win ? " / "+fmtK(win) : "";
+  let pct = null;
+  if (ctx.kv_usage != null) pct = ctx.kv_usage <= 1 ? ctx.kv_usage*100 : ctx.kv_usage;
+  else if (ctx.prompt_tokens && win) pct = 100*ctx.prompt_tokens/win;
+  document.getElementById("ctx-pct").textContent = pct!=null ? pct.toFixed(0)+"%" : "";
+  document.getElementById("ctx-bar").style.width = (pct!=null?Math.min(pct,100):0)+"%";
+
+  // system ram
+  if (s.ram_total_gb != null) {
+    const p = 100*s.ram_used_gb/s.ram_total_gb;
+    document.getElementById("ram-val").textContent = s.ram_used_gb.toFixed(1)+" / "+s.ram_total_gb.toFixed(1)+" GB";
+    document.getElementById("ram-pct").textContent = p.toFixed(0)+"%";
+    document.getElementById("ram-bar").style.width = Math.min(p,100)+"%";
+  }
+
+  // backends
+  const bd = document.getElementById("backends"); bd.textContent = "";
+  for (const b of (d.backends||[])) {
+    const e = el("div", "backend");
+    e.append(el("span", "dot" + (b.online?" on":"")));
+    const col = el("div");
+    col.append(el("div", "bname", b.name));
+    const models = (b.models||[]).join(", ");
+    col.append(el("div", "bmeta", b.url + (models?"  "+models:"") +
+      (b.online && b.latency_ms!=null ? "  "+b.latency_ms+"ms" : "")));
+    if (!b.online && b.error) col.append(el("div", "berr", b.error));
+    e.append(col); bd.append(e);
+  }
+
+  // requests
+  const tb = document.getElementById("reqs"); tb.textContent = "";
+  for (const r of (d.requests||[])) {
+    const tr = el("tr");
+    const st = r.status === "done" ? "Done" : (r.status.startsWith("error") ? "Error" : r.status);
+    tr.append(
+      el("td", null, r.time),
+      el("td", "status" + (r.status==="done"?"":r.status.startsWith("error")?" err":" run"), st),
+      el("td", null, r.backend),
+      el("td", null, fmtK(r.prompt)),
+      el("td", null, fmtK(r.reused)),
+      el("td", null, r.output==null?"--":fmtK(r.output)),
+      el("td", null, r.tok_s==null?"--":r.tok_s.toFixed(1)),
+      el("td", null, r.ttft==null?"--":(r.ttft*1000).toFixed(0)+" ms"),
+      el("td", null, r.decode==null?"--":r.decode.toFixed(1)),
+      el("td", null, r.prefill==null?"--":r.prefill.toFixed(0)),
+      el("td", null, r.duration==null?"--":r.duration.toFixed(1)+" s"));
+    tb.append(tr);
+  }
+
+  // footer
+  document.getElementById("cfgpath").textContent = d.config_path || "";
+  document.getElementById("backendlist").textContent =
+    (d.backends||[]).map(b => b.name + (b.online?" \u25cf":" \u25cb")).join("  ");
+
+  document.getElementById("clock").textContent = new Date().toLocaleTimeString();
+}
+
+document.getElementById("port").textContent = location.port || "8377";
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 name: textfold
 description: >
   Read and fold documents into five levels of detail with the TextFold CLI
-  (python3 -m textfold). Load this skill when the user wants to read a long document,
+  (textfold). Load this skill when the user wants to read a long document,
   web page, arXiv paper, PDF, Word file or agent reply in stages — map first, then the
   parts that matter — before spending context on the whole text. Also use when
   documenting the TextFold format or asking about TextFold itself.
@@ -15,29 +15,29 @@ TextFold folds any text into five levels, coarsest first:
 `topic` → `takeaway` → `key` → `brief` → `full`. An agent reads the map first,
 then unfolds one section, rather than loading the whole text.
 
-## Commands (package already installed: `python3 -m textfold`)
+## Commands (package already installed: `textfold`)
 
 ```bash
 # The map: every section's topic (default)
-python3 -m textfold get <ref>
+textfold get <ref>
 
 # One section, deeper (topic|takeaway|key|brief|full)
-python3 -m textfold get <ref> --level key --section 3
+textfold get <ref> --level key --section 3
 
 # The whole document, in the TextFold format (docs/format.md)
-python3 -m textfold get <ref> --json
+textfold get <ref> --json
 
 # Only levels already written, never call a model
-python3 -m textfold get <ref> --level topic --no-generate
+textfold get <ref> --level topic --no-generate
 ```
 
 `<ref>` is a link (any web page, arXiv, PubMed Central, bioRxiv, medRxiv, Wikipedia, GitHub), an arXiv id, a DOI, or a file (.pdf, .docx, .pptx, .xlsx, .epub, .html, a picture, .md, .txt).
 
 Other commands:
 
-- `python3 -m textfold serve [--port PORT]` — local reader UI on localhost:3017 (or `--port`); not needed for CLI work
-- `python3 -m textfold export <ref>` — save a page as one file
-- `python3 -m textfold capture install` — browser extension install (not needed for agent use)
+- `textfold serve [--port PORT]` — local reader UI on localhost:3017 (or `--port`); not needed for CLI work
+- `textfold export <ref>` — save a page as one file
+- `textfold capture install` — browser extension install (not needed for agent use)
 
 ## Levels
 

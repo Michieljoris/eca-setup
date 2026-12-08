@@ -5,20 +5,44 @@
       "url": "https://openrouter.ai/api/v1",
       "key": "${cmd:if test -r /home/mj/.config/eca-secrets.env; then . /home/mj/.config/eca-secrets.env && printf %s \"$OPENROUTER_API_KEY\"; fi}",
       "models": {
-        "qwen/qwen4-max": {}
+        "qwen/qwen4-max": { "imageInput": true }
+      }
+    },
+    "strata": {
+      "api": "openai-chat",
+      "url": "http://127.0.0.1:8080/v1",
+      "fetchModels": true,
+      "models": {
+        "qwen4-35b-a3b-balanced": {"context": 256000, "imageInput": true }
       }
     },
     "paiton": {
       "api": "openai-chat",
-      "url": "http://localhost:8042/v1",
+      "url": "http://localhost:8000/v1",
       "fetchModels": true,
       "httpClient": {
         "version": "http-1.1"
       },
       "models": {
         "inkling-2-mini": {
+          "imageInput": true,
           "limit": { "context": 1048576, "output": 65536 }
+        },
+        "qwen4": {
+          "imageInput": true,
+          "limit": {"context": 262144}
         }
+      }
+    },
+    "llmhub": {
+      "api": "openai-chat",
+      "url": "http://localhost:8377/v1",
+      "fetchModels": true,
+      "httpClient": {
+        "version": "http-1.1"
+      },
+      "models": {
+        "qwen4": { "imageInput": true, "limit": { "context": 262144 } }
       }
     },
     "redshift": {
@@ -29,11 +53,11 @@
         "version": "http-1.1"
       },
       "models": {
-        "Inkling-2-Mini": {}
+        "Inkling-2-Mini": { "imageInput": true }
       }
     }
   },
-  "defaultModel": "paiton/inkling-2-mini",
+  "defaultModel": "paiton/qwen4",
   "defaultAgent": "my-code",
   "mcpServers": {
     "kiwix": {

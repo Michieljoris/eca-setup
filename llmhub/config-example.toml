@@ -1,0 +1,41 @@
+# llmhub: thin OpenAI-compatible proxy + web dashboard for local LLM servers.
+# Example config; the live one lives at ~/.config/llmhub/config.toml.
+# Edit and restart llmhub (or the systemd service) after changes.
+
+[proxy]
+port = 8377                # constant port agents connect to
+host = "0.0.0.0"
+
+[metrics]
+# sysfs card to read GPU stats from. "" = auto-detect the AMD card with VRAM.
+gpu_card = ""
+# seconds between dashboard samples
+interval = 1.0
+# mounts shown in the Disk space tile (plus the auto-detected second disk).
+# disks = ["/home", "/root"]
+
+# One [[backend]] per LLM server. url must be the base URL of its OpenAI API.
+# models: the model names the backend serves (used for routing).
+# At most one backend should be running at a time; if several are up, the
+# first healthy match wins. Route on the fly with a "backend": "<name>" field
+# or the model alias "<name>/<model>" in any request.
+
+[[backend]]
+name = "paiton-qwen4"
+url = "http://localhost:8000"
+models = ["qwen4", "paiton/qwen4"]
+
+[[backend]]
+name = "strata"
+url = "http://localhost:8080"
+models = ["qwen4-35b-a3b-balanced"]
+
+[[backend]]
+name = "redshift"
+url = "http://localhost:8005"
+models = ["Inkling-2-Mini", "inkling-2-mini"]
+
+[[backend]]
+name = "fake-test"
+url = "http://localhost:9100"
+models = ["fake"]

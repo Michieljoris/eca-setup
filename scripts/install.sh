@@ -53,6 +53,12 @@ else
 	info "note: node npx not at the expected mise path — the shim and units pin absolute paths"
 fi
 
+if [ -x "$HOME/.local/bin/mitmweb" ]; then
+	info "mitmweb: present (jai-net proxy)"
+else
+	info "note: mitmweb binary not at ~/.local/bin/mitmweb — jai-net.service needs it (pip/uv install)"
+fi
+
 # --- 2. links -----------------------------------------------------------
 echo "==> links"
 
@@ -81,9 +87,19 @@ link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-brid
 link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
 link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true
 link "$HOME/.local/bin/eca-reveal"                     "$REPO/bin/eca-reveal"          || true
+link "$HOME/.local/bin/jai-monitoring-start"           "$REPO/bin/jai-monitoring-start" || true
+link "$HOME/.local/bin/jai-watch"                      "$REPO/bin/jai-watch"            || true
+link "$HOME/.local/bin/jai-watch-view"                 "$REPO/bin/jai-watch-view"       || true
+link "$HOME/.local/bin/audit-view"                     "$REPO/bin/audit-view"           || true
+link "$HOME/.config/jai-net/log.py"                    "$REPO/bin/jai-net-log.py"       || true
+link "$HOME/src/llmhub"                                "$REPO/llmhub"                   || true
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
 link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true
+link "$HOME/.config/systemd/user/eca-changes-web.service" "$REPO/systemd/eca-changes-web.service" || true
+link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-monitoring.service" || true
+link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
+link "$HOME/.config/systemd/user/llmhub.service"       "$REPO/systemd/llmhub.service"       || true
 link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/eca-sandbox-overrides.json" || true
 
 # The clojure image context is built by scripts/build-image.sh from the repo;
@@ -96,7 +112,7 @@ fi
 
 # --- 3. units -----------------------------------------------------------
 echo "==> systemd units"
-UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service"
+UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service llmhub.service"
 if [ "$DRY" = 1 ]; then
 	for u in $UNITS; do
 		info "$u: $(systemctl --user is-active "$u" 2>/dev/null || echo unknown)"

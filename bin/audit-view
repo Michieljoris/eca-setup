@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""audit-view -- tiny localhost server for the jai-net audit log.
+
+Serves a single self-contained HTML page at / and the parsed log at
+/api/events (JSON). No dependencies beyond the Python 3 stdlib.
+
+Env:
+  AUDIT_VIEW_LOG       log file to read (default ~/jai-net/audit.jsonl)
+  AUDIT_VIEW_CONFIG    JSON filter config (default ~/.config/jai-net/audit-view.json)
+  AUDIT_VIEW_PORT    port to bind (default 8741); falls back to an
+                      OS-assigned port if the port is busy
+
+Config (all keys optional, all lists):
+  path_suffixes   http records whose path ends with one of these are hidden
+  exclude_src     records of these src values are hidden entirely
+  exclude_hosts   records whose host matches "host", "host:port" or "host/prefix"
+                  are hidden entirely
+"""
+import json
+import os
+import re
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8741
+LOG_PATH = Path(os.environ.get(
+    "AUDIT_VIEW_LOG",
+    Path.home() / "jai-net" / "audit.jsonl",
+))
+CONFIG_PATH = Path(os.environ.get(
+    "AUDIT_VIEW_CONFIG",
+    Path.home() / ".config" / "jai-net" / "audit-view.json",
+))
+
+DEFAULT_CONFIG = {
+    "path_suffixes": ["/v1/chat/completions"],
+    "exclude_src": ["server"],
+    "exclude_hosts": [],
+}
+
+
+def load_config():
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if isinstance(cfg, dict):
+            out = dict(DEFAULT_CONFIG)
+            for key in DEFAULT_CONFIG:
+                if isinstance(cfg.get(key), list):
+                    out[key] = cfg[key]
+            return out
+    except Exception:
+        pass
+    return dict(DEFAULT_CONFIG)
+
+
+def host_of(rec):
+    src = rec.get("src")
+    if src == "connect" or src == "http":
+        return (rec.get("pretty") or rec.get("host") or "").lower()
+    if src == "server":
+        addr = rec.get("addr") or ""
+        m = re.match(r"\('([^']*)',\s*(\d+)\)", addr)
+        if m:
+            return m.group(1).lower()
+    return ""
+
+
+def port_of(rec):
+    src = rec.get("src")
+    if src == "connect" or src == "http":
+        try:
+            return int(rec.get("port"))
+        except Exception:
+            return None
+    if src == "server":
+        addr = rec.get("addr") or ""
+        m = re.match(r"\('([^']*)',\s*(\d+)\)", addr)
+        if m:
+            return int(m.group(2))
+    return None
+
+
+def passes_filter(rec, cfg):
+    src = rec.get("src") or ""
+    if src in cfg["exclude_src"]:
+        return False
+    host = host_of(rec)
+    port = port_of(rec)
+    for pattern in cfg["exclude_hosts"]:
+        p = str(pattern).strip().lower()
+        if not p:
+            continue
+        if ":" in p:
+            ph, _, pp = p.rpartition(":")
+            if host == ph and (not pp or str(port) == pp):
+                return False
+        else:
+            if host == p:
+                return False
+    # path suffix filter for http records
+    if src == "http":
+        path = (rec.get("path") or "").lower()
+        for suffix in cfg["path_suffixes"]:
+            if suffix and path.endswith(str(suffix).lower()):
+                return False
+    return True
+
+
+def human_time(ts):
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime("%H:%M:%S")
+    except Exception:
+        return "--:--:--"
+
+
+def parse_log(path, cfg):
+    events = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return events, False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        if not passes_filter(rec, cfg):
+            continue
+        events.append(rec)
+    return events, True
+
+
+PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>audit-view</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #14171d; color: #e8e4da; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+header { position: sticky; top: 0; z-index: 2; background: #14171d; border-bottom: 1px solid #2a2f3a; padding: 12px 16px 10px; }
+h1 { font-size: 15px; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 10px; color: #f2c14e; }
+h1 .sub { color: #7c8aa5; font-weight: 400; letter-spacing: .02em; text-transform: none; }
+#controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#filter { flex: 1 1 220px; background: #1c212b; color: #e8e4da; border: 1px solid #3a4250; border-radius: 6px; padding: 7px 10px; font: inherit; font-family: inherit; }
+#filter:focus { outline: 1px solid #f2c14e; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.pills button { background: #1c212b; color: #9aa6b8; border: 1px solid #3a4250; padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-family: inherit; }
+.pills button[aria-pressed="true"] { background: #f2c14e; color: #14171d; border-color: #f2c14e; font-weight: 700; }
+#poll { background: #1c212b; color: #9aa6b8; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 8px; font: inherit; font-family: inherit; }
+#status { display: block; font-size: 11px; color: #7c8aa5; margin-top: 8px; }
+#config { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.chip { background: #1c212b; color: #9aa6b8; border: 1px solid #3a4250; border-radius: 6px; padding: 3px 8px; font-size: 11px; }
+.chip b { color: #f2c14e; font-weight: 700; }
+main { padding: 6px 16px 24px; max-width: 1100px; margin: 0 auto; }
+table { width: 100%; border-collapse: collapse; }
+thead th { text-align: left; font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: #7c8aa5; padding: 6px 8px; border-bottom: 1px solid #2a2f3a; }
+tbody tr { border-bottom: 1px solid #1e232c; }
+tbody tr:nth-child(odd) { background: rgba(255,255,255,.02); }
+ td { padding: 5px 8px; vertical-align: baseline; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.time { color: #7c8aa5; }
+.kind { display: inline-block; min-width: 58px; text-align: center; border-radius: 4px; padding: 1px 6px; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+.kind.http { background: #163f3a; color: #4fd0a5; border: 1px solid #1f5c50; }
+.kind.connect { background: #3a2e14; color: #f2b14e; border: 1px solid #54401c; }
+.kind.server { background: #232b45; color: #8fa7e8; border: 1px solid #2c3760; }
+.host { color: #e8e4da; }
+.port { color: #7c8aa5; }
+.path { color: #b9e3c6; white-space: normal; word-break: break-all; max-width: 340px; }
+.method { display: inline-block; min-width: 28px; background: #2a2f3a; border-radius: 4px; padding: 1px 5px; font-size: 10px; color: #e8e4da; }
+.sni { color: #7c8aa5; font-size: 11px; }
+.empty { color: #7c8aa5; padding: 48px 0; text-align: center; }
+.footer { color: #4a5568; font-size: 11px; padding: 0 16px 18px; max-width: 1100px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>audit-view <span class="sub">jai-net audit log</span></h1>
+  <div id="controls">
+    <input id="filter" type="search" placeholder="filter host, method, path, time ( / )" autocomplete="off" spellcheck="false">
+    <div class="pills" role="group" aria-label="record type">
+      <button data-src="all" aria-pressed="true">ALL</button>
+      <button data-src="http" aria-pressed="false">http</button>
+      <button data-src="connect" aria-pressed="false">connect</button>
+      <button data-src="server" aria-pressed="false">server</button>
+    </div>
+    <select id="poll" aria-label="refresh interval">
+      <option value="1000">1s</option>
+      <option value="3000" selected>3s</option>
+      <option value="5000">5s</option>
+      <option value="10000">10s</option>
+      <option value="0">off</option>
+    </select>
+  </div>
+  <span id="status">loading&hellip;</span>
+  <div id="config"></div>
+</header>
+<main>
+  <table>
+    <thead><tr><th>time</th><th>kind</th><th>host</th><th>port</th><th>method</th><th>path / detail</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="empty" class="empty" style="display:none;"></div>
+</main>
+<div id="footer" class="footer"></div>
+<script>
+const API = '/api/events';
+let events = [];
+let status = 'all';
+let pollMs = 3000;
+let timer = null;
+let config = {};
+
+const $rows = document.getElementById('rows');
+const $empty = document.getElementById('empty');
+const $status = document.getElementById('status');
+const $filter = document.getElementById('filter');
+const $poll = document.getElementById('poll');
+const $footer = document.getElementById('footer');
+const $config = document.getElementById('config');
+const pills = document.querySelectorAll('.pills button');
+
+function fmtTime(ts, tmp) {
+  if (!ts) return '--:--:--';
+  const d = new Date(ts * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function detail(e) {
+  if (e.src === 'http') return e.path || '-';
+  if (e.src === 'connect') return 'CONNECT';
+  if (e.src === 'server') return e.sni ? 'sni: ' + e.sni : '-';
+  return '-';
+}
+
+function render() {
+  const q = $filter.value.trim().toLowerCase();
+  let shown = 0;
+  const rows = events.slice().reverse().filter(e => {
+    const matchSrc = status === 'all' || e.src === status;
+    const matchQ = !q || (e.host + ' ' + e.port + ' ' + e.method + ' ' + e.path + ' ' + (e.sni || '') + ' ' + fmtTime(e.ts)).toLowerCase().includes(q);
+    return matchSrc && matchQ;
+  });
+  $rows.replaceChildren();
+  for (const e of rows) {
+    const tr = document.createElement('tr');
+    const tdTime = document.createElement('td');
+    tdTime.className = 'time';
+    tdTime.textContent = fmtTime(e.ts);
+    const tdKind = document.createElement('td');
+    const kind = document.createElement('span');
+    kind.className = 'kind ' + e.src;
+    kind.textContent = e.src;
+    tdKind.appendChild(kind);
+    const tdHost = document.createElement('td');
+    tdHost.className = 'host';
+    tdHost.textContent = e.host || '-';
+    const tdPort = document.createElement('td');
+    tdPort.className = 'port';
+    tdPort.textContent = e.port !== null && e.port !== undefined ? String(e.port) : '-';
+    const tdMethod = document.createElement('td');
+    if (e.method) {
+      const m = document.createElement('span');
+      m.className = 'method';
+      m.textContent = e.method;
+      tdMethod.appendChild(m);
+    } else {
+      tdMethod.textContent = '-';
+    }
+    const tdPath = document.createElement('td');
+    tdPath.className = 'path';
+    tdPath.textContent = detail(e);
+    tr.append(tdTime, tdKind, tdHost, tdPort, tdMethod, tdPath);
+    $rows.appendChild(tr);
+    shown += 1;
+  }
+  $empty.style.display = rows.length ? 'none' : '';
+  $empty.textContent = q ? 'No matching records.' : 'The log is empty.';
+  const total = events.length;
+  $footer.textContent = (q || status !== 'all')
+    ? shown + ' of ' + total + ' records'
+    : total + ' records';
+}
+
+function renderConfig() {
+  $config.replaceChildren();
+  const chips = [];
+  const suffixes = config.path_suffixes || [];
+  const exSrc = config.exclude_src || [];
+  const exHosts = config.exclude_hosts || [];
+  for (const s of suffixes) chips.push(['suffix', s]);
+  for (const s of exSrc) chips.push(['src', s]);
+  for (const s of exHosts) chips.push(['host', s]);
+  if (!chips.length) {
+    const span = document.createElement('span');
+    span.className = 'chip';
+    span.textContent = 'no filters configured';
+    $config.appendChild(span);
+    return;
+  }
+  for (const [k, v] of chips) {
+    const span = document.createElement('span');
+    span.className = 'chip';
+    span.appendChild(document.createTextNode('hide '));
+    const b = document.createElement('b');
+    b.textContent = '[' + k + '] ' + v;
+    span.appendChild(b);
+    $config.appendChild(span);
+  }
+}
+
+async function refresh() {
+  try {
+    const res = await fetch(API, { cache: 'no-store' });
+    const data = await res.json();
+    events = data.events || [];
+    config = data.config || {};
+    const when = new Date().toTimeString().slice(0, 8);
+    $status.textContent = 'updated ' + when + ' · ' + (data.shown ?? events.length) + ' of ' + (data.total ?? events.length) + ' records' + (data.exists ? '' : ' · log not found');
+    renderConfig();
+  } catch (err) {
+    $status.textContent = 'fetch failed: ' + err.message;
+  }
+  render();
+}
+
+function schedule() {
+  if (timer) clearTimeout(timer);
+  if (!pollMs) return;
+  timer = setTimeout(async () => { await refresh(); schedule(); }, pollMs);
+}
+
+$filter.addEventListener('input', render);
+$poll.addEventListener('change', () => { pollMs = parseInt($poll.value, 10) || 0; schedule(); });
+for (const b of pills) {
+  b.addEventListener('click', () => {
+    status = b.dataset.src;
+    for (const x of pills) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+    render();
+  });
+}
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === '/' && document.activeElement !== $filter) {
+    ev.preventDefault();
+    $filter.focus();
+  }
+});
+
+refresh();
+schedule();
+</script>
+</body>
+</html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "audit-view/1.0"
+
+    def log_message(self, *args):
+        pass
+
+    def _send_html(self):
+        body = PAGE.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, payload, status=200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/" or path == "/index.html":
+            return self._send_html()
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/api/events":
+            cfg = load_config()
+            events, exists = parse_log(LOG_PATH, cfg)
+            total = 0
+            try:
+                for raw in LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
+                    raw = raw.strip()
+                    if not raw:
+                        continue
+                    try:
+                        json.loads(raw)
+                        total += 1
+                    except Exception:
+                        pass
+            except OSError:
+                total = 0
+            return self._send_json({
+                "log": str(LOG_PATH),
+                "exists": exists,
+                "config": cfg,
+                "events": events,
+                "total": total,
+                "shown": len(events),
+            })
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def main():
+    try:
+        requested = int(os.environ.get("AUDIT_VIEW_PORT", str(DEFAULT_PORT)))
+    except ValueError:
+        requested = DEFAULT_PORT
+    try:
+        server = ThreadingHTTPServer((HOST, requested), Handler)
+        port = requested
+    except OSError:
+        server = ThreadingHTTPServer((HOST, 0), Handler)
+        port = server.server_address[1]
+        print(f"audit-view: port {requested} busy, using {port}", flush=True)
+    print(f"audit-view: serving {LOG_PATH}", flush=True)
+    print(f"audit-view: http://{HOST}:{port}/", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

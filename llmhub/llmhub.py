@@ -1,0 +1,985 @@
+#!/usr/bin/env python3
+"""llmhub: thin OpenAI-compatible proxy + web dashboard for local LLM servers.
+
+- One fixed port for agents; backends (vllm, llama.cpp, paiton, strata, ...)
+  are declared in ~/.config/llmhub/config.toml.
+- Routes /v1/* by model name; streams SSE passthrough; measures TTFT, tok/s,
+  token counts and keeps a recent-request log.
+- Samples GPU (sysfs), CPU, disk and RAM at 1 Hz for a dark dashboard that
+  mirrors the paiton dashboard screenshot.
+
+Stdlib only. Run: python3 llmhub.py [--config path]
+"""
+
+import argparse
+import asyncio
+import collections
+import json
+import os
+import re
+import shutil
+import struct
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
+from datetime import datetime
+
+HISTORY = 120  # samples kept per metric for sparklines
+
+
+# ---------------------------------------------------------------- config ----
+
+def load_config(path):
+    with open(path, "rb") as f:
+        cfg = tomllib.load(f)
+    proxy = cfg.get("proxy", {})
+    metrics = cfg.get("metrics", {})
+    backends = []
+    for b in cfg.get("backend", []):
+        backends.append({
+            "name": b.get("name", b.get("url", "?")),
+            "url": b["url"].rstrip("/"),
+            "models": [m.lower() for m in b.get("models", [])],
+            "online": False,
+            "latency_ms": None,
+            "error": None,
+            "served": [],      # models reported by the backend itself
+            "ctx_window": {},  # model -> max_context_length (vllm /v1/models)
+        })
+    return {
+        "host": proxy.get("host", "0.0.0.0"),
+        "port": int(proxy.get("port", 8377)),
+        "interval": float(metrics.get("interval", 1.0)),
+        "gpu_card": metrics.get("gpu_card", ""),
+        "disks": list(metrics.get("disks", ["/home", "/root"])),
+        "backends": backends,
+        "config_path": path,
+    }
+
+
+# ------------------------------------------------------------ gpu / sysfs ----
+
+def find_gpu_card(explicit):
+    if explicit:
+        return explicit
+    best, best_total = None, 0
+    for entry in sorted(os.listdir("/sys/class/drm")):
+        if not re.fullmatch(r"card\d+", entry):
+            continue
+        dev = f"/sys/class/drm/{entry}/device"
+        try:
+            with open(f"{dev}/mem_info_vram_total") as f:
+                total = int(f.read())
+        except OSError:
+            continue
+        if total > best_total:
+            best, best_total = dev, total
+    return best
+
+
+def read_first_line(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def find_hwmon(dev):
+    hwmons = os.path.join(dev, "hwmon")
+    try:
+        for h in sorted(os.listdir(hwmons)):
+            if os.path.exists(os.path.join(hwmons, h, "temp1_input")):
+                return os.path.join(hwmons, h)
+    except OSError:
+        pass
+    return None
+
+
+def find_cpu_hwmon():
+    """Locate the CPU temperature sensor (coretemp / k10temp)."""
+    try:
+        for h in sorted(os.listdir("/sys/class/hwmon")):
+            name = read_first_line(f"/sys/class/hwmon/{h}/name")
+            if name in ("coretemp", "k10temp", "zenpower"):
+                return f"/sys/class/hwmon/{h}"
+    except OSError:
+        pass
+    return None
+
+
+def read_gpu_metrics_bin(dev):
+    """Parse gpu_metrics (struct rsmi_gpu_metrics_t prefix, base offset 4).
+
+    Returns dict with activity, clocks, pcie link. Fields beyond the base
+    section may be absent on some drivers.
+    """
+    out = {}
+    try:
+        with open(f"{dev}/gpu_metrics", "rb") as f:
+            d = f.read()
+    except OSError:
+        return out
+    if len(d) < 40:
+        return out
+    size, _fmt, _cont = struct.unpack("<HBB", d[:4])
+    base = 4
+    # temps (6 x u16), activity (3 x u16), avg power u16, energy u64
+    te, th, tm, _vg, _vs, _vm, gfx_act, umc_act, mm_act, power = \
+        struct.unpack("<HHHHHHHHHH", d[base:base + 20])
+    out["temp_edge_c"] = te
+    out["temp_hotspot_c"] = th
+    out["activity"] = gfx_act
+    out["mem_activity"] = umc_act
+    out["power_w"] = power if power < 0xFFFE else None
+    # walk forward for clocks / throttle / pcie link (v1 layout, 2-byte aligned)
+    # base-relative offsets: current clocks 54, throttle 68,
+    # fan 72, pcie width 74, pcie speed 76
+    if len(d) >= base + 78:
+        cur_gfx, cur_uclk = struct.unpack("<HH", d[base + 54:base + 58])
+        throttle = struct.unpack("<I", d[base + 68:base + 72])[0]
+        pcie_w, pcie_s = struct.unpack("<HH", d[base + 74:base + 78])
+        out["gfxclk"] = cur_gfx if cur_gfx < 0xFFFE else None
+        out["uclk"] = cur_uclk if cur_uclk < 0xFFFE else None
+        out["throttling"] = bool(throttle)
+        out["pcie_width"] = pcie_w if pcie_w < 0xFFFE else None
+        out["pcie_speed_gts"] = (pcie_s / 10.0) if pcie_s < 0xFFFE else None
+    return out
+
+
+DISK_FSTYPES = {"ext4", "xfs", "btrfs", "ext3", "ext2", "f2fs",
+                "vfat", "exfat", "ntfs", "ntfs3"}
+
+
+def real_mounts():
+    """[(device, mountpoint)] for local disk mounts, one entry per device."""
+    out, seen = [], set()
+    try:
+        with open("/proc/mounts") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                dev, mp, fstype = parts[0], parts[1], parts[2]
+                if not dev.startswith("/dev/") or fstype not in DISK_FSTYPES:
+                    continue
+                if mp.startswith("/snap/") or mp == "/boot/efi" or dev in seen:
+                    continue
+                seen.add(dev)
+                out.append((dev, mp))
+    except OSError:
+        pass
+    return out
+
+
+class Sampler:
+    """1 Hz thread collecting system + GPU metrics into shared state."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.dev = find_gpu_card(cfg["gpu_card"])
+        self.hwmon = find_hwmon(self.dev) if self.dev else None
+        self.cpu_hwmon = find_cpu_hwmon()
+        self.gpu_name = None
+        if self.dev:
+            u = read_first_line(f"{self.dev}/unique_id")
+            self.gpu_name = "GPU" if u else "GPU"
+            for cand in ("AMD Radeon", ):
+                pass
+        self.lock = asyncio.Lock()  # replaced in main; placeholder
+        self.state = {}
+        self._prev_cpu = None
+        self._prev_disk = None
+        self._prev_net = None
+        self._prev_gpu_bin = None
+        self._os_info = None
+        self._rocm_checked = False
+        self._rocm = None
+        self._stop = False
+
+    def gpu_label(self):
+        # Try to name the card from unique_id via rocm, else generic.
+        return self.gpu_name or "GPU"
+
+    def cpu_pct(self):
+        try:
+            with open("/proc/stat") as f:
+                line = f.readline()
+        except OSError:
+            return None
+        parts = [int(x) for x in line.split()[1:]]
+        idle = parts[3] + (parts[4] if len(parts) > 4 else 0)
+        total = sum(parts)
+        if self._prev_cpu:
+            pt, pi = self._prev_cpu
+            dt, di = total - pt, idle - pi
+            self._prev_cpu = (total, idle)
+            return 0.0 if dt <= 0 else round(100.0 * (dt - di) / dt, 1)
+        self._prev_cpu = (total, idle)
+        return None
+
+    def nproc(self):
+        try:
+            return os.cpu_count()
+        except OSError:
+            return None
+
+    def disk_mbs(self):
+        """Sum read/write deltas of real disks (nvme/sd/vd), MB/s."""
+        try:
+            with open("/proc/diskstats") as f:
+                rows = [l.split() for l in f]
+        except OSError:
+            return None, None
+        r = w = 0
+        for p in rows:
+            name = p[2]
+            if not (name.startswith("nvme") or name.startswith("sd")
+                    or name.startswith("vd")):
+                continue
+            if re.fullmatch(r"\w+\d+", name) and not any(
+                    name.endswith(s) for s in ("p1", "p2", "p3")):
+                pass
+            r += int(p[5]) * 512
+            w += int(p[9]) * 512
+        key = (r, w)
+        if self._prev_disk:
+            pr, pw = self._prev_disk
+            self._prev_disk = key
+            return (max(0, r - pr) / 1e6, max(0, w - pw) / 1e6)
+        self._prev_disk = key
+        return None, None
+
+    def meminfo(self):
+        try:
+            with open("/proc/meminfo") as f:
+                mi = dict(re.findall(r"^(\w+):\s+(\d+) kB", f.read(), re.M))
+        except OSError:
+            return None
+        total = int(mi["MemTotal"]) / 1e6
+        avail = int(mi.get("MemAvailable", 0)) / 1e6
+        return total, total - avail
+
+    def uptime(self):
+        try:
+            with open("/proc/uptime") as f:
+                return float(f.read().split()[0])
+        except OSError:
+            return None
+
+    def rocm_version(self):
+        """Installed ROCm version, from the core package's version file."""
+        for p in ("/opt/rocm/.info/version", "/opt/rocm/core/.info/version"):
+            try:
+                with open(p) as f:
+                    return f.read().strip()
+            except OSError:
+                continue
+        return None
+
+    def os_release(self):
+        """(display name, codename nickname, kernel version)."""
+        pretty = nick = mascot = None
+        try:
+            with open("/etc/os-release") as f:
+                txt = f.read()
+            m = re.search(r'^PRETTY_NAME="([^"]+)"', txt, re.M)
+            if m:
+                pretty = m.group(1)
+            m = re.search(r'^VERSION_CODENAME="?([\w.-]+)"?', txt, re.M)
+            if m:
+                nick = m.group(1)
+            m = re.search(r'^VERSION="[^"]*\(([^)]+)\)"', txt, re.M)
+            if m:
+                mascot = m.group(1)
+                if nick and mascot.lower().startswith(nick.lower()):
+                    mascot = mascot[len(nick):].strip()
+        except OSError:
+            pass
+        try:
+            kernel = os.uname().release
+        except OSError:
+            kernel = None
+        return pretty, nick, mascot, kernel
+
+    def net_io(self):
+        """(rx MB/s, tx MB/s, rx_total_bytes, tx_total_bytes), loopback
+        excluded."""
+        try:
+            with open("/proc/net/dev") as f:
+                lines = f.readlines()[2:]
+        except OSError:
+            return None, None, None, None
+        rx = tx = 0
+        for l in lines:
+            name, _, rest = l.partition(":")
+            name = name.strip()
+            if name == "lo":
+                continue
+            fields = rest.split()
+            if len(fields) >= 16:
+                rx += int(fields[0])
+                tx += int(fields[8])
+        key = (rx, tx)
+        if self._prev_net:
+            prx, ptx = self._prev_net
+            self._prev_net = key
+            return (max(0, rx - prx) / 1e6, max(0, tx - ptx) / 1e6, rx, tx)
+        self._prev_net = key
+        return None, None, rx, tx
+
+    def disk_space(self):
+        """Tracked mounts: config `disks` (default /home, /root) plus the
+        second disk, the first real mount on a device other than /."""
+        targets = list(self.cfg["disks"])
+        try:
+            root_dev = os.stat("/").st_dev
+        except OSError:
+            root_dev = None
+        for dev, mp in real_mounts():
+            if mp in targets:
+                continue
+            try:
+                if root_dev is not None and os.stat(mp).st_dev == root_dev:
+                    continue
+            except OSError:
+                continue
+            targets.append(mp)
+            break  # only one extra disk
+        out = []
+        for mp in targets:
+            try:
+                u = shutil.disk_usage(mp)
+            except OSError:
+                continue
+            label = mp if len(mp) <= 16 else mp[:14] + "\u2026"
+            out.append({"label": label,
+                        "total_gb": round(u.total / 1e9, 1),
+                        "free_gb": round(u.free / 1e9, 1)})
+        return out
+
+    def sample(self):
+        s = {}
+        dev = self.dev
+        if dev:
+            vram_used = read_first_line(f"{dev}/mem_info_vram_used")
+            vram_total = read_first_line(f"{dev}/mem_info_vram_total")
+            busy = read_first_line(f"{dev}/gpu_busy_percent")
+            s["vram_used_gb"] = round(int(vram_used) / 1e9, 2) if vram_used else None
+            s["vram_total_gb"] = round(int(vram_total) / 1e9, 2) if vram_total else None
+            s["gpu_pct"] = int(busy) if busy is not None else None
+            gm = read_gpu_metrics_bin(dev)
+            s.update({k: v for k, v in gm.items()})
+            if self.hwmon:
+                temps = []
+                for h in sorted(os.listdir(self.hwmon)):
+                    if h.startswith("temp") and h.endswith("_input"):
+                        v = read_first_line(os.path.join(self.hwmon, h))
+                        if v and v.isdigit():
+                            temps.append(int(v) / 1000.0)
+                if temps:
+                    s["temp_c"] = round(max(temps), 1)
+                pw = read_first_line(os.path.join(self.hwmon, "power1_average"))
+                cap = read_first_line(os.path.join(self.hwmon, "power1_cap"))
+                if pw:
+                    s["power_w"] = round(int(pw) / 1e6, 1)
+                if cap:
+                    s["power_cap_w"] = round(int(cap) / 1e6, 1)
+        s["cpu_pct"] = self.cpu_pct()
+        s["cpu_threads"] = self.nproc()
+        if self.cpu_hwmon:
+            v = read_first_line(f"{self.cpu_hwmon}/temp1_input")
+            if v and v.isdigit():
+                s["cpu_temp_c"] = round(int(v) / 1000.0, 1)
+        r, w = self.disk_mbs()
+        s["disk_read_mbs"] = round(r, 1) if r is not None else None
+        s["disk_write_mbs"] = round(w, 1) if w is not None else None
+        mi = self.meminfo()
+        if mi:
+            s["ram_total_gb"] = round(mi[0], 1)
+            s["ram_used_gb"] = round(mi[1], 1)
+        up = self.uptime()
+        if up is not None:
+            s["uptime_s"] = round(up)
+        if self._os_info is None:
+            self._os_info = self.os_release()
+        pretty, nick, mascot, kernel = self._os_info
+        s["os_pretty"] = pretty
+        s["os_nick"] = (nick + (" " + mascot if mascot and mascot != nick else "")).strip()
+        s["kernel"] = kernel
+        if not self._rocm_checked:
+            self._rocm_checked = True
+            self._rocm = self.rocm_version()
+        if self._rocm:
+            s["rocm"] = self._rocm
+        rxb, txb, rxt, txt = self.net_io()
+        s["net_rx_mbs"] = round(rxb, 2) if rxb is not None else None
+        s["net_tx_mbs"] = round(txb, 2) if txb is not None else None
+        s["net_rx_total"] = rxt
+        s["net_tx_total"] = txt
+        s["disks"] = self.disk_space()
+        return s
+
+    def run(self, shared):
+        while not self._stop:
+            s = self.sample()
+            for k, v in s.items():
+                shared["hist"][k].append(v)
+                if len(shared["hist"][k]) > HISTORY:
+                    shared["hist"][k].popleft()
+            shared["sample"] = dict(s, t=time.time())
+            time.sleep(self.cfg["interval"])
+
+
+# ------------------------------------------------------------ requests ----
+
+class RequestLog:
+    """Tracks in-flight requests and a recent-request log."""
+
+    def __init__(self):
+        self.inflight = []          # list of dicts
+        self.recent = collections.deque(maxlen=60)
+        self.lock = __import__("threading").Lock()
+        self._seq = 0
+
+    def start(self, backend, model, prompt_tokens=None):
+        self._seq += 1
+        rec = {
+            "id": self._seq,
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "backend": backend["name"], "model": model,
+            "status": "running", "prompt": prompt_tokens, "reused": 0,
+            "output": None, "tok_s": None, "duration": None,
+            "t0": time.time(), "first_tok": None,
+        }
+        with self.lock:
+            self.inflight.append(rec)
+        return rec
+
+    def finish(self, rec, status, prompt=None, reused=0, output=None, tok_s=None,
+               ttft=None, prefill=None, decode=None):
+        rec.update(status=status, prompt=prompt, reused=reused,
+                   output=output,
+                   tok_s=round(tok_s, 1) if tok_s else tok_s,
+                   ttft=round(ttft, 3) if ttft is not None else None,
+                   prefill=round(prefill, 1) if prefill else None,
+                   decode=round(decode, 1) if decode else None,
+                   duration=round(time.time() - rec["t0"], 1))
+        with self.lock:
+            if rec in self.inflight:
+                self.inflight.remove(rec)
+            self.recent.appendleft(rec)
+
+    def snapshot(self):
+        with self.lock:
+            rows = []
+            for r in list(self.recent):
+                rows.append({k: v for k, v in r.items() if k != "t0"})
+            live = [{"backend": r["backend"], "model": r["model"],
+                     "prompt": r["prompt"]} for r in self.inflight]
+        return rows, live
+
+
+# ------------------------------------------------------------- backends ----
+
+def http_json(url, timeout=3.0):
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
+def kv_cache_usage(url, timeout=1.5):
+    """Scrape vllm kv-cache usage (fraction) from the prometheus /metrics."""
+    try:
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            txt = resp.read().decode(errors="replace")
+    except Exception:
+        return None
+    best = None
+    for line in txt.splitlines():
+        if line.startswith("#"):
+            continue
+        if "cache_usage" in line or "kv_cache" in line and "usage" in line:
+            parts = line.rsplit(" ", 1)
+            try:
+                v = float(parts[-1])
+            except (ValueError, IndexError):
+                continue
+            best = v if best is None else max(best, v)
+    return best
+
+
+def probe_backends(cfg, shared, log):
+    """Update backend health, self-reported models and context windows."""
+    interval = cfg["interval"]
+    while True:
+        for b in cfg["backends"]:
+            t0 = time.time()
+            try:
+                data = http_json(f"{b['url']}/v1/models", timeout=4.0)
+                b["online"] = True
+                b["error"] = None
+                b["latency_ms"] = round((time.time() - t0) * 1000)
+                served = []
+                for m in data.get("data", []):
+                    mid = m.get("id", "")
+                    served.append(mid)
+                    card = {}
+                    # vllm exposes context_length in the card fields
+                    for key in ("max_model_len", "context_length",
+                                "max_context_length"):
+                        if key in m:
+                            card[key] = m[key]
+                    if card:
+                        b["ctx_window"][mid] = card
+                b["served"] = served
+            except Exception as e:  # noqa: BLE001
+                b["online"] = False
+                b["error"] = str(e)[:120]
+                b["latency_ms"] = None
+            b["kv_usage"] = kv_cache_usage(f"{b['url']}/metrics") \
+                if b["online"] else None
+        time.sleep(max(5.0, interval * 5))
+
+
+def pick_backend(cfg, model, backend_name=None):
+    """Explicit backend name / 'name/model' alias first, then model match,
+    then any online backend."""
+    online = [b for b in cfg["backends"] if b["online"]]
+    if backend_name:
+        for b in online:
+            if b["name"] == backend_name:
+                return b
+    if model:
+        model_l = model.lower()
+        # alias: "backend-name/model"
+        if "/" in model_l:
+            prefix, _, _rest = model_l.partition("/")
+            for b in online:
+                if b["name"] == prefix:
+                    return b
+        for b in online:
+            if model_l in b["models"] or model_l in [s.lower() for s in b["served"]]:
+                return b
+    if len(online) == 1:
+        return online[0]
+    if online:
+        return online[0]
+    # nothing online: fall back to first configured so the error names it
+    return cfg["backends"][0] if cfg["backends"] else None
+
+
+# ----------------------------------------------------------- proxy core ----
+
+def parse_usage(obj):
+    u = obj.get("usage") or {}
+    return (u.get("prompt_tokens"), u.get("completion_tokens"),
+            (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+
+
+async def proxy_openai(cfg, log, reader, writer, path, headers, body):
+    try:
+        req = json.loads(body) if body else {}
+    except json.JSONDecodeError:
+        req = {}
+    model = req.get("model") or ""
+    backend_name = req.pop("backend", None)  # llmhub extension: pick backend
+    backend = pick_backend(cfg, model, backend_name)
+    if backend is None:
+        await send_json(writer, 503, {"error": "no backends configured"})
+        return
+    if backend and "/" in model:
+        # alias "backend/model": forward the bare model name
+        prefix = model.partition("/")[0].lower()
+        if backend["name"].lower() == prefix:
+            model = model.partition("/")[2]
+            req["model"] = model
+    stream_want = bool(req.get("stream"))
+    req["stream"] = True
+    so = dict(req.get("stream_options") or {})
+    so["include_usage"] = True
+    req["stream_options"] = so
+    body = json.dumps(req).encode()
+
+    rec = log.start(backend, model)
+    prompt_tokens = None
+    completion_tokens = 0
+    reused = 0
+    first_tok_t = None
+    last_tok_t = None
+    usage = None
+    chunks_out = []
+
+    try:
+        host, port = backend_hostport(backend)
+        cr, cw = await asyncio.open_connection(host, port)
+        hdr = (f"POST {path} HTTP/1.1\r\n"
+               f"Host: {backend['url'].split('://', 1)[1]}\r\n"
+               f"Accept: text/event-stream\r\n"
+               f"Content-Type: application/json\r\n"
+               f"Content-Length: {len(body)}\r\n"
+               f"Connection: close\r\n\r\n").encode()
+        cw.write(hdr + body)
+        await cw.drain()
+
+        # response head
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = await cr.read(65536)
+            if not chunk:
+                break
+            head += chunk
+        head, rest = (head.split(b"\r\n\r\n", 1) + [b""])[:2] \
+            if b"\r\n\r\n" in head else (head, b"")
+        status_line = head.split(b"\r\n", 1)[0].decode(errors="replace")
+        status_code = int(status_line.split(" ")[1]) if len(status_line.split(" ")) > 1 else 502
+
+        if status_code >= 400:
+            err_body = rest
+            while True:
+                c = await cr.read(65536)
+                if not c:
+                    break
+                err_body += c
+            await send_raw(writer, status_code, err_body, "application/json")
+            log.finish(rec, f"error {status_code}", output=0)
+            return
+
+        # stream the body, chunked decoding if needed
+        is_chunked = b"transfer-encoding: chunked" in head.lower()
+        client_head_done = False
+        buf = rest
+
+        async def emit(data):
+            nonlocal client_head_done
+            if not client_head_done:
+                writer.write(b"HTTP/1.1 200 OK\r\n"
+                             b"Content-Type: text/event-stream\r\n"
+                             b"Cache-Control: no-cache\r\n"
+                             b"Transfer-Encoding: chunked\r\n\r\n")
+                client_head_done = True
+            if data:
+                writer.write(b"%x\r\n" % len(data) + data + b"\r\n")
+                await writer.drain()
+
+        async def consume(data):
+            nonlocal prompt_tokens, completion_tokens, reused, first_tok_t, \
+                last_tok_t, usage
+            for line in data.split(b"\n"):
+                line = line.strip()
+                if not line.startswith(b"data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == b"[DONE]":
+                    continue
+                try:
+                    obj = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                choices = obj.get("choices") or []
+                if choices:
+                    delta = choices[0].get("delta") or {}
+                    content = delta.get("content")
+                    if content:
+                        now = time.time()
+                        if first_tok_t is None:
+                            first_tok_t = now
+                            completion_tokens = 0
+                        completion_tokens += 1  # fallback count
+                        last_tok_t = now
+                        chunks_out.append(content)
+                        with log.lock:
+                            rec["first_tok"] = first_tok_t
+                            rec["output"] = completion_tokens
+                p, c, cached = parse_usage(obj)
+                if p is not None:
+                    prompt_tokens = p
+                    reused = cached
+                    with log.lock:
+                        rec["prompt"] = p
+                        rec["reused"] = cached
+                if c is not None:
+                    usage = (p, c, cached)
+
+        while True:
+            if is_chunked:
+                # decode one chunk
+                idx = buf.find(b"\r\n")
+                if idx < 0:
+                    c = await cr.read(65536)
+                    if not c:
+                        break
+                    buf += c
+                    continue
+                size = int(buf[:idx].split(b";")[0] or b"0", 16)
+                need = idx + 2 + size + 2
+                while len(buf) < need:
+                    c = await cr.read(65536)
+                    if not c:
+                        break
+                    buf += c
+                if size == 0:
+                    break
+                data = buf[idx + 2:idx + 2 + size]
+                buf = buf[need:]
+            else:
+                c = await cr.read(65536)
+                if not c:
+                    data = buf
+                    buf = b""
+                else:
+                    data = buf + c
+                    buf = b""
+            if data:
+                await consume(data)
+                if stream_want:
+                    await emit(data)
+                else:
+                    pass  # buffer via chunks_out for reassembly
+
+        # final response
+        if stream_want:
+            writer.write(b"0\r\n\r\n")
+            await writer.drain()
+        else:
+            text = "".join(chunks_out)
+            out = {
+                "id": "chatcmpl-llmhub", "object": "chat.completion",
+                "created": int(rec["t0"]), "model": model,
+                "choices": [{"index": 0, "message": {"role": "assistant",
+                                                     "content": text},
+                             "finish_reason": "stop"}],
+            }
+            if usage:
+                out["usage"] = {"prompt_tokens": usage[0],
+                                "completion_tokens": usage[1],
+                                "total_tokens": (usage[0] or 0) + (usage[1] or 0)}
+            payload = json.dumps(out).encode()
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                         b"Content-Length: %d\r\n\r\n" % len(payload) + payload)
+            await writer.drain()
+
+        if usage:
+            p_out = usage[1]
+        else:
+            p_out = completion_tokens
+        dur = max(time.time() - rec["t0"], 1e-6)
+        tok_s = p_out / dur if p_out else None
+        ttft = (first_tok_t - rec["t0"]) if (first_tok_t and p_out) else None
+        prefill = None
+        decode = None
+        if ttft and ttft > 0 and prompt_tokens:
+            prefill = prompt_tokens / ttft
+        if first_tok_t and last_tok_t and last_tok_t > first_tok_t and p_out > 1:
+            decode = (p_out - 1) / (last_tok_t - first_tok_t)
+        log.finish(rec, "done", prompt=prompt_tokens, reused=reused,
+                   output=p_out, tok_s=tok_s, ttft=ttft,
+                   prefill=prefill, decode=decode)
+        cw.close()
+    except (ConnectionError, asyncio.IncompleteReadError, OSError) as e:
+        await send_json(writer, 502, {"error": f"backend {backend['name']}: {e}"})
+        log.finish(rec, "error", output=completion_tokens)
+    finally:
+        try:
+            writer.close()
+        except OSError:
+            pass
+
+
+def backend_hostport(backend):
+    url = backend["url"].split("://", 1)[1]
+    host, _, port = url.partition(":")
+    return host, int(port or 80)
+
+
+async def send_json(writer, code, obj):
+    payload = json.dumps(obj).encode()
+    writer.write(b"HTTP/1.1 %d OK\r\nContent-Type: application/json\r\n"
+                 b"Content-Length: %d\r\n\r\n" % (code, len(payload)) + payload)
+    await writer.drain()
+    writer.close()
+
+
+async def send_raw(writer, code, payload, ctype):
+    writer.write(b"HTTP/1.1 %d X\r\nContent-Type: %s\r\n"
+                 b"Content-Length: %d\r\n\r\n" % (code, ctype.encode(), len(payload))
+                 + payload)
+    await writer.drain()
+    writer.close()
+
+
+# --------------------------------------------------------------- server ----
+
+DASHBOARD_HTML = None  # filled by embed or file
+
+
+def build_models(cfg):
+    """OpenAI /v1/models: every backend's models with the backend name as
+    id prefix ("strata/qwen4-35b-a3b"), so each entry routes unambiguously
+    through the name/model alias."""
+    seen, out = set(), []
+    now = int(time.time())
+    for b in cfg["backends"]:
+        for mid in (b["served"] or b["models"]):
+            key = (b["name"], mid)
+            if key in seen:
+                continue
+            seen.add(key)
+            mid_id = mid
+            if not mid.lower().startswith(b["name"].lower() + "/"):
+                mid_id = b["name"] + "/" + mid
+            entry = {"id": mid_id, "object": "model", "created": now,
+                     "owned_by": b["name"]}
+            ctx = (b["ctx_window"] or {}).get(mid)
+            if isinstance(ctx, dict):
+                ctx = next((ctx[k] for k in ("max_model_len",
+                                             "context_length",
+                                             "max_context_length")
+                            if k in ctx), None)
+            if ctx:
+                entry["max_model_len"] = ctx
+            out.append(entry)
+    return {"object": "list", "data": out}
+
+
+async def handle_client(cfg, log, shared, reader, writer):
+    try:
+        head = b""
+        content_length = 0
+        while True:
+            sep = head.find(b"\r\n\r\n")
+            if sep >= 0:
+                lines = head[:sep].split(b"\r\n")
+                for l in lines[1:]:
+                    if l.lower().startswith(b"content-length:"):
+                        content_length = int(l.split(b":", 1)[1])
+                break
+            c = await reader.read(65536)
+            if not c:
+                return
+            head += c
+        sep = head.find(b"\r\n\r\n")
+        lines = head[:sep].split(b"\r\n")
+        request_line = lines[0].decode(errors="replace")
+        method, path, _ = (request_line.split(" ") + ["", "", ""])[:3]
+        headers = {}
+        for l in lines[1:]:
+            k, _, v = l.decode(errors="replace").partition(":")
+            headers[k.strip().lower()] = v.strip()
+        body = head[sep + 4:sep + 4 + content_length]
+        while len(body) < content_length:
+            c = await reader.read(content_length - len(body))
+            if not c:
+                break
+            body += c
+
+        if path == "/" or path == "/index.html":
+            await send_raw(writer, 200, DASHBOARD_HTML.encode(), "text/html")
+        elif path == "/api/stats":
+            await send_json(writer, 200, build_stats(cfg, log, shared))
+        elif path == "/v1/models":
+            await send_json(writer, 200, build_models(cfg))
+        elif path.startswith("/v1/"):
+            await proxy_openai(cfg, log, reader, writer, path, headers, body)
+        else:
+            await send_json(writer, 404, {"error": "not found"})
+    except (ConnectionError, asyncio.IncompleteReadError):
+        try:
+            writer.close()
+        except OSError:
+            pass
+
+
+def build_stats(cfg, log, shared):
+    sample = dict(shared.get("sample", {}))
+    hist = {k: list(v) for k, v in shared["hist"].items()}
+    rows, live = log.snapshot()
+
+    # live speed: sum of tok/s across in-flight requests since first token
+    speed = None
+    now = time.time()
+    rates = []
+    for r in log.inflight:
+        ft, out = r.get("first_tok"), r.get("output")
+        if ft and out and now > ft:
+            rates.append(out / (now - ft))
+    if rates:
+        speed = round(sum(rates), 1)
+    elif rows:
+        speed = rows[0]["tok_s"]
+
+    # context fill from live requests (prompt tokens in flight)
+    inflight_prompt = sum(r["prompt"] or 0 for r in live)
+    ctx = {"prompt_tokens": inflight_prompt or None,
+           "inflight": len(live), "kv_usage": None, "ctx_window": None}
+    for b in cfg["backends"]:
+        if b.get("kv_usage") is not None:
+            ctx["kv_usage"] = b["kv_usage"]
+        if b["ctx_window"]:
+            ctx["ctx_window"] = list(b["ctx_window"].values())[0]
+    return {
+        "sample": sample,
+        "hist": hist,
+        "requests": rows,
+        "live": live,
+        "ctx": ctx,
+        "backends": [{
+            "name": b["name"], "url": b["url"], "online": b["online"],
+            "latency_ms": b["latency_ms"], "error": b["error"],
+            "models": b["served"] or b["models"],
+            "ctx_window": b["ctx_window"],
+            "kv_usage": b.get("kv_usage"),
+        } for b in cfg["backends"]],
+        "speed": speed,
+        "config_path": cfg["config_path"],
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(description="llmhub proxy + dashboard")
+    ap.add_argument("--config", default=os.path.expanduser("~/.config/llmhub/config.toml"))
+    ap.add_argument("--html", default=None, help="dashboard html file (default: embedded)")
+    args = ap.parse_args()
+
+    global DASHBOARD_HTML
+    if args.html:
+        with open(args.html) as f:
+            DASHBOARD_HTML = f.read()
+    else:
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "dashboard.html")) as f:
+            DASHBOARD_HTML = f.read()
+
+    cfg = load_config(args.config)
+    sampler = Sampler(cfg)
+    shared = {"sample": {}, "hist": collections.defaultdict(
+        lambda: collections.deque(maxlen=HISTORY))}
+    log = RequestLog()
+
+    import threading
+    t = threading.Thread(target=sampler.run, args=(shared,), daemon=True)
+    t.start()
+    h = threading.Thread(target=probe_backends, args=(cfg, shared, log), daemon=True)
+    h.start()
+
+    async def run():
+        server = await asyncio.start_server(
+            lambda r, w: handle_client(cfg, log, shared, r, w),
+            cfg["host"], cfg["port"])
+        addrs = ", ".join(str(s.getsockname()) for s in server.sockets)
+        print(f"llmhub listening on {addrs}")
+        print(f"  dashboard: http://localhost:{cfg['port']}/")
+        print(f"  openai api: http://localhost:{cfg['port']}/v1")
+        print(f"  backends: " + ", ".join(
+            f"{b['name']}@{b['url']}" for b in cfg["backends"]))
+        async with server:
+            await server.serve_forever()
+
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()

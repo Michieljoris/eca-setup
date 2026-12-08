@@ -30,13 +30,27 @@ fi
 echo "  ok"
 
 echo "==> systemd units verify"
-systemd-analyze verify "$REPO/systemd/kagi-mcp.service" "$REPO/systemd/kiwix-mcp.service" "$REPO/systemd/distill-mcp.service"
+systemd-analyze verify \
+	"$REPO/systemd/kagi-mcp.service" \
+	"$REPO/systemd/kiwix-mcp.service" \
+	"$REPO/systemd/distill-mcp.service" \
+	"$REPO/systemd/eca-changes-web.service" \
+	"$REPO/systemd/jai-monitoring.service" \
+	"$REPO/systemd/jai-net.service" \
+	"$REPO/systemd/llmhub.service"
 echo "  ok"
 
 echo "==> wrapper scripts syntax"
-for f in "$REPO/bin/eca-msb" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal"; do
+for f in "$REPO/bin/eca-msb" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
 	bash -n "$f"
 done
+echo "  ok"
+
+echo "==> python scripts compile"
+for f in "$REPO/bin/jai-watch-view" "$REPO/bin/audit-view" "$REPO/bin/jai-net-log.py" "$REPO/llmhub/llmhub.py"; do
+	python3 -m py_compile "$f"
+done
+find "$REPO" -name __pycache__ -type d -exec rm -rf {} +
 echo "  ok"
 
 echo "==> live paths resolve (symlinks)"
@@ -47,9 +61,19 @@ for l in \
 	"$HOME/.local/bin/eca-repl" \
 	"$HOME/.local/bin/eca-flowstorm" \
 	"$HOME/.local/bin/eca-reveal" \
+	"$HOME/.local/bin/jai-monitoring-start" \
+	"$HOME/.local/bin/jai-watch" \
+	"$HOME/.local/bin/jai-watch-view" \
+	"$HOME/.local/bin/audit-view" \
+	"$HOME/.config/jai-net/log.py" \
+	"$HOME/src/llmhub" \
 	"$HOME/.config/systemd/user/kagi-mcp.service" \
 	"$HOME/.config/systemd/user/kiwix-mcp.service" \
 	"$HOME/.config/systemd/user/distill-mcp.service" \
+	"$HOME/.config/systemd/user/eca-changes-web.service" \
+	"$HOME/.config/systemd/user/jai-monitoring.service" \
+	"$HOME/.config/systemd/user/jai-net.service" \
+	"$HOME/.config/systemd/user/llmhub.service" \
 	"$HOME/.local/share/eca-images/eca-sandbox-overrides.json"; do
 	if [ ! -e "$l" ]; then
 		echo "check: missing live path: $l" >&2

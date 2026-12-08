@@ -1,0 +1,20 @@
+[Unit]
+Description=eca-changes-web (jail overlay review UI on 127.0.0.1:8642)
+# Host-side only: the UI copies staged jail changes from ~/.jai/*.changes
+# into the real home, so it MUST run outside the jai sandbox. The server
+# binds 127.0.0.1 only (HOST is hardcoded in server.py).
+After=network.target
+
+[Service]
+Type=simple
+# PATH must include ~/.local/bin so the server finds eca-changes, plus
+# rsync/getfattr/numfmt from the standard dirs.
+Environment="PATH=/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ExecStart=/usr/bin/python3 /home/mj/research/eca-changes-web/server.py 8642
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

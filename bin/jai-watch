@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# jai-watch — desktop notification when a jai jail writes into its overlay upper dir.
+#
+#   jai-watch [CHANGES_DIR]
+#
+# Env: JAI_WATCH_DEBOUNCE (default 4)  quiet seconds before a notification
+#      JAI_WATCH_RESCAN   (default 30) safety rescan interval, catches
+#                                      directories created after startup
+#
+# inotifywait does not reliably watch newly created subdirectories, so a
+# directory-creation event is walked once at event time and any gaps are
+# caught by the periodic rescan.
+# Notifications are logged to ~/.local/state/eca/jai-watch.log
+set -uo pipefail
+export LC_ALL=C
+
+changes=${1:-$HOME/.jai/eca.changes}
+[[ -d $changes ]] || {
+	printf 'jai-watch: not a directory: %s\n' "$changes" >&2
+	exit 2
+}
+changes=${changes%/}
+log=${HOME}/.local/state/eca/jai-watch.log
+mkdir -p "${log%/*}"
+
+debounce=${JAI_WATCH_DEBOUNCE:-4}
+rescan=${JAI_WATCH_RESCAN:-30}
+((debounce > 0)) || debounce=4
+((rescan > 0)) || rescan=30
+
+# Noise that should never notify — deliberately minimal; jai-changes does the
+# detailed classification when you ask for it.
+noise='(^|/)(\.cache|Cache|node_modules|__pycache__)(/|$)|\.(log|lock|tmp|swp|swo)$|/~$|\.sqlite-(wal|shm|journal)$'
+# overlayfs whiteout files and jail temp files
+whiteout='/(\.wh\.|#)'
+# the jail staging area — never notify
+work="$changes/.work"
+
+declare -A pending=()
+declare -A seen=() # path -> epoch mtime at last notification
+last_rescan=0
+
+flush() {
+	((${#pending[@]})) || return 0
+	local -a rels=()
+	local p rel status mtime
+	for p in "${!pending[@]}"; do
+		rel=${p#"$changes"/}
+		[[ $rel == "$p" ]] && rel=${p##*/} # event on the dir itself
+		mtime=$(stat -c %Y "$p" 2>/dev/null)
+		seen[$p]=${mtime:-$(date +%s)}
+		if [[ -e "$HOME/$rel" || -L "$HOME/$rel" ]]; then status=MOD; else status=NEW; fi
+		rels+=("$status  $rel")
+	done
+	pending=()
+
+	local n=${#rels[@]} body
+	body=$(printf '%s\n' "${rels[@]}" | sort -k2 | head -12)
+	((n > 12)) && body+=$'\n'"… $((n - 12)) more"
+	local title="jai/eca wrote $n path$([[ $n == 1 ]] || echo s)"
+
+	printf '%s  %-4s  %s  [%s]\n' "$(date +%H:%M:%S)" "$n" "$changes" "$title" >>"$log"
+	printf '%s\n' "${rels[@]}" >>"$log"
+
+	local notified=0
+	if command -v notify-send >/dev/null; then
+		notify-send -a jai -u normal -i dialog-warning "$title" "$body" && notified=1
+	fi
+	if ((notified == 0)) && command -v gdbus >/dev/null; then
+		gdbus call --session --dest org.freedesktop.Notifications \
+			--object-path /org/freedesktop/Notifications \
+			--method org.freedesktop.Notifications.Notify \
+			jai 0 dialog-warning "$title" "$body" '@as []' '@a{sv} {}' 'i -1' >/dev/null 2>&1 && notified=1
+	fi
+	if ((notified == 0)); then
+		printf 'jai-watch: notification not sent: %s\n' "$title" >&2
+		printf 'jai-watch: notification not sent: %s\n' "$title" >>"$log"
+	fi
+
+	# Optionally hand a summary to the deeper analyser.
+	command -v jai-changes >/dev/null && jai-changes -s '-2 minutes' "$changes" >>"$log" 2>&1
+}
+
+rescan_missed() {
+	# Directories created after inotifywait started are unwatched; anything
+	# written there since the last rescan is caught here.
+	local p mtime
+	while IFS= read -r -d '' p; do
+		[[ $p == "$work" || $p == "$work"/* ]] && continue
+		[[ $p =~ $noise || $p =~ $whiteout ]] && continue
+		mtime=$(stat -c %Y "$p" 2>/dev/null) || continue
+		[[ -n ${seen[$p]:-} && ${seen[$p]} -ge $mtime ]] && continue
+		seen[$p]=$mtime
+		pending[$p]=1
+	done < <(find "$changes" -mindepth 1 \( -name .work -prune \) -o \
+		\( -newermt "@$last_rescan" -type f -print0 \) 2>/dev/null)
+	last_rescan=$(date +%s)
+	flush
+}
+
+trap 'flush; exit 0' TERM INT HUP
+last_rescan=$(date +%s)
+
+# One long-lived monitor; read with a timeout so silence can trigger a flush.
+exec 3< <(inotifywait -m -r -q \
+	-e create,modify,moved_to,moved_from,delete,attrib \
+	--format '%e|%w%f' -- "$changes")
+
+while :; do
+	if IFS='|' read -r -t "$debounce" ev path <&3; then
+		[[ -z ${path:-} ]] && continue
+		[[ $path == "$work" || $path == "$work"/* ]] && continue
+		[[ $ev == *ISDIR* && $path == "$changes" ]] && continue
+		[[ $path =~ $noise || $path =~ $whiteout ]] && continue
+
+		# New directory in the upper layer: its inode is not yet watched, so walk
+		# it once and record what is already there.
+		if [[ $ev == *ISDIR* ]]; then
+			walk_had=0
+			while IFS= read -r -d '' sub; do
+				[[ $sub =~ $noise || $sub =~ $whiteout ]] && continue
+				m=$(stat -c %Y "$sub" 2>/dev/null)
+				seen[$sub]=${m:-$(date +%s)}
+				pending[$sub]=1
+				walk_had=1
+			done < <(find "$path" -mindepth 1 -type f -print0 2>/dev/null)
+			((walk_had == 0)) && {
+				pending[$path]=1
+				seen[$path]=$(stat -c %Y "$path" 2>/dev/null || date +%s)
+			}
+			continue
+		fi
+		seen[$path]=$(stat -c %Y "$path" 2>/dev/null || date +%s)
+		pending[$path]=1
+	else
+		rc=$?
+		flush
+		((rc <= 128)) && break # EOF: watcher died, stop
+		if (($(date +%s) - last_rescan >= rescan)); then rescan_missed; fi
+	fi
+done

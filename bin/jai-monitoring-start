@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# jai-monitoring-start — supervisor for the jai watch stack:
+#   1. jai-watch       — desktop notification when a jail writes into the
+#                         overlay upper dir (~/.jai/eca.changes)
+#   2. jai-watch-view  — self-contained HTML page for the watch log
+#                        (127.0.0.1:8737; falls back to an OS-assigned port)
+#   3. audit-view      — self-contained HTML page for the proxy audit log
+#                        (127.0.0.1:8741; falls back to an OS-assigned port)
+#
+# Started by systemd (jai-monitoring.service). Stays in the foreground;
+# kills all children on exit; the unit restarts it on failure.
+set -uo pipefail
+export LC_ALL=C
+
+BIN="$HOME/.local/bin"
+CHANGES="${JAI_WATCH_CHANGES_DIR:-$HOME/.jai/eca.changes}"
+
+pids=()
+cleanup() {
+	trap - TERM INT HUP
+	for pid in "${pids[@]}"; do
+		[[ -n "$pid" ]] && kill "$pid" 2>/dev/null
+	done
+	wait 2>/dev/null
+}
+trap 'cleanup; exit 0' TERM INT HUP
+
+"$BIN/jai-watch" "$CHANGES" &
+pids+=($!)
+
+"$BIN/jai-watch-view" &
+pids+=($!)
+
+"$BIN/audit-view" &
+pids+=($!)
+
+# Wait for any child to exit; then tear down the rest and exit — the unit
+# restarts the launcher (Restart=always).
+wait -n
+rc=$?
+cleanup
+exit ${rc:-0}

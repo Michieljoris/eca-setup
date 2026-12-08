@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""jai-watch-view -- tiny localhost server for the jai-watch event log.
+
+Serves a single self-contained HTML page at / and the parsed log at
+/api/events (JSON). No dependencies beyond the Python 3 stdlib.
+
+Env:
+  JAI_WATCH_LOG       log file to read (default ~/.local/state/eca/jai-watch.log)
+  JAI_WATCH_VIEW_PORT port to bind (default 8737); falls back to an
+                      OS-assigned port if the port is busy
+"""
+import json
+import os
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8737
+LOG_PATH = Path(os.environ.get(
+    "JAI_WATCH_LOG",
+    Path.home() / ".local" / "state" / "eca" / "jai-watch.log",
+))
+NOTE_LIMIT = 6
+
+HEADER = re.compile(r"^(\d{2}:\d{2}:\d{2})\s+(\d+)\s+(\S+)\s+\[(.*)\]$")
+PATH_LINE = re.compile(r"^(MOD|NEW)\s+(.*)$")
+
+PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>jai-watch</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #14171d; color: #e8e4da; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+header { position: sticky; top: 0; z-index: 2; background: #14171d; border-bottom: 1px solid #2a2f3a; padding: 12px 16px 8px; }
+h1 { font-size: 15px; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 10px; color: #f2c14e; }
+h1 .sub { color: #7c8aa5; font-weight: 400; letter-spacing: .02em; text-transform: none; }
+#controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#filter { flex: 1 1 200px; background: #1c212b; color: #e8e4da; border: 1px solid #3a4250; border-radius: 6px; padding: 7px 10px; font: inherit; font-family: inherit; }
+#filter:focus { outline: 1px solid #f2c14e; }
+.pills { display: flex; gap: 6px; }
+.pills button { background: #1c212b; color: #9aa6b8; border: 1px solid #3a4250; padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-family: inherit; }
+.pills button[aria-pressed="true"] { background: #f2c14e; color: #14171d; border-color: #f2c14e; font-weight: 700; }
+#poll { background: #1c212b; color: #9aa6b8; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 8px; font: inherit; font-family: inherit; }
+#status { display: block; font-size: 11px; color: #7c8aa5; margin-top: 8px; }
+main { padding: 6px 16px 24px; max-width: 1100px; margin: 0 auto; }
+.event { background: #1a1f28; border: 1px solid #262d38; border-radius: 8px; margin: 12px 0; overflow: hidden; }
+.event-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; border-bottom: 1px solid #262d38; }
+.time { color: #f2c14e; font-weight: 700; }
+.count { background: #f2c14e; color: #14171d; border-radius: 999px; padding: 2px 10px; font-weight: 700; font-size: 12px; }
+.changes { color: #7c8aa5; font-size: 12px; word-break: break-all; }
+.title { color: #e8e4da; font-weight: 600; }
+.paths { padding: 4px 0; }
+.path { display: flex; gap: 10px; align-items: baseline; padding: 2px 12px; }
+.path:nth-child(odd) { background: rgba(255,255,255,.025); }
+.badge { flex: 0 0 40px; text-align: center; border-radius: 4px; font-size: 10px; font-weight: 700; padding: 1px 0; letter-spacing: .04em; }
+.badge.NEW { background: #163f3a; color: #4fd0a5; border: 1px solid #1f5c50; }
+.badge.MOD { background: #3a2e14; color: #f2b14e; border: 1px solid #54401c; }
+.rel { color: #d6d3c9; word-break: break-all; }
+.errors { padding: 0 12px 8px; font-size: 12px; color: #e08b8b; }
+details { padding: 0 12px 8px; font-size: 12px; }
+summary { color: #7c8aa5; cursor: pointer; padding: 2px 0; }
+.notes { color: #7c8aa5; padding-top: 6px; white-space: pre-wrap; word-break: break-word; }
+.footer { color: #4a5568; font-size: 11px; padding: 0 16px 18px; max-width: 1100px; margin: 0 auto; }
+.empty { color: #7c8aa5; padding: 48px 0; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>jai-watch <span class="sub">events</span></h1>
+  <div id="controls">
+    <input id="filter" type="search" placeholder="filter paths, title, changes, time ( / )" autocomplete="off" spellcheck="false">
+    <div class="pills" role="group" aria-label="path status">
+      <button data-status="all" aria-pressed="true">ALL</button>
+      <button data-status="MOD" aria-pressed="false">MOD</button>
+      <button data-status="NEW" aria-pressed="false">NEW</button>
+    </div>
+    <select id="poll" aria-label="refresh interval">
+      <option value="1000">1s</option>
+      <option value="3000" selected>3s</option>
+      <option value="5000">5s</option>
+      <option value="10000">10s</option>
+      <option value="0">off</option>
+    </select>
+  </div>
+  <span id="status">loading&hellip;</span>
+</header>
+<main id="list"></main>
+<div id="footer" class="footer"></div>
+<script>
+const API = '/api/events';
+let events = [];
+let status = 'all';
+let pollMs = 3000;
+let timer = null;
+
+const $list = document.getElementById('list');
+const $status = document.getElementById('status');
+const $filter = document.getElementById('filter');
+const $poll = document.getElementById('poll');
+const $footer = document.getElementById('footer');
+const pills = document.querySelectorAll('.pills button');
+
+function eventEl(e, paths) {
+  const card = document.createElement('article');
+  card.className = 'event';
+  const head = document.createElement('div');
+  head.className = 'event-head';
+  const time = document.createElement('span');
+  time.className = 'time';
+  time.textContent = e.time;
+  const count = document.createElement('span');
+  count.className = 'count';
+  count.textContent = e.count + ' path' + (e.count === 1 ? '' : 's');
+  const changes = document.createElement('span');
+  changes.className = 'changes';
+  changes.textContent = e.changes;
+  const title = document.createElement('span');
+  title.className = 'title';
+  title.textContent = e.title;
+  head.append(time, count, changes, title);
+  card.append(head);
+  const pathsEl = document.createElement('div');
+  pathsEl.className = 'paths';
+  for (const p of paths) {
+    const row = document.createElement('div');
+    row.className = 'path';
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + p.status;
+    badge.textContent = p.status;
+    const rel = document.createElement('span');
+    rel.className = 'rel';
+    rel.textContent = p.rel;
+    row.append(badge, rel);
+    pathsEl.append(row);
+  }
+  card.append(pathsEl);
+  if (e.errors.length) {
+    const errBox = document.createElement('div');
+    errBox.className = 'errors';
+    for (const m of e.errors) {
+      const d = document.createElement('div');
+      d.textContent = m;
+      errBox.append(d);
+    }
+    card.append(errBox);
+  }
+  const notes = e.notes.slice(0, 6);
+  if (notes.length) {
+    const det = document.createElement('details');
+    const sum = document.createElement('summary');
+    sum.textContent = 'analyser notes (' + (e.note_count || e.notes.length) + ')';
+    const nc = document.createElement('div');
+    nc.className = 'notes';
+    for (const n of notes) {
+      const d = document.createElement('div');
+      d.textContent = n;
+      nc.append(d);
+    }
+    det.append(sum, nc);
+    card.append(det);
+  }
+  return card;
+}
+
+function render() {
+  const q = $filter.value.trim().toLowerCase();
+  $list.replaceChildren();
+  let shownEvents = 0;
+  let shownPaths = 0;
+  for (const e of [...events].reverse()) {
+    const evMatch = q !== '' && (e.time + ' ' + e.title + ' ' + e.changes).toLowerCase().includes(q);
+    const paths = e.paths.filter(p =>
+      (status === 'all' || p.status === status) &&
+      (!q || evMatch || (p.status + ' ' + p.rel).toLowerCase().includes(q)));
+    if (!paths.length) continue;
+    shownEvents += 1;
+    shownPaths += paths.length;
+    $list.append(eventEl(e, paths));
+  }
+  if (shownEvents === 0) {
+    const d = document.createElement('div');
+    d.className = 'empty';
+    d.textContent = q || status !== 'all' ? 'No matching events.' : 'The log is empty.';
+    $list.append(d);
+  }
+  $footer.textContent = (q || status !== 'all')
+    ? shownPaths + ' paths · ' + shownEvents + ' events'
+    : '';
+}
+
+async function refresh() {
+  try {
+    const res = await fetch(API, { cache: 'no-store' });
+    const data = await res.json();
+    events = data.events || [];
+    const when = new Date().toTimeString().slice(0, 8);
+    $status.textContent = 'updated ' + when + ' · ' + events.length + ' events · log: ' + data.log + (data.exists ? '' : ' (not found)');
+  } catch (err) {
+    $status.textContent = 'fetch failed: ' + err.message;
+  }
+  render();
+}
+
+function schedule() {
+  if (timer) clearTimeout(timer);
+  if (!pollMs) return;
+  timer = setTimeout(async () => { await refresh(); schedule(); }, pollMs);
+}
+
+$filter.addEventListener('input', render);
+$poll.addEventListener('change', () => { pollMs = parseInt($poll.value, 10) || 0; schedule(); });
+for (const b of pills) {
+  b.addEventListener('click', () => {
+    status = b.dataset.status;
+    for (const x of pills) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+    render();
+  });
+}
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === '/' && document.activeElement !== $filter) {
+    ev.preventDefault();
+    $filter.focus();
+  }
+});
+
+refresh();
+schedule();
+</script>
+</body>
+</html>"""
+
+
+def parse_log(path):
+    events = []
+    current = None
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return events, False
+    for raw in text.splitlines():
+        line = raw.rstrip("\n")
+        if not line.strip():
+            continue
+        m = HEADER.match(line)
+        if m:
+            if current is not None:
+                events.append(current)
+            current = {
+                "time": m.group(1),
+                "count": int(m.group(2)),
+                "changes": m.group(3),
+                "title": m.group(4),
+                "paths": [],
+                "errors": [],
+                "notes": [],
+            }
+            continue
+        p = PATH_LINE.match(line)
+        if p and current is not None:
+            current["paths"].append({"status": p.group(1), "rel": p.group(2)})
+            continue
+        if line.startswith("jai-watch:") and current is not None:
+            current["errors"].append(line)
+            continue
+        if current is not None:
+            current["notes"].append(line)
+    if current is not None:
+        events.append(current)
+    for e in events:
+        if len(e["notes"]) > NOTE_LIMIT:
+            e["note_count"] = len(e["notes"])
+            e["notes"] = e["notes"][:NOTE_LIMIT]
+    return events, True
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "jai-watch-view/1.0"
+
+    def log_message(self, *args):
+        pass
+
+    def _send_bytes(self, body, content_type):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_html(self):
+        self._send_bytes(PAGE.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _send_json(self, payload, status=200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/" or path == "/index.html":
+            return self._send_html()
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/api/events":
+            events, exists = parse_log(LOG_PATH)
+            return self._send_json({
+                "log": str(LOG_PATH),
+                "exists": exists,
+                "events": events,
+            })
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def main():
+    try:
+        requested = int(os.environ.get("JAI_WATCH_VIEW_PORT", str(DEFAULT_PORT)))
+    except ValueError:
+        requested = DEFAULT_PORT
+    try:
+        server = ThreadingHTTPServer((HOST, requested), Handler)
+        port = requested
+    except OSError:
+        server = ThreadingHTTPServer((HOST, 0), Handler)
+        port = server.server_address[1]
+        print(f"jai-watch-view: port {requested} busy, using {port}", flush=True)
+    print(f"jai-watch-view: serving {LOG_PATH}", flush=True)
+    print(f"jai-watch-view: http://{HOST}:{port}/", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,14 @@
+# ~/.config/systemd/user/jai-net.service
+[Unit]
+Description=jai-net mitmproxy
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/mitmweb \
+  --listen-host 127.0.0.1 --listen-port 3128 \
+  --set ignore_hosts=.* --set show_ignored_hosts=true --set flow_detail=2 \
+  -s %h/.config/jai-net/log.py
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

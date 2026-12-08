@@ -1,0 +1,17 @@
+# ~/.config/systemd/user/llmhub.service
+[Unit]
+Description=llmhub (OpenAI-compatible proxy + dashboard on :8377)
+# Backends (vllm/paiton/llama) start independently; llmhub probes them
+# every 5 s, so ordering against them is unnecessary.
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/mj/src/llmhub/llmhub.py
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

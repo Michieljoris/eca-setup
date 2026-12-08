@@ -7,4 +7,5 @@ secrets.env
 .nrepl-port
 .eca-ports.edn
 node_modules/
+__pycache__/
 .DS_Store
