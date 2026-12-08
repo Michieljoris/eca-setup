@@ -38,10 +38,10 @@ default-deny network policy.
 - `~/.config/systemd/user/{kagi,kiwix,distill}-mcp.service` (symlinks) — the three
   bridge units.
 - `~/.config/systemd/user/{jai-monitoring,jai-net,llmhub}.service` (symlinks) —
-  the jai watch stack, the mitmweb proxy unit, and the llmhub local-LLM proxy;
+  the jai watch stack, the mitmdump proxy unit, and the llmhub local-LLM proxy;
   scripts in `bin/` (`jai-monitoring-start`, `jai-watch`, `jai-watch-view`,
   `audit-view`, `jai-net-log.py`) and the `llmhub/` app directory, which the
-  unit runs by its real path. The mitmweb binary is a prerequisite, never tracked.
+  unit runs by its real path. The mitmproxy binaries are prerequisites, never tracked.
 - `~/src/clojure/eca-setup/` — the git repo holding all of the above. See that
   repo's README.md + `./scripts/check.sh`.
 - `~/.bun/bin/xi` (the `xi` tool) + `~/.config/xi/` — a separate host-side local-LLM

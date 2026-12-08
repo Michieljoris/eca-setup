@@ -52,9 +52,11 @@ backend wins (fine when one server runs at a time).
   (loopback excluded), uptime, OS name, codename nickname, kernel and
   installed ROCm version. The GPU card is auto-detected (largest
   VRAM); override with `metrics.gpu_card`.
-- The Speed tile shows the latest request's end-to-end tok/s, with TTFT,
-  pure decode speed and prefill speed as the sub-line; the requests table
-  carries the same numbers per request.
+- The Speed tile leads with decode speed (pure generation tok/s), live while a
+  request streams, and lists prefill, end-to-end tok/s and TTFT underneath;
+  TTFT reads in milliseconds below a second and in seconds from a second up.
+  The sparkline traces the decode speed of completed requests. The requests
+  table carries the same figures per request, prefill before decode.
 - Probes backends every 5 s on `/v1/models` and scrapes vllm
   `/metrics` for KV-cache usage, shown as the Context fill bar.
 - The Services box runs `../scripts/check-services.sh` on an interval
@@ -64,6 +66,9 @@ backend wins (fine when one server runs at a time).
   or the probe never answered, grey when the systemd state is unreadable and
   only the probe verdict carries information. Configure with
   `[services] script` and `[services] interval`.
+- The `jai-net` probe goes through the proxy (`http://example.com/ via
+  http://127.0.0.1:3128`), because an origin-form GET to a forward-proxy port
+  answers 502 "Request destination unknown" even when the proxy is healthy.
 
 ## Notes / gaps
 

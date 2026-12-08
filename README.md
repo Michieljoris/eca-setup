@@ -21,8 +21,11 @@ and the documentation.
 - `systemd/` — the three bridge units (`kagi`, `kiwix`, `distill`), each
   bridging a stdio MCP server to streamable HTTP on 127.0.0.1:5555/5556/5557,
   plus `eca-changes-web` (jail overlay review UI on 127.0.0.1:8642),
-  `jai-monitoring` (the jai watch stack), `jai-net` (mitmweb proxy on
-  127.0.0.1:3128; the mitmweb binary itself is a prerequisite, never tracked),
+  `jai-monitoring` (the jai watch stack), `jai-net` (the mitmdump proxy on
+  127.0.0.1:3128; `mitmdump` writes its flow detail to stdout, so the flows
+  land in the user journal — `journalctl --user -u jai-net -f` — and there is
+  no mitmweb UI on 8081; the mitmproxy binary itself is a prerequisite, never
+  tracked),
   and `llmhub` (the local-LLM proxy).
 - `llmhub/` — the llmhub app (`llmhub.py`, `dashboard.html`,
   `fake-backend.py`, `config-example.toml`; stdlib Python only, no pip
@@ -42,7 +45,7 @@ and the documentation.
   [--force]`): links + units + check. `--force` replaces stray live files that
   are not symlinks to the repo, keeping each as `<path>.repo-bak`. Never
   installs prerequisites or secrets; reports the machine-specific inputs
-  (node npx, kagimcp path, mitmweb, secrets file).
+  (node npx, kagimcp path, mitmdump, secrets file).
 - `.env.example` — the shape of the host-only secrets file. **Values never
   live here.**
 
@@ -56,8 +59,9 @@ copy elsewhere. `./scripts/check.sh` verifies the repo is coherent.
 ## Fresh machine
 
 Run `./scripts/install.sh --check` first — it reports what is missing (msb, npx,
-the secrets file, the mitmweb binary, which links) with no changes made.
-Provide the prerequisites (install msb, a node/npx, mitmweb,
+the secrets file, the mitmdump binary, which links) with no changes made.
+Provide the prerequisites (install msb, a node/npx, mitmproxy (for
+`mitmdump`),
 `~/.config/eca-secrets.env` chmod 600, the `eca-clojure:latest` image or an
 `ECA_MSB_IMAGE`), then run
 `./scripts/install.sh` to create the links, enable+start the bridge

@@ -6,23 +6,29 @@
 #                                        the repo's systemd/*.service files
 #   ./scripts/check-services.sh <unit>   check one unit
 #
-# Per unit: active + enabled state, and an HTTP probe where the service
-# owns a loopback port. Exits 1 if anything is inactive, disabled, or its
-# probe fails. Run on the host: the ECA sandbox has no user-bus socket.
+# Per unit: active + enabled state, and a probe where the service owns a port
+# or speaks proxy (see probe_url below). Exits 1 if anything is inactive,
+# disabled, or its probe never answered. Run on the host: the ECA sandbox has
+# no user-bus socket.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# unit -> "port:path" probe URL (units without an entry are state-checked only)
+# unit -> "mode|url[|target]" probe (units without an entry are state-checked
+# only). mode http: plain GET on the unit's own port. mode proxy: GET through
+# the unit as an HTTP proxy, which is the request a forward proxy understands;
+# an origin-form GET to a proxy port answers 502 "Request destination unknown"
+# even when the proxy is perfectly healthy. The proxy target needs outbound
+# connectivity, so 000 there means "proxy down or no route".
 probe_url() {
 	case "$1" in
-		kagi-mcp)         echo "5555:/healthz" ;;
-		kiwix-mcp)        echo "5556:/healthz" ;;
-		distill-mcp)      echo "5557:/healthz" ;;
-		eca-changes-web)  echo "8642:/" ;;
-		llmhub)           echo "8377:/" ;;
-		jai-net)          echo "3128:/" ;;  # proxy port: any HTTP answer counts
-		jai-monitoring)   echo "8737:/" ;;  # jai-watch-view child; audit-view is 8741
+		kagi-mcp)         echo "http|http://127.0.0.1:5555/healthz" ;;
+		kiwix-mcp)        echo "http|http://127.0.0.1:5556/healthz" ;;
+		distill-mcp)      echo "http|http://127.0.0.1:5557/healthz" ;;
+		eca-changes-web)  echo "http|http://127.0.0.1:8642/" ;;
+		llmhub)           echo "http|http://127.0.0.1:8377/" ;;
+		jai-net)          echo "proxy|http://127.0.0.1:3128|http://example.com/" ;;
+		jai-monitoring)   echo "http|http://127.0.0.1:8737/" ;;  # jai-watch-view child; audit-view is 8741
 		*)                echo "" ;;
 	esac
 }
@@ -45,9 +51,17 @@ for u in "${UNITS[@]}"; do
 
 	probe="$(probe_url "$u")"
 	if [ -n "$probe" ]; then
-		url="http://127.0.0.1:${probe%%:*}${probe#*:}"
-		code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$url" 2>/dev/null)" || code="000"
-		line="$line  $url -> $code"
+		mode="${probe%%|*}"
+		rest="${probe#*|}"
+		if [ "$mode" = "proxy" ]; then
+			px="${rest%%|*}"
+			target="${rest#*|}"
+			code="$(curl -s -o /dev/null -m 5 -x "$px" -w '%{http_code}' "$target" 2>/dev/null)" || code="000"
+			line="$line  $target via $px -> $code"
+		else
+			code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$rest" 2>/dev/null)" || code="000"
+			line="$line  $rest -> $code"
+		fi
 		if [ "$code" = "000" ]; then
 			FAIL=1
 		fi

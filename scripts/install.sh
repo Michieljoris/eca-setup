@@ -58,10 +58,10 @@ else
 	info "note: node npx not at the expected mise path — the shim and units pin absolute paths"
 fi
 
-if [ -x "$HOME/.local/bin/mitmweb" ]; then
-	info "mitmweb: present (jai-net proxy)"
+if [ -x "$HOME/.local/bin/mitmdump" ]; then
+	info "mitmdump: present (jai-net proxy)"
 else
-	info "note: mitmweb binary not at ~/.local/bin/mitmweb — jai-net.service needs it (pip/uv install)"
+	info "note: mitmdump binary not at ~/.local/bin/mitmdump — jai-net.service needs it (pip/uv install; mitmproxy ships mitmdump, mitmweb and mitmproxy together)"
 fi
 
 # --- 2. links -----------------------------------------------------------

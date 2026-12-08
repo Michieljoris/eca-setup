@@ -489,7 +489,13 @@ class RequestLog:
             for r in list(self.recent):
                 rows.append({k: v for k, v in r.items() if k != "t0"})
             live = [{"backend": r["backend"], "model": r["model"],
-                     "prompt": r["prompt"]} for r in self.inflight]
+                     "prompt": r["prompt"], "output": r["output"],
+                     # ttft is known as soon as the first token lands;
+                     # since_first_tok drives the live decode estimate.
+                     "ttft": (r["first_tok"] - r["t0"]) if r["first_tok"] else None,
+                     "since_first_tok": (time.time() - r["first_tok"])
+                     if r["first_tok"] else None}
+                    for r in self.inflight]
         return rows, live
 
 
@@ -557,7 +563,9 @@ def probe_backends(cfg, shared, log):
 
 
 SVC_LINE = re.compile(r"^(?P<name>\S+)\s+active=(?P<rest>.*)$")
-SVC_PROBE = re.compile(r"(?P<url>https?://\S+)\s*->\s*(?P<code>\d{3})")
+# "<url> -> <code>" or "<url> via <proxy> -> <code>" for forward-proxy units.
+SVC_PROBE = re.compile(r"(?P<url>https?://\S+)(?:\s+via\s+(?P<via>https?://\S+))?"
+                       r"\s*->\s*(?P<code>\d{3})")
 # systemctl is-active / is-enabled vocabularies; anything else is an error
 # string (a missing user bus prints a long "Failed to connect ..." message).
 SVC_STATES = {"active", "activating", "deactivating", "inactive", "failed",
@@ -594,20 +602,25 @@ def parse_check_services(text):
             "active": state.strip(),
             "enabled": enabled,
             "url": probe.group("url") if probe else None,
+            "via": probe.group("via") if probe else None,
             "code": int(probe.group("code")) if probe else None,
         }
         # ok: unit active and enabled, probe silent or answering 2xx/3xx.
-        # warn: enabled state wrong, or the port answers with 4xx/5xx.
-        # bad: not active at all, or the probe never answered.
+        # warn: enabled state wrong, probe answering 4xx/5xx, or the probe
+        #       never connected (curl writes 000).
+        # bad: not active at all, or the state is unreadable and the probe
+        #      failed with it.
         # unknown: neither state field is a systemd state (no user bus), so
         # only the probe verdict carries information.
         state_ok = u["active"] in SVC_STATES and u["enabled"] in SVC_STATES
+        no_answer = u["code"] == 0
         probe_ok = u["code"] is None or 200 <= u["code"] < 400
         if not state_ok:
-            u["status"] = "unknown" if probe_ok else "bad"
+            u["status"] = "unknown" if probe_ok and not no_answer else "bad"
         elif u["active"] != "active":
             u["status"] = "bad"
-        elif u["enabled"] != "enabled" or (u["code"] is not None and u["code"] >= 400):
+        elif (u["enabled"] != "enabled" or no_answer
+                or (u["code"] is not None and u["code"] >= 400)):
             u["status"] = "warn"
         else:
             u["status"] = "ok"

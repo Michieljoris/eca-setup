@@ -65,8 +65,15 @@
 2. tok/s in the table is output/total-duration (end-to-end). DECODE is
    (output-1)/(last-first token); PREFILL is prompt/TTFT and is only
    meaningful on multi-K prompts.
-3. `speed` tile history is appended client-side (the server does not
-   store live speed in the sampler).
+3. The Speed tile is rendered by `renderSpeedTile`, not by the generic tile
+   loop: `TILES` carries only its key and label, and the tile is built at
+   startup with a headline value, a unit span, and a `.statrow` figure row
+   (`tileRefs.speed` exposes `unit` and `stat`). Its sparkline traces the
+   decode speed of completed requests taken from `/api/stats` `requests`
+   (newest-first, so reverse it), with the live estimate appended; the server
+   stores no speed history in the sampler. Live rows carry `output`, `ttft`,
+   and `since_first_tok`, which is what makes the live decode estimate
+   `(output - 1) / since_first_tok` possible.
 
 ## Testing
 
