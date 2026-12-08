@@ -30,9 +30,11 @@ and the documentation.
   `~/src/llmhub` is a symlink to this directory.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
-- `scripts/install.sh` — fresh-machine wiring (`./scripts/install.sh [--check]`):
-  links + units + check. Never installs prerequisites or secrets; reports the
-  machine-specific inputs (node npx, kagimcp path, secrets file).
+- `scripts/install.sh` — fresh-machine wiring (`./scripts/install.sh [--check]
+  [--force]`): links + units + check. `--force` replaces stray live files that
+  are not symlinks to the repo, keeping each as `<path>.repo-bak`. Never
+  installs prerequisites or secrets; reports the machine-specific inputs
+  (node npx, kagimcp path, mitmweb, secrets file).
 - `.env.example` — the shape of the host-only secrets file. **Values never
   live here.**
 

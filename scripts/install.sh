@@ -4,6 +4,9 @@
 # Usage:
 #   ./scripts/install.sh           create the symlinks, enable+start units, verify
 #   ./scripts/install.sh --check   report what is missing / present; no changes
+#   ./scripts/install.sh --force   also replace stray live files/dirs that are
+#                                  NOT symlinks to the repo, keeping a backup
+#                                  next to each as <path>.repo-bak
 #
 # The installer does NOT install prerequisites (msb, node/npx, docker/image
 # load) and does NOT fill in secrets — those are reported when missing.
@@ -12,10 +15,12 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 DRY=0
+FORCE=0
 for a in "$@"; do
 	case "$a" in
 		--check|--dry-run) DRY=1 ;;
-		*) echo "usage: install.sh [--check]" >&2; exit 2 ;;
+		--force|-f)        FORCE=1 ;;
+		*) echo "usage: install.sh [--check] [--force]" >&2; exit 2 ;;
 	esac
 done
 
@@ -68,9 +73,20 @@ link() {
 		info "ok      $live"
 		return 0
 	fi
-	if [ -e "$live" ]; then
-		fail "$live exists and is NOT a symlink to the repo — refusing to replace it"
-		return 1
+	if [ -e "$live" ] || [ -L "$live" ]; then
+		if [ "$FORCE" != 1 ]; then
+			fail "$live exists and is NOT a symlink to the repo — refusing to replace it (rerun with --force)"
+			return 1
+		fi
+		if [ "$DRY" = 1 ]; then
+			info "would-replace $live -> $target (backup: $live.repo-bak)"
+			return 0
+		fi
+		# Keep the stray copy next to the link; a previous backup is replaced.
+		mv -f "$live" "$live.repo-bak"
+		ln -sn "$target" "$live"
+		info "replaced $live -> $target (backup: $live.repo-bak)"
+		return 0
 	fi
 	if [ "$DRY" = 1 ]; then
 		info "would-link $live -> $target"
