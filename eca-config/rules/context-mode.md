@@ -17,25 +17,28 @@ Pure JavaScript — Node.js built-ins only (`fs`, `path`, `child_process`).
 
 ### curl / wget — FORBIDDEN (hook-enforced)
 Do NOT use `curl`/`wget` in `eca__shell_command`. Hook blocks it.
-Use: `context-mode__ctx_fetch_and_index(url, source)` or
-     `context-mode__ctx_execute(language: "javascript", code: "const r = await fetch(...)")`
+Use: `context-mode__ctx_execute(language: "javascript", code: "const r = await fetch(...)")`
+     then `context-mode__ctx_index(content, source)` to make the body searchable.
 
 ### Inline HTTP — FORBIDDEN
 No `node -e "fetch(..."`, `python -c "requests.get(..."`. Bypasses sandbox.
 Use: `context-mode__ctx_execute(language, code)` — only stdout enters context.
 
 ### Direct web fetching — FORBIDDEN
-Use: `context-mode__ctx_fetch_and_index(url, source)` then `context-mode__ctx_search(queries)`
+Use: `context-mode__ctx_execute(language: "javascript", code: "await fetch(url)")`
+     then `context-mode__ctx_index(content, source)`, then `context-mode__ctx_search(queries)`.
+`context-mode__ctx_index(url, source)` fetches in one step but needs a live HTTPS proxy.
 
 ## REDIRECTED — use sandbox
 
 ### eca__shell_command (>20 lines output)
 Use ONLY for: `git add/commit/push/checkout`, `mkdir`, `rm`, `mv`, `cd`, `echo`.
-Otherwise: `context-mode__ctx_batch_execute(commands, queries)` or `context-mode__ctx_execute(language: "shell", code: "...")`
+Otherwise: `context-mode__ctx_batch(commands, queries)` or `context-mode__ctx_execute(language: "shell", code: "...")`
 
 ### eca__read_file (for analysis)
 Reading to **edit** → `eca__read_file` correct.
-Reading to **analyze/explore/summarize** → `context-mode__ctx_execute_file(path, language, code)`.
+Reading to **analyze/explore/summarize** → `context-mode__ctx_execute(file: path, language, code)`;
+the file path arrives in the `CTX_FILE` env var inside the sandbox.
 
 ### eca__grep (large results)
 Use `context-mode__ctx_execute(language: "shell", code: "grep ...")` in sandbox.
@@ -43,10 +46,11 @@ Use `context-mode__ctx_execute(language: "shell", code: "grep ...")` in sandbox.
 ## Tool selection
 
 0. **MEMORY**: `context-mode__ctx_search(sort: "timeline")` — after resume, check prior context before asking user.
-1. **GATHER**: `context-mode__ctx_batch_execute(commands, queries)` — ONE call replaces 30+.
+1. **GATHER**: `context-mode__ctx_batch(commands, queries)` — ONE call replaces 30+.
 2. **FOLLOW-UP**: `context-mode__ctx_search(queries: ["q1", "q2", ...])` — ONE call.
-3. **PROCESSING**: `context-mode__ctx_execute(language, code)` | `context-mode__ctx_execute_file(path, language, code)`.
-4. **WEB**: `context-mode__ctx_fetch_and_index(url, source)` then `context-mode__ctx_search(queries)`.
+3. **PROCESSING**: `context-mode__ctx_execute(language, code)` | `context-mode__ctx_execute(file, language, code)`.
+4. **WEB**: `context-mode__ctx_execute(language: "javascript", code: "await fetch(url)")`
+   then `context-mode__ctx_index(content, source)` then `context-mode__ctx_search(queries)`.
 5. **INDEX**: `context-mode__ctx_index(path, source)` — use `path` not `content` for large data.
 
 ## Session Continuity

@@ -71,10 +71,17 @@ fi
 
 # ---- 4. Forward frame stream through the jail ----------------------------------
 # The modified first frame comes first, then the untouched remainder of stdin.
+#
+# -C is required: jai picks the config file from the *cmd* argument ($HOME/.jai/
+# <cmd>.conf only when cmd has no slashes), not from -j. "$ECA" is an absolute
+# path, so without -C jai would fall back to default.conf and silently drop
+# every directive in eca.conf (dir, setenv, ...). -j eca keeps selecting
+# eca.jail for mode/nocwd, which .jail reads after the .conf.
+JAI_CONF="${JAI_CONFIG_DIR:-$HOME/.jai}/eca.conf"
 {
 	printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"
 	cat
-} | "$JAI" -j eca "$ECA" "$@" &
+} | "$JAI" -j eca --conf="$JAI_CONF" "$ECA" "$@" &
 jail=$!
 trap 'kill -TERM "$jail" 2>/dev/null' TERM INT HUP
 wait "$jail"
