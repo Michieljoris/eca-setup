@@ -30,14 +30,25 @@ fi
 echo "  ok"
 
 echo "==> systemd units verify"
-systemd-analyze verify \
+# systemd-analyze re-parses the whole system unit database on every run and
+# reprints fixup warnings for vendor units that use legacy PIDFile=/var/run/
+# paths (here: vsmserver, vsmagent, tlwebadm, tlwebaccess). Those lines are
+# environmental noise, identical for any unit verified; drop them so real
+# diagnostics stand out, and keep everything else.
+verify_rc=0
+verify_log="$(systemd-analyze verify \
 	"$REPO/systemd/kagi-mcp.service" \
 	"$REPO/systemd/kiwix-mcp.service" \
 	"$REPO/systemd/distill-mcp.service" \
 	"$REPO/systemd/eca-changes-web.service" \
 	"$REPO/systemd/jai-monitoring.service" \
 	"$REPO/systemd/jai-net.service" \
-	"$REPO/systemd/llmhub.service"
+	"$REPO/systemd/llmhub.service" 2>&1)" || verify_rc=$?
+printf '%s\n' "$verify_log" | grep -v 'legacy directory /var/run/' || true
+if [ "$verify_rc" -ne 0 ]; then
+	echo "check: systemd-analyze verify failed (rc=$verify_rc)" >&2
+	exit 1
+fi
 echo "  ok"
 
 echo "==> wrapper scripts syntax"
