@@ -7,8 +7,8 @@ dependencies.
 ## Run
 
 ```
-python3 ~/src/llmhub/llmhub.py            # config: ~/.config/llmhub/config.toml
-python3 ~/src/llmhub/llmhub.py --config other.toml
+python3 ~/src/clojure/eca-setup/llmhub/llmhub.py            # config: ~/.config/llmhub/config.toml
+python3 ~/src/clojure/eca-setup/llmhub/llmhub.py --config other.toml
 ```
 
 - Dashboard: http://localhost:8377/

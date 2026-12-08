@@ -108,7 +108,6 @@ link "$HOME/.local/bin/jai-watch"                      "$REPO/bin/jai-watch"    
 link "$HOME/.local/bin/jai-watch-view"                 "$REPO/bin/jai-watch-view"       || true
 link "$HOME/.local/bin/audit-view"                     "$REPO/bin/audit-view"           || true
 link "$HOME/.config/jai-net/log.py"                    "$REPO/bin/jai-net-log.py"       || true
-link "$HOME/src/llmhub"                                "$REPO/llmhub"                   || true
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
 link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true

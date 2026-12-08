@@ -7,7 +7,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /home/mj/src/llmhub/llmhub.py
+ExecStart=/usr/bin/python3 /home/mj/src/clojure/eca-setup/llmhub/llmhub.py
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal

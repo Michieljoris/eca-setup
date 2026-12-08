@@ -69,7 +69,6 @@ for l in \
 	"$HOME/.local/bin/jai-watch-view" \
 	"$HOME/.local/bin/audit-view" \
 	"$HOME/.config/jai-net/log.py" \
-	"$HOME/src/llmhub" \
 	"$HOME/.config/systemd/user/kagi-mcp.service" \
 	"$HOME/.config/systemd/user/kiwix-mcp.service" \
 	"$HOME/.config/systemd/user/distill-mcp.service" \
