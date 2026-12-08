@@ -961,6 +961,11 @@ def build_models(cfg):
                             if k in ctx), None)
             if ctx:
                 entry["max_model_len"] = ctx
+                # ECA's generic /models parser only recognizes OpenRouter's
+                # `context_length` (and llama.cpp's meta.n_ctx*) as a reported
+                # context window; vLLM's max_model_len alone is ignored, so the
+                # chat shows no upper limit and auto-compact never fires.
+                entry["context_length"] = ctx
             out.append(entry)
     return {"object": "list", "data": out}
 

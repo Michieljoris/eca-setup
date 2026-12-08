@@ -52,7 +52,9 @@
       "httpClient": {
         "version": "http-1.1"
       },
-      "models": {"paiton/qwen4": { "imageInput": true  }}
+      "models": {"paiton/qwen4": { "imageInput": true,
+        "limit": { "context": 262144,
+          "output": 65536 } }}
     }
   },
   "defaultModel": "llmhub/paiton/qwen4",
@@ -103,5 +105,6 @@
         }
       }
     }
-  }
+  },
+  "$schema": "https://eca.dev/config.json"
 }

@@ -117,7 +117,7 @@
     <option>MOD</option><option>ADD</option><option>DEL</option>
     <option>OPAQUE</option><option>META</option><option>NOOP</option>
   </select>
-  <label title="Hidden by default: atuin state and bash/zsh history (agent bash runs), the z.sh ranking database .z, jai-masked secret files, .jai, caches, .pyc/__pycache__, plus META (identical to home) and NOOP (whiteout of absent file) rows"><input type="checkbox" id="shownoise"> show noise</label>
+  <label title="Hidden by default: atuin state and bash/zsh history (agent bash runs), npm state (.npm dir, .npmrc, npm-debug.log), the z.sh ranking database .z, jai-masked secret files, .jai, caches, .pyc/__pycache__, plus META (identical to home) and NOOP (whiteout of absent file) rows"><input type="checkbox" id="shownoise"> show noise</label>
   <label><input type="checkbox" id="selectall"> select all visible</label>
   <span class="meta" id="count"></span>
   <span style="flex:1"></span>
@@ -188,6 +188,7 @@ let DIFF_SIG = null;
 const NOISE_BUILTIN = [
   ".atuin/*", ".local/share/atuin/*", ".bash_history", ".bash_history.*",
   ".zsh_history", ".zsh_history.*", ".z",
+  ".npm/*", "*/.npm/*", ".npmrc", "*/.npmrc", "*/npm-debug.log*",
   ".ssh/*", ".gnupg/*", ".password-store/*", ".aws/*", ".azure/*",
   ".config/gcloud/*", ".config/gh/*", ".config/google-chrome/*",
   ".config/mozilla/*", ".mozilla/*", ".config/BraveSoftware/*", ".config/chromium/*",
