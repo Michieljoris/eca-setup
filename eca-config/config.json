@@ -53,8 +53,8 @@
         "version": "http-1.1"
       },
       "models": {"paiton/qwen4": { "imageInput": true,
-        "limit": { "context": 262144,
-          "output": 65536 } }}
+                                   "limit": { "context": 262144,
+                                              "output": 65536 } }}
     }
   },
   "defaultModel": "llmhub/paiton/qwen4",
@@ -71,6 +71,9 @@
     },
     "distill": {
       "url": "http://localhost:5557/mcp"
+    },
+    "context-mode": {
+      "url": "http://localhost:5558/mcp"
     }
   },
   "disabledTools": [
@@ -105,6 +108,9 @@
         }
       }
     }
+  },
+  "plugins": {
+    "install": []
   },
   "$schema": "https://eca.dev/config.json"
 }

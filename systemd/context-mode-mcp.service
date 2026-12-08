@@ -1,0 +1,41 @@
+[Unit]
+Description=context-mode MCP bridge (stdio -> streamable HTTP on 127.0.0.1:5558)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# supergateway (pinned) bridges the stdio-only context-mode server to streamable
+# HTTP so host ECA (Desktop) and sandboxed sessions share one instance, exactly
+# like the kagi/kiwix/distill bridges. --host 127.0.0.1 is REQUIRED:
+# supergateway defaults to every interface.
+#
+# Why mise: `context-mode` is installed by npm into the mise node prefix and
+# reaches interactive shells only through `mise activate bash` in .bashrc.
+# systemd units never source .bashrc, so neither the command nor a node new
+# enough for it resolves there (context-mode 2.2 requires node >= 24.15.0 and
+# starts degraded, ctx_doctor only, below it). `mise exec` fixes both: it
+# injects the toolchain from mise.toml, where node is pinned to 25 and is
+# reviewable in git instead of drifting with `mise upgrade node`.
+# MISE_PROJECT_DIR points mise at the repo config because WorkingDirectory is
+# /home/mj (see below); the config must be trusted once via `mise trust`.
+# Bun's bin dir stays in PATH because ctx_execute sandboxes shell out to bun
+# and bun is a standalone install, not a mise tool.
+Environment="MISE_PROJECT_DIR=/home/mj/src/clojure/eca-setup"
+Environment="PATH=/home/mj/.bun/bin:/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+Environment="http_proxy=http://127.0.0.1:3128" "https_proxy=http://127.0.0.1:3128"
+Environment="HTTP_PROXY=http://127.0.0.1:3128" "HTTPS_PROXY=http://127.0.0.1:3128" "ALL_PROXY=http://127.0.0.1:3128"
+Environment="NO_PROXY=localhost,127.0.0.1" "no_proxy=localhost,127.0.0.1"
+# context-mode keys its knowledge base (~/.context-mode) off the server's cwd.
+# One shared HTTP server means one cwd, so pin it to home: a single knowledge
+# base across every ECA workspace instead of a per-workspace DB that a shared
+# server could not produce anyway.
+WorkingDirectory=/home/mj
+ExecStart=/home/linuxbrew/.linuxbrew/bin/mise exec -- npx -y supergateway@4.3.0 --stdio "context-mode server" --outputTransport streamableHttp --port 5558 --host 127.0.0.1 --stateful --healthEndpoint /healthz
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

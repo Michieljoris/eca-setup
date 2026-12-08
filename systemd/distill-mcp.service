@@ -11,11 +11,14 @@ Type=simple
 # --host 127.0.0.1 is REQUIRED: supergateway defaults to every interface.
 # distill's SSRF guard stays at its default (refuses loopback/private/
 # link-local URLs) — do NOT set DISTILL_ALLOW_PRIVATE_HOSTS here.
-Environment="PATH=/home/mj/.local/share/mise/installs/node/latest/bin:/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+# Toolchain via mise exec with the repo pin (node = "25" in mise.toml), same
+# pattern as context-mode-mcp.service.
+Environment="MISE_PROJECT_DIR=/home/mj/src/clojure/eca-setup"
+Environment="PATH=/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 Environment="http_proxy=http://127.0.0.1:3128" "https_proxy=http://127.0.0.1:3128"
 Environment="HTTP_PROXY=http://127.0.0.1:3128" "HTTPS_PROXY=http://127.0.0.1:3128" "ALL_PROXY=http://127.0.0.1:3128"
 Environment="NO_PROXY=localhost,127.0.0.1" "no_proxy=localhost,127.0.0.1"
-ExecStart=/home/mj/.local/share/mise/installs/node/latest/bin/npx -y supergateway@4.3.0 --stdio /home/mj/.local/bin/distill-mcp --outputTransport streamableHttp --port 5557 --host 127.0.0.1 --stateful --healthEndpoint /healthz
+ExecStart=/home/linuxbrew/.linuxbrew/bin/mise exec -- npx -y supergateway@4.3.0 --stdio /home/mj/.local/bin/distill-mcp --outputTransport streamableHttp --port 5557 --host 127.0.0.1 --stateful --healthEndpoint /healthz
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal

@@ -1,0 +1,7 @@
+# Repo toolchain pins.
+#
+# node: context-mode 2.2 requires node >= 24.15.0. The global ~/.config/mise
+# config says "latest"; this repo pin makes the runtime the systemd units rely
+# on reviewable in git instead of drifting with `mise upgrade node`.
+[tools]
+node = "25"

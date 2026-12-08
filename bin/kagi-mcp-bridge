@@ -7,6 +7,9 @@
 set -euo pipefail
 . /home/mj/.config/eca-secrets.env
 export KAGI_API_KEY="$KAGI_MCP_TOKEN"
-exec /home/mj/.local/share/mise/installs/node/latest/bin/npx -y supergateway@4.3.0 \
+# Toolchain via mise exec with the repo pin (node = "25" in mise.toml); the
+# unit sets MISE_PROJECT_DIR, the default here covers manual invocation.
+export MISE_PROJECT_DIR="${MISE_PROJECT_DIR:-/home/mj/src/clojure/eca-setup}"
+exec /home/linuxbrew/.linuxbrew/bin/mise exec -- npx -y supergateway@4.3.0 \
 	--stdio "/home/mj/.cargo/bin/kagi-mcp" \
 	--outputTransport streamableHttp --port 5555 --host 127.0.0.1 --stateful --healthEndpoint /healthz

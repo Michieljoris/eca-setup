@@ -25,6 +25,7 @@ probe_url() {
 		kagi-mcp)         echo "http|http://127.0.0.1:5555/healthz" ;;
 		kiwix-mcp)        echo "http|http://127.0.0.1:5556/healthz" ;;
 		distill-mcp)      echo "http|http://127.0.0.1:5557/healthz" ;;
+		context-mode-mcp) echo "http|http://127.0.0.1:5558/healthz" ;;
 		eca-changes-web)  echo "http|http://127.0.0.1:8642/" ;;
 		llmhub)           echo "http|http://127.0.0.1:8377/" ;;
 		jai-net)          echo "proxy|http://127.0.0.1:3128|http://example.com/" ;;

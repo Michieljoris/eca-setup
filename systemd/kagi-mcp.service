@@ -8,7 +8,10 @@ Type=simple
 # The kagi-mcp API token lives host-side only: the shim sources the host-only
 # ECA secrets file and exports KAGI_API_KEY before exec'ing supergateway, so
 # the sandbox and the guest never see any token.
-Environment="PATH=/home/mj/.local/share/mise/installs/node/latest/bin:/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+# Toolchain via mise exec inside kagi-mcp-bridge, with the repo pin
+# (node = "25" in mise.toml); same pattern as context-mode-mcp.service.
+Environment="MISE_PROJECT_DIR=/home/mj/src/clojure/eca-setup"
+Environment="PATH=/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 Environment="http_proxy=http://127.0.0.1:3128" "https_proxy=http://127.0.0.1:3128"
 Environment="HTTP_PROXY=http://127.0.0.1:3128" "HTTPS_PROXY=http://127.0.0.1:3128" "ALL_PROXY=http://127.0.0.1:3128"
 Environment="NO_PROXY=localhost,127.0.0.1" "no_proxy=localhost,127.0.0.1"

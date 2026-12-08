@@ -7,8 +7,12 @@ Wants=network-online.target
 Type=simple
 # openzim-mcp has no secrets; the bridge is a plain supergateway in front of
 # its stdio process, shared by host Desktop sessions and sandboxes.
-Environment="PATH=/home/mj/.local/share/mise/installs/node/latest/bin:/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
-ExecStart=/home/mj/.local/share/mise/installs/node/latest/bin/npx -y supergateway@4.3.0 --stdio "openzim-mcp /mnt/f26cafa5-9887-4e6b-89b1-dab5c6b66f59/kiwix" --outputTransport streamableHttp --port 5556 --host 127.0.0.1 --stateful --healthEndpoint /healthz
+# Toolchain via mise exec with the repo pin (node = "25" in mise.toml), same
+# pattern as context-mode-mcp.service. openzim-mcp itself is a uv tool in
+# ~/.local/bin, which stays on PATH.
+Environment="MISE_PROJECT_DIR=/home/mj/src/clojure/eca-setup"
+Environment="PATH=/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+ExecStart=/home/linuxbrew/.linuxbrew/bin/mise exec -- npx -y supergateway@4.3.0 --stdio "openzim-mcp /mnt/f26cafa5-9887-4e6b-89b1-dab5c6b66f59/kiwix" --outputTransport streamableHttp --port 5556 --host 127.0.0.1 --stateful --healthEndpoint /healthz
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal

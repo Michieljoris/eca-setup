@@ -18,21 +18,15 @@ DRY=0
 FORCE=0
 for a in "$@"; do
 	case "$a" in
-	--check | --dry-run) DRY=1 ;;
-	--force | -f) FORCE=1 ;;
-	*)
-		echo "usage: install.sh [--check] [--force]" >&2
-		exit 2
-		;;
+		--check|--dry-run) DRY=1 ;;
+		--force|-f)        FORCE=1 ;;
+		*) echo "usage: install.sh [--check] [--force]" >&2; exit 2 ;;
 	esac
 done
 
 FAIL=0
 info() { printf '  %s\n' "$*"; }
-fail() {
-	printf '  MISSING: %s\n' "$*" >&2
-	FAIL=1
-}
+fail() { printf '  MISSING: %s\n' "$*" >&2; FAIL=1; }
 
 # --- 1. prerequisites ---------------------------------------------------
 echo "==> prerequisites"
@@ -103,25 +97,26 @@ link() {
 	info "linked   $live -> $target"
 }
 
-link "$HOME/.config/eca" "$REPO/eca-config" || true
-link "$HOME/.local/bin/eca-jailed" "$REPO/bin/eca-jailed" || true
-link "$HOME/.local/bin/eca-msb" "$REPO/bin/eca-msb" || true
-link "$HOME/.local/bin/kagi-mcp-bridge" "$REPO/bin/kagi-mcp-bridge" || true
-link "$HOME/.local/bin/eca-repl" "$REPO/bin/eca-repl" || true
-link "$HOME/.local/bin/eca-flowstorm" "$REPO/bin/eca-flowstorm" || true
-link "$HOME/.local/bin/eca-reveal" "$REPO/bin/eca-reveal" || true
-link "$HOME/.local/bin/jai-monitoring-start" "$REPO/bin/jai-monitoring-start" || true
-link "$HOME/.local/bin/jai-watch" "$REPO/bin/jai-watch" || true
-link "$HOME/.local/bin/jai-watch-view" "$REPO/bin/jai-watch-view" || true
-link "$HOME/.local/bin/audit-view" "$REPO/bin/audit-view" || true
-link "$HOME/.config/jai-net/log.py" "$REPO/bin/jai-net-log.py" || true
-link "$HOME/.config/systemd/user/kagi-mcp.service" "$REPO/systemd/kagi-mcp.service" || true
-link "$HOME/.config/systemd/user/kiwix-mcp.service" "$REPO/systemd/kiwix-mcp.service" || true
-link "$HOME/.config/systemd/user/distill-mcp.service" "$REPO/systemd/distill-mcp.service" || true
+link "$HOME/.config/eca"                                     "$REPO/eca-config"      || true
+link "$HOME/.local/bin/eca-jailed"                     "$REPO/bin/eca-jailed"         || true
+link "$HOME/.local/bin/eca-msb"                        "$REPO/bin/eca-msb"           || true
+link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-bridge"    || true
+link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
+link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true
+link "$HOME/.local/bin/eca-reveal"                     "$REPO/bin/eca-reveal"          || true
+link "$HOME/.local/bin/jai-monitoring-start"           "$REPO/bin/jai-monitoring-start" || true
+link "$HOME/.local/bin/jai-watch"                      "$REPO/bin/jai-watch"            || true
+link "$HOME/.local/bin/jai-watch-view"                 "$REPO/bin/jai-watch-view"       || true
+link "$HOME/.local/bin/audit-view"                     "$REPO/bin/audit-view"           || true
+link "$HOME/.config/jai-net/log.py"                    "$REPO/bin/jai-net-log.py"       || true
+link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
+link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
+link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true
+link "$HOME/.config/systemd/user/context-mode-mcp.service" "$REPO/systemd/context-mode-mcp.service" || true
 link "$HOME/.config/systemd/user/eca-changes-web.service" "$REPO/systemd/eca-changes-web.service" || true
 link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-monitoring.service" || true
-link "$HOME/.config/systemd/user/jai-net.service" "$REPO/systemd/jai-net.service" || true
-link "$HOME/.config/systemd/user/llmhub.service" "$REPO/systemd/llmhub.service" || true
+link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
+link "$HOME/.config/systemd/user/llmhub.service"       "$REPO/systemd/llmhub.service"       || true
 link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/eca-sandbox-overrides.json" || true
 
 # The clojure image context is built by scripts/build-image.sh from the repo;
@@ -134,7 +129,7 @@ fi
 
 # --- 3. units -----------------------------------------------------------
 echo "==> systemd units"
-UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service llmhub.service"
+UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service context-mode-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service llmhub.service"
 if [ "$DRY" = 1 ]; then
 	for u in $UNITS; do
 		info "$u: $(systemctl --user is-active "$u" 2>/dev/null || echo unknown)"
