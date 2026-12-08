@@ -44,6 +44,9 @@ echo "==> wrapper scripts syntax"
 for f in "$REPO/bin/eca-msb" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
 	bash -n "$f"
 done
+for f in "$REPO"/scripts/*.sh; do
+	bash -n "$f"
+done
 echo "  ok"
 
 echo "==> python scripts compile"

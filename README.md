@@ -30,6 +30,10 @@ and the documentation.
   `~/src/llmhub` is a symlink to this directory.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
+- `scripts/reload.sh` — daemon-reload + restart the repo's units (all, or
+  named units); the unit list derives from `systemd/*.service`.
+- `scripts/check-services.sh` — per-unit active/enabled state plus an HTTP
+  probe on each service's loopback port; exits non-zero on any problem.
 - `scripts/install.sh` — fresh-machine wiring (`./scripts/install.sh [--check]
   [--force]`): links + units + check. `--force` replaces stray live files that
   are not symlinks to the repo, keeping each as `<path>.repo-bak`. Never
