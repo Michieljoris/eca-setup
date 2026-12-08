@@ -18,8 +18,12 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # only). mode http: plain GET on the unit's own port. mode proxy: GET through
 # the unit as an HTTP proxy, which is the request a forward proxy understands;
 # an origin-form GET to a proxy port answers 502 "Request destination unknown"
-# even when the proxy is perfectly healthy. The proxy target needs outbound
-# connectivity, so 000 there means "proxy down or no route".
+# even when the proxy is perfectly healthy.
+#
+# The llmhub dashboard runs this script on an interval (default 15 s), so every
+# probe lands in whatever the probed service logs. Probes therefore target
+# something that answers quietly: the MCP services own a /healthz route, and
+# jai-net owns a host the proxy answers itself.
 probe_url() {
 	case "$1" in
 		kagi-mcp)         echo "http|http://127.0.0.1:5555/healthz" ;;
@@ -28,7 +32,10 @@ probe_url() {
 		context-mode-mcp) echo "http|http://127.0.0.1:5558/healthz" ;;
 		eca-changes-web)  echo "http|http://127.0.0.1:8642/" ;;
 		llmhub)           echo "http|http://127.0.0.1:8377/" ;;
-		jai-net)          echo "proxy|http://127.0.0.1:3128|http://example.com/" ;;
+		# PROBE_HOST in bin/jai-net-log.py: the addon replies 200 without a DNS
+		# lookup or an upstream hop, and writes no audit record, so 000 here
+		# means "proxy down" and nothing else.
+		jai-net)          echo "proxy|http://127.0.0.1:3128|http://healthcheck.jai-net/" ;;
 		jai-monitoring)   echo "http|http://127.0.0.1:8737/" ;;  # jai-watch-view child; audit-view is 8741
 		*)                echo "" ;;
 	esac

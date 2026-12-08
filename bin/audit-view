@@ -15,6 +15,10 @@ Config (all keys optional, all lists):
   exclude_src     records of these src values are hidden entirely
   exclude_hosts   records whose host matches "host", "host:port" or "host/prefix"
                   are hidden entirely
+
+The file's lists ADD to the built-in baseline in DEFAULT_CONFIG below; they do
+not replace it. The baseline carries noise this setup produces itself, so a
+stale config file cannot turn the filtering back off by omission.
 """
 import json
 import os
@@ -38,22 +42,33 @@ CONFIG_PATH = Path(os.environ.get(
 DEFAULT_CONFIG = {
     "path_suffixes": ["/v1/chat/completions"],
     "exclude_src": ["server"],
-    "exclude_hosts": [],
+    # PROBE_HOST in jai-net-log.py: the proxy answers it locally, so the
+    # dashboard's 15 s health poll should not reach the log at all. Listed here
+    # as well, because records written before that short-circuit exist, and
+    # because a proxy probe pointed at a different host must not flood the page.
+    "exclude_hosts": ["healthcheck.jai-net"],
 }
 
 
 def load_config():
+    """Built-in baseline, plus every list the config file adds.
+
+    Merged rather than replaced so an empty "exclude_hosts" in the file keeps
+    the baseline exclusions.
+    """
+    merged = {key: list(value) for key, value in DEFAULT_CONFIG.items()}
     try:
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         if isinstance(cfg, dict):
-            out = dict(DEFAULT_CONFIG)
             for key in DEFAULT_CONFIG:
                 if isinstance(cfg.get(key), list):
-                    out[key] = cfg[key]
-            return out
+                    for item in cfg[key]:
+                        if item not in merged[key]:
+                            merged[key].append(item)
+            return merged
     except Exception:
         pass
-    return dict(DEFAULT_CONFIG)
+    return merged
 
 
 def host_of(rec):

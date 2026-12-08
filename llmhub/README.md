@@ -66,9 +66,12 @@ backend wins (fine when one server runs at a time).
   or the probe never answered, grey when the systemd state is unreadable and
   only the probe verdict carries information. Configure with
   `[services] script` and `[services] interval`.
-- The `jai-net` probe goes through the proxy (`http://example.com/ via
+- The `jai-net` probe goes through the proxy (`http://healthcheck.jai-net/ via
   http://127.0.0.1:3128`), because an origin-form GET to a forward-proxy port
-  answers 502 "Request destination unknown" even when the proxy is healthy.
+  answers 502 "Request destination unknown" even when the proxy is healthy. The
+  addon (`bin/jai-net-log.py`) answers that host itself, so the 15 s poll needs
+  no outbound connection and writes nothing into the audit log it would
+  otherwise fill with probe rows.
 
 ## Notes / gaps
 
