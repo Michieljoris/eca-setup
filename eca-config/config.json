@@ -52,10 +52,10 @@
       "httpClient": {
         "version": "http-1.1"
       },
-      "models": {}
+      "models": {"paiton/qwen4": { "imageInput": true  }}
     }
   },
-  "defaultModel": "llmhub/qwen4",
+  "defaultModel": "llmhub/paiton/qwen4",
   "defaultAgent": "my-code",
   "mcpServers": {
     "kiwix": {

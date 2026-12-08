@@ -12,7 +12,10 @@ and the documentation.
   never tracked here).
 - `bin/` — the host-side scripts: `eca-msb` (the launcher the editor calls),
   `kagi-mcp-bridge` (host-side kagi shim), `eca-repl` (guest dev JVM),
-  `eca-flowstorm` (host debug UI), `eca-reveal` (host Reveal GUI), plus the
+  `eca-jailed` (jail wrapper the desktop spawns as its server: it nulls
+  `params.processId` in the first `initialize` frame, then execs the real
+  binary under `jai -j eca`), `eca-flowstorm` (host debug UI),
+  `eca-reveal` (host Reveal GUI), plus the
   jai stack: `jai-monitoring-start` (supervisor for the watch/audit viewers),
   `jai-watch` (overlay-write desktop notifications), `jai-watch-view`
   (watch-log page on 127.0.0.1:8737), `audit-view` (proxy audit page on

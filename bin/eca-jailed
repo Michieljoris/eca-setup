@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# eca-jailed — runs the ECA desktop server under the `jai` jail.
+#
+# What it does:
+#   1. Only "server" invocations are jailed. Anything else (--version, -h, ...)
+#      is not a session: it hands off to the real binary, unjailed and unfiltered.
+#   2. Reads the first stdio frame (HTTP-style headers + body).
+#   3. If that frame is a JSON-RPC "initialize" request, nulls params.processId.
+#   4. Re-emits the rewritten frame, then tees the remainder of stdin through
+#      the jai jail, which execs the real ECA. The config is in ~/.config/eca/config.json
+#
+# Env overrides:
+#   ECA_SERVER_BIN  path to the real ECA binary [default: ~/.eca-desktop/eca]
+#   JAI_BIN         path to the jai binary          [default: jai on PATH]
+#
+# State:
+#   set -uo pipefail  (no -e; errors are handled explicitly)
+#   LC_ALL=C so ${#body} counts bytes, not characters (C locale).
+set -uo pipefail
+export LC_ALL=C
+
+ECA="${ECA_SERVER_BIN:-$HOME/.eca-desktop/eca}"
+JAI="${JAI_BIN:-$(command -v jai || echo "$HOME/bin/jai")}"
+
+# ---- 1. Gate: only "server" is jailed ------------------------------------------
+# The desktop always spawns `<path> server`. With no args, assume server.
+# Any other first argument means this is a non-session call (--version, -h):
+# hand it to the real binary unjailed, unfiltered.
+case "${1:-}" in
+server) ;;
+'') set -- server ;;
+*) exec "$ECA" "$@" ;;
+esac
+
+# ---- 2. Intercept the first stdio frame ----------------------------------------
+# Frame format: CRLF-style headers terminated by a blank line, then a body of
+# exactly N bytes where N is the Content-Length header value.
+len=""
+while IFS= read -r line; do
+	line="${line%$'\r'}"
+	[[ -z "$line" ]] && break
+	# Header names are case-insensitive; only Content-Length matters here.
+	if [[ "${line,,}" == content-length:* ]]; then
+		len="${line#*:}"
+		len="${len//[[:space:]]/}"
+	fi
+done
+
+if [[ ! "$len" =~ ^[0-9]+$ ]]; then
+	printf 'eca-jailed: no Content-Length in first frame\n' >&2
+	exit 1
+fi
+
+body=""
+IFS= read -r -N "$len" body || :
+[[ "${#body}" -eq "$len" ]] || {
+	printf 'eca-jailed: truncated first frame (got %d of %d bytes)\n' \
+		"${#body}" "$len" >&2
+	exit 1
+}
+
+# ---- 3. Rewrite the initialize frame -------------------------------------------
+# Parse the JSON properly; a match on the raw text would both miss spaced JSON
+# and misfire on unmatched braces elsewhere in the body.
+if jq -e '.method == "initialize"' <<<"$body" >/dev/null 2>&1; then
+	body=$(printf '%s' "$body" | jq -c 'if (.params|type)=="object" then .params.processId=null else . end') || {
+		printf 'eca-jailed: could not parse "initialize" frame\n' >&2
+		exit 1
+	}
+fi
+
+# ---- 4. Forward frame stream through the jail ----------------------------------
+# The modified first frame comes first, then the untouched remainder of stdin.
+{
+	printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"
+	cat
+} | "$JAI" -j eca "$ECA" "$@" &
+jail=$!
+trap 'kill -TERM "$jail" 2>/dev/null' TERM INT HUP
+wait "$jail"
