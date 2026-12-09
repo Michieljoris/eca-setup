@@ -32,6 +32,18 @@ repo, so this file describes what is actually running.
   `journalctl --user -u jai-net -f`, and there is no mitmweb UI on 8081; the
   mitmproxy binary itself is a prerequisite, never tracked), and `llmhub` (the
   local-LLM proxy).
+- `jai/` — the jai configuration for the `eca` jail, symlinked into
+  `~/.jai/`: `eca.conf` (the `dir`/`setenv` directives the jail runs with; it
+  starts with `conf .defaults` because a `<name>.conf` replaces `default.conf`
+  entirely, so without that line the mask list and the unsetenv filters are
+  lost), `eca.jail` (`mode casual`, `nocwd`; read after the `.conf`), and
+  `.jairc` (shell functions sourced into every jail by `.defaults`). jai reads
+  all three on the host, because a casual jail masks `~/.jai` with a private
+  root-owned tmpfs. `bin/eca-jailed` passes `--conf` explicitly: jai derives the
+  config file name from the `cmd` argument, not from `-j`, and the ECA binary is
+  an absolute path, so `-j eca` alone would fall back to `default.conf` and
+  silently drop every directive. `.defaults`, `default.conf`, and
+  `default.jail` are jai-generated and stay untracked.
 - `llmhub/` — the llmhub app (`llmhub.py`, `dashboard.html`,
   `fake-backend.py`, `config-example.toml`; stdlib Python only, no pip
   dependencies). Its unit is `systemd/llmhub.service` on 127.0.0.1:8377. The
@@ -66,16 +78,19 @@ repo, so this file describes what is actually running.
 ## How it stays in sync with the live system
 
 Everything is symlinked from the live path to the repo (e.g.
-`~/.local/bin/eca-msb` → `bin/eca-msb`; the guest mounts the repo's
-`eca-config/` directory directly). Edits go to the repo, never to a stray copy
-elsewhere. `./scripts/check.sh` verifies the repo is coherent.
+`~/.local/bin/eca-msb` → `bin/eca-msb`; `~/.jai/eca.conf` → `jai/eca.conf`; the
+guest mounts the repo's `eca-config/` directory directly). Edits go to the repo,
+never to a stray copy elsewhere. `./scripts/check.sh` verifies the repo is
+coherent, including that the `~/.jai` links are symlinks into `jai/` — that
+section is skipped when `~/.jai` is unreadable, which is the normal state inside
+a casual jail.
 
 ## Fresh machine
 
 Run `./scripts/install.sh --check` first. It reports what is missing (msb, npx,
 the secrets file, the mitmdump binary, which links) and changes nothing.
 
-Provide the prerequisites by hand: msb, a node/npx, mitmproxy (for `mitmdump`),
+Provide the prerequisites by hand: msb, a node/npx, jai, mitmproxy (for `mitmdump`),
 `~/.config/eca-secrets.env` (chmod 600, created by the operator, never by the
 installer), and the `eca-clojure:latest` image or an `ECA_MSB_IMAGE`.
 

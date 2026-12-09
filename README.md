@@ -1,7 +1,6 @@
 # eca-setup
 
-Vibe coded. An agent wrote all of it, including these words, and a human only
-steered. Read the code before trusting any of it.
+Vibe coded with a local llm on a r9700. An agent (mostly qwen4-35b-a3b on paiton) wrote all of it, including these words, and a human only steered. Read the code before trusting any of it.
 
 The ECA setup for this machine: launcher scripts, MCP bridges, the Clojure
 sandbox image, the global config, agents and skills. The live system is

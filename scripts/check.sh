@@ -120,6 +120,42 @@ for l in \
 done
 echo "  ok"
 
+echo "==> jai config links"
+# jai resolves $JAI_CONFIG_DIR (default ~/.jai) on the host, and eca-jailed
+# passes --conf=$HOME/.jai/eca.conf because jai otherwise derives the file name
+# from the cmd argument. A casual jail masks ~/.jai with a private root-owned
+# tmpfs, so these links are observable only from a host shell: skip rather than
+# fail when it is masked, so check.sh still gates a sandboxed run.
+if [ ! -d "$HOME/.jai" ]; then
+	echo "check: missing jai config dir $HOME/.jai — run scripts/install.sh" >&2
+	exit 1
+elif [ ! -r "$HOME/.jai" ]; then
+	echo "  skipped: \$HOME/.jai exists but is unreadable (masked inside the jail)"
+else
+	while IFS='|' read -r live target; do
+		if [ ! -e "$live" ]; then
+			echo "check: missing jai config $live — run scripts/install.sh" >&2
+			exit 1
+		fi
+		if [ "$(readlink "$live" 2>/dev/null)" != "$target" ]; then
+			echo "check: $live is not a symlink to $target" >&2
+			exit 1
+		fi
+	done <<EOF
+$HOME/.jai/eca.conf|$REPO/jai/eca.conf
+$HOME/.jai/eca.jail|$REPO/jai/eca.jail
+$HOME/.jai/.jairc|$REPO/jai/.jairc
+EOF
+	# eca.conf replaces default.conf, so it MUST re-include the shipped
+	# defaults; without that line the mask list and the *_TOKEN / *_KEY
+	# unsetenv filters are silently dropped for the eca jail.
+	if ! grep -Eq '^conf[[:space:]]+\.defaults' "$REPO/jai/eca.conf"; then
+		echo "check: jai/eca.conf does not re-include .defaults" >&2
+		exit 1
+	fi
+	echo "  ok"
+fi
+
 echo "==> no secrets/env files reachable in the repo"
 # Prune .git rather than filtering with -not -path: pruning skips the object
 # database entirely, so a dangling overlayfs entry there cannot leak a

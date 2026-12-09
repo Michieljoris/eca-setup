@@ -58,6 +58,12 @@ else
 	info "note: node npx not at the expected mise path — the shim and units pin absolute paths"
 fi
 
+if command -v jai >/dev/null 2>&1; then
+	info "jai: $(command -v jai)"
+else
+	fail "jai not found in PATH — eca-jailed needs it to run the ECA server"
+fi
+
 if [ -x "$HOME/.local/bin/mitmdump" ]; then
 	info "mitmdump: present (jai-net proxy)"
 else
@@ -118,6 +124,17 @@ link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-moni
 link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
 link "$HOME/.config/systemd/user/llmhub.service"       "$REPO/systemd/llmhub.service"       || true
 link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/eca-sandbox-overrides.json" || true
+
+# jai configuration. jai resolves $JAI_CONFIG_DIR (default ~/.jai) on the host,
+# and it picks the config file from the *cmd* argument, not from -j, so
+# eca-jailed passes --conf explicitly; the files below must therefore be at
+# those host paths. A casual jail masks ~/.jai with a private root-owned tmpfs,
+# so run this installer from a host shell — from inside the sandbox the links
+# would be created in the mask and disappear with the jail.
+# .defaults, default.conf and default.jail are jai-generated and stay untracked.
+link "$HOME/.jai/eca.conf"                                     "$REPO/jai/eca.conf"       || true
+link "$HOME/.jai/eca.jail"                                     "$REPO/jai/eca.jail"       || true
+link "$HOME/.jai/.jairc"                                       "$REPO/jai/.jairc"         || true
 
 # The clojure image context is built by scripts/build-image.sh from the repo;
 # the only repo-adjacent input it needs is the focus project's deps.edn.
