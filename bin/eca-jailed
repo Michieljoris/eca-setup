@@ -1,11 +1,29 @@
 #!/usr/bin/env bash
 # eca-jailed — runs the ECA desktop server under the `jai` jail.
 #
+# Why this script exists:
+#   eca-desktop 0.177.0 hardcodes its spawn of `<serverBinaryPath> server` and
+#   offers no UI setting to control the initialize handshake — in particular
+#   no "sendProcessId" knob (its preferences.json only carries window/UI state
+#   plus the binary path, and the binary has no sendProcessId option either).
+#   The desktop therefore always sends params.processId, and the only way to
+#   change what the server sees is to sit in between and rewrite the frame.
+#   eca-jailed is that in-between: it strips processId (see step 3) and wraps
+#   the whole stream in the jai jail.
+#
 # What it does:
 #   1. Only "server" invocations are jailed. Anything else (--version, -h, ...)
 #      is not a session: it hands off to the real binary, unjailed and unfiltered.
 #   2. Reads the first stdio frame (HTTP-style headers + body).
 #   3. If that frame is a JSON-RPC "initialize" request, nulls params.processId.
+#      Why: processId is the client's PID, and ECA uses it as a liveness
+#      probe — the server exits once that PID disappears. The desktop sends
+#      its host PID, but inside the jai jail that number names no process
+#      (or a stranger's), so the probe would declare the client dead and the
+#      server would exit right after starting. With processId nulled, the
+#      probe is off and the session ends via stdin EOF instead: the jail's
+#      pipe closes when the desktop goes away, which is the lifecycle signal
+#      that survives the namespace boundary.
 #   4. Re-emits the rewritten frame, then tees the remainder of stdin through
 #      the jai jail, which execs the real ECA. The config is in ~/.config/eca/config.json
 #
