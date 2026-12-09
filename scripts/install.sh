@@ -104,6 +104,9 @@ link() {
 }
 
 link "$HOME/.config/eca"                                     "$REPO/eca-config"      || true
+# Desktop preferences: the desktop owns ~/.eca-desktop (binary, sessions), so
+# only the preferences file is linked into the repo, not the whole directory.
+link "$HOME/.eca-desktop/preferences.json"                   "$REPO/eca-config/eca-desktop/preferences.json" || true
 link "$HOME/.local/bin/eca-jailed"                     "$REPO/bin/eca-jailed"         || true
 link "$HOME/.local/bin/eca-msb"                        "$REPO/bin/eca-msb"           || true
 link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-bridge"    || true

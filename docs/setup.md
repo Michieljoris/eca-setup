@@ -12,7 +12,12 @@ repo, so this file describes what is actually running.
 - `eca-config/` — the global ECA config directory (mounted read-only into the
   guest at `/root/.config/eca`; `config.json` holds `${cmd:...}` snippets and
   no secret values — credentials live in `~/.config/eca-secrets.env`, which is
-  never tracked here).
+  never tracked here). Its `eca-desktop/preferences.json` subtree holds the
+  desktop's preferences file, symlinked from `~/.eca-desktop/preferences.json`
+  (only that file is linked; the desktop keeps the binary and sessions in
+  `~/.eca-desktop` for itself). The file pins
+  `serverBinaryPath` to `~/.local/bin/eca-jailed`, which is why the desktop
+  session runs through the jail wrapper.
 - `bin/` — the host-side scripts: `eca-msb` (the launcher the editor calls),
   `eca-jailed` (jail wrapper the desktop spawns as its server; it nulls
   `params.processId` in the first `initialize` frame, then execs the real

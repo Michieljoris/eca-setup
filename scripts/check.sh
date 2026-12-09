@@ -11,6 +11,10 @@ echo "==> config.json parses"
 python3 -m json.tool "$REPO/eca-config/config.json" > /dev/null
 echo "  ok"
 
+echo "==> desktop preferences parse"
+python3 -m json.tool "$REPO/eca-config/eca-desktop/preferences.json" > /dev/null
+echo "  ok"
+
 echo "==> overrides parse"
 python3 -m json.tool "$REPO/images/eca-sandbox-overrides.json" > /dev/null
 echo "  ok"
@@ -94,6 +98,7 @@ echo "  ok"
 echo "==> live paths resolve (symlinks)"
 for l in \
 	"$HOME/.config/eca" \
+	"$HOME/.eca-desktop/preferences.json" \
 	"$HOME/.local/bin/eca-msb" \
 	"$HOME/.local/bin/eca-jailed" \
 	"$HOME/.local/bin/kagi-mcp-bridge" \
@@ -119,6 +124,13 @@ for l in \
 	fi
 done
 echo "  ok"
+
+# The preferences link must point into THIS repo: the desktop rewrites the file
+# on every UI change, so a stray copy would silently diverge from the tracked one.
+if [ "$(readlink "$HOME/.eca-desktop/preferences.json" 2>/dev/null)" != "$REPO/eca-config/eca-desktop/preferences.json" ]; then
+	echo "check: ~/.eca-desktop/preferences.json is not a symlink to $REPO/eca-config/eca-desktop/preferences.json — run scripts/install.sh --force" >&2
+	exit 1
+fi
 
 echo "==> jai config links"
 # jai resolves $JAI_CONFIG_DIR (default ~/.jai) on the host, and eca-jailed

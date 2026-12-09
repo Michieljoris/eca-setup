@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "sidebarCollapsed": false,
+  "onboardingCompleted": true,
+  "sidePanel": "closed",
+  "serverBinaryPath": "/home/mj/.local/bin/eca-jailed",
+  "sidePanelWidth": 780
+}
