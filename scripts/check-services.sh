@@ -29,7 +29,6 @@ probe_url() {
 		kagi-mcp)         echo "http|http://127.0.0.1:5555/healthz" ;;
 		kiwix-mcp)        echo "http|http://127.0.0.1:5556/healthz" ;;
 		distill-mcp)      echo "http|http://127.0.0.1:5557/healthz" ;;
-		context-mode-mcp) echo "http|http://127.0.0.1:5558/healthz" ;;
 		eca-changes-web)  echo "http|http://127.0.0.1:8642/" ;;
 		llmhub)           echo "http|http://127.0.0.1:8377/" ;;
 		# PROBE_HOST in bin/jai-net-log.py: the addon replies 200 without a DNS

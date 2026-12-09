@@ -121,7 +121,7 @@ link "$HOME/.config/jai-net/log.py"                    "$REPO/bin/jai-net-log.py
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
 link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true
-link "$HOME/.config/systemd/user/context-mode-mcp.service" "$REPO/systemd/context-mode-mcp.service" || true
+
 link "$HOME/.config/systemd/user/eca-changes-web.service" "$REPO/systemd/eca-changes-web.service" || true
 link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-monitoring.service" || true
 link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
@@ -149,7 +149,7 @@ fi
 
 # --- 3. units -----------------------------------------------------------
 echo "==> systemd units"
-UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service context-mode-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service llmhub.service"
+UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service llmhub.service"
 if [ "$DRY" = 1 ]; then
 	for u in $UNITS; do
 		info "$u: $(systemctl --user is-active "$u" 2>/dev/null || echo unknown)"

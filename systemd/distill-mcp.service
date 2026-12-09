@@ -11,8 +11,7 @@ Type=simple
 # --host 127.0.0.1 is REQUIRED: supergateway defaults to every interface.
 # distill's SSRF guard stays at its default (refuses loopback/private/
 # link-local URLs) — do NOT set DISTILL_ALLOW_PRIVATE_HOSTS here.
-# Toolchain via mise exec with the repo pin (node = "25" in mise.toml), same
-# pattern as context-mode-mcp.service.
+# Toolchain via mise exec with the repo pin (node = "25" in mise.toml).
 Environment="MISE_PROJECT_DIR=/home/mj/src/clojure/eca-setup"
 Environment="PATH=/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 Environment="http_proxy=http://127.0.0.1:3128" "https_proxy=http://127.0.0.1:3128"

@@ -1,7 +1,12 @@
 # Repo toolchain pins.
 #
 # node: context-mode 2.2 requires node >= 24.15.0. The global ~/.config/mise
-# config says "latest"; this repo pin makes the runtime the systemd units rely
-# on reviewable in git instead of drifting with `mise upgrade node`.
+# config says "latest"; this repo pin makes the runtime reviewable in git
+# instead of drifting with `mise upgrade node`.
+#
+# Consumers: the systemd MCP bridges (via `mise exec`) and the jailed
+# context-mode MCP server, which config.json launches by absolute path under
+# ~/.local/share/mise/installs/node/25/bin. Bump this pin and that path moves
+# with it; the "25" segment, not a point release, is what keeps them in step.
 [tools]
 node = "25"

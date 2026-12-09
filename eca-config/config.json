@@ -83,6 +83,18 @@
     },
     "distill": {
       "url": "http://localhost:5557/mcp"
+    },
+    "context-mode": {
+      "command": "/home/mj/.local/share/mise/installs/node/25/bin/node",
+      "args": [
+        "/home/mj/.local/share/mise/installs/node/25/bin/context-mode",
+        "server",
+        "--agent",
+        "claude-code"
+      ],
+      "env": {
+        "PATH": "${cmd:printf %s \"$HOME/.local/share/mise/installs/node/25/bin:$PATH\"}"
+      }
     }
   },
   "disabledTools": [
@@ -119,6 +131,24 @@
     }
   },
   "hooks": {
+    "context-mode.pre-tool": {
+      "type": "preToolCall",
+      "matcher": "eca__shell_command|eca__read_file|eca__grep",
+      "visible": false,
+      "description": "Route large-output tools through context-mode; block curl/wget",
+      "actions": [
+        { "type": "shell", "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-pretooluse.sh" }
+      ]
+    },
+    "context-mode.post-tool": {
+      "type": "postToolCall",
+      "matcher": "eca__shell_command|eca__read_file|eca__write_file|eca__edit_file|eca__grep|eca__directory_tree|eca__git|eca__spawn_agent|eca__task|eca__compact_chat|context-mode",
+      "visible": false,
+      "description": "Journal tool events for context-mode session continuity",
+      "actions": [
+        { "type": "shell", "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-posttooluse.sh" }
+      ]
+    }
   },
   "plugins": {
     "install": []
