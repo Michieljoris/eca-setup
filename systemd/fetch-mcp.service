@@ -1,0 +1,26 @@
+[Unit]
+Description=fetch MCP server (Streamable HTTP on 127.0.0.1:5558)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# mcp-fetch-server speaks Streamable HTTP directly, so no supergateway is needed.
+# The pinned release serves POST /mcp and validates Host and Origin headers.
+# Proxy routing is operator-only; agent-supplied proxy parameters are rejected.
+# Node does not use the system trust store, while jai-net intercepts TLS with
+# the mitmproxy CA, so NODE_EXTRA_CA_CERTS is required for outbound fetches.
+Environment="MISE_PROJECT_DIR=/home/mj/src/clojure/eca-setup"
+Environment="PATH=/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+Environment="http_proxy=http://127.0.0.1:3128" "https_proxy=http://127.0.0.1:3128"
+Environment="HTTP_PROXY=http://127.0.0.1:3128" "HTTPS_PROXY=http://127.0.0.1:3128" "ALL_PROXY=http://127.0.0.1:3128"
+Environment="NO_PROXY=localhost,127.0.0.1" "no_proxy=localhost,127.0.0.1"
+Environment="NODE_EXTRA_CA_CERTS=/home/mj/.mitmproxy/mitmproxy-ca-cert.pem"
+ExecStart=/home/linuxbrew/.linuxbrew/bin/mise exec -- npx -y mcp-fetch-server@2.0.1 --http --host 127.0.0.1 --port 5558
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

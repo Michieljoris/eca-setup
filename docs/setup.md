@@ -34,10 +34,13 @@ repo, so this file describes what is actually running.
   writes the audit log, including HTTP response statuses, CONNECT outcomes, and
   bounded SSH or native-Git protocol metadata without protocol payloads).
   `audit-view` shows response and tunnel records by default.
-- `systemd/` — the three bridge units (`kagi`, `kiwix`, `distill`), each
-  bridging a stdio MCP server to streamable HTTP on 127.0.0.1:5555/5556/5557,
-  plus `eca-changes-web` (jail overlay review UI on 127.0.0.1:8642, serving
-  `eca-changes-web/` from this repo), `jai-monitoring` (the jai watch stack),
+- `systemd/` — the four bridge units (`kagi`, `kiwix`, `distill`, `fetch`),
+  exposing streamable HTTP on 127.0.0.1:5555/5556/5557/5558. The first three
+  bridge stdio servers through supergateway; `fetch` runs the pinned native
+  HTTP `mcp-fetch-server@2.0.1` and trusts the jai-net CA through
+  `NODE_EXTRA_CA_CERTS`, plus `eca-changes-web` (jail overlay review UI on
+  127.0.0.1:8642, serving `eca-changes-web/` from this repo),
+  `jai-monitoring` (the jai watch stack),
   `jai-net` (the mitmdump proxy on 127.0.0.1:3128; `flow_detail=0` disables
   mitmdump's normal per-flow journal output, while the addon writes structured
   metadata to `/home/mj/jai-net/audit.jsonl`; there is no mitmweb UI on 8081,

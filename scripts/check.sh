@@ -44,6 +44,7 @@ verify_log="$(systemd-analyze verify \
 	"$REPO/systemd/kagi-mcp.service" \
 	"$REPO/systemd/kiwix-mcp.service" \
 	"$REPO/systemd/distill-mcp.service" \
+	"$REPO/systemd/fetch-mcp.service" \
 	"$REPO/systemd/eca-changes-web.service" \
 	"$REPO/systemd/jai-monitoring.service" \
 	"$REPO/systemd/jai-net.service" \
@@ -51,6 +52,23 @@ verify_log="$(systemd-analyze verify \
 printf '%s\n' "$verify_log" | grep -v 'legacy directory /var/run/' || true
 if [ "$verify_rc" -ne 0 ]; then
 	echo "check: systemd-analyze verify failed (rc=$verify_rc)" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "==> fetch-mcp wiring"
+if ! grep -Fq 'mcp-fetch-server@2.0.1' "$REPO/systemd/fetch-mcp.service" ||
+	! grep -Fq 'NODE_EXTRA_CA_CERTS=/home/mj/.mitmproxy/mitmproxy-ca-cert.pem' "$REPO/systemd/fetch-mcp.service" ||
+	! grep -Fq -- '--host 127.0.0.1 --port 5558' "$REPO/systemd/fetch-mcp.service"; then
+	echo "check: fetch-mcp.service is missing its pinned package, CA, or loopback endpoint" >&2
+	exit 1
+fi
+if ! grep -Fq 'http://localhost:5558/mcp' "$REPO/eca-config/config.json"; then
+	echo "check: config.json does not expose the fetch MCP endpoint" >&2
+	exit 1
+fi
+if ! grep -Fq 'HOST_PORTS="8005 8042 5555 5556 5557 5558"' "$REPO/bin/eca-msb"; then
+	echo "check: eca-msb does not forward the fetch MCP port" >&2
 	exit 1
 fi
 echo "  ok"
@@ -133,6 +151,7 @@ for l in \
 	"$HOME/.config/systemd/user/kagi-mcp.service" \
 	"$HOME/.config/systemd/user/kiwix-mcp.service" \
 	"$HOME/.config/systemd/user/distill-mcp.service" \
+	"$HOME/.config/systemd/user/fetch-mcp.service" \
 	"$HOME/.config/systemd/user/eca-changes-web.service" \
 	"$HOME/.config/systemd/user/jai-monitoring.service" \
 	"$HOME/.config/systemd/user/jai-net.service" \

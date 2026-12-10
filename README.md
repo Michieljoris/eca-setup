@@ -61,6 +61,9 @@ sudo cp ~/.mitmproxy/mitmproxy-ca-cert.pem /usr/local/share/ca-certificates/mitm
 sudo update-ca-certificates
 ```
 
+Node does not use the system store. `systemd/fetch-mcp.service` sets
+`NODE_EXTRA_CA_CERTS=/home/mj/.mitmproxy/mitmproxy-ca-cert.pem` directly.
+
 `jai/eca.conf` points `JAVA_TOOL_OPTIONS` at that keystore and grants
 `dir .local/share`. After changing `bin/jai-net-log.py` or the `jai-net`
 unit, reload from the host:

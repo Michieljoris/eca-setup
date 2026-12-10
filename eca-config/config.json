@@ -96,6 +96,9 @@
     "distill": {
       "url": "http://localhost:5557/mcp"
     },
+    "fetch": {
+      "url": "http://localhost:5558/mcp"
+    },
     "context-mode": {
       "command": "/home/mj/.local/share/mise/installs/node/25/bin/node",
       "args": [

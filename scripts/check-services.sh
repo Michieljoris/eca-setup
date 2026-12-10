@@ -15,20 +15,23 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # unit -> "mode|url[|target]" probe (units without an entry are state-checked
-# only). mode http: plain GET on the unit's own port. mode proxy: GET through
-# the unit as an HTTP proxy, which is the request a forward proxy understands;
-# an origin-form GET to a proxy port answers 502 "Request destination unknown"
+# only). mode http: plain GET on the unit's own port. mode mcp: POST a minimal
+# MCP initialize request and require HTTP 200. mode proxy: GET through the unit
+# as an HTTP proxy, which is the request a forward proxy understands; an
+# origin-form GET to a proxy port answers 502 "Request destination unknown"
 # even when the proxy is perfectly healthy.
 #
 # The llmhub dashboard runs this script on an interval (default 15 s), so every
 # probe lands in whatever the probed service logs. Probes therefore target
-# something that answers quietly: the MCP services own a /healthz route, and
-# jai-net owns a host the proxy answers itself.
+# something that answers quietly: the supergateway MCP services own a /healthz
+# route, fetch-mcp answers initialize without fetching a URL, and jai-net owns
+# a host the proxy answers itself.
 probe_url() {
 	case "$1" in
 		kagi-mcp)         echo "http|http://127.0.0.1:5555/healthz" ;;
 		kiwix-mcp)        echo "http|http://127.0.0.1:5556/healthz" ;;
 		distill-mcp)      echo "http|http://127.0.0.1:5557/healthz" ;;
+		fetch-mcp)        echo "mcp|http://127.0.0.1:5558/mcp" ;;
 		eca-changes-web)  echo "http|http://127.0.0.1:8642/" ;;
 		llmhub)           echo "http|http://127.0.0.1:8377/" ;;
 		# PROBE_HOST in bin/jai-net-log.py: the addon replies 200 without a DNS
@@ -65,11 +68,21 @@ for u in "${UNITS[@]}"; do
 			target="${rest#*|}"
 			code="$(curl -s -o /dev/null -m 5 -x "$px" -w '%{http_code}' "$target" 2>/dev/null)" || code="000"
 			line="$line  $target via $px -> $code"
+		elif [ "$mode" = "mcp" ]; then
+			code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' \
+				-H 'Content-Type: application/json' \
+				-H 'Accept: application/json, text/event-stream' \
+				--data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"check-services","version":"1"}}}' \
+				"$rest" 2>/dev/null)" || code="000"
+			line="$line  $rest MCP initialize -> $code"
 		else
 			code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$rest" 2>/dev/null)" || code="000"
 			line="$line  $rest -> $code"
 		fi
 		if [ "$code" = "000" ]; then
+			FAIL=1
+		fi
+		if [ "$mode" = "mcp" ] && [ "$code" != "200" ]; then
 			FAIL=1
 		fi
 	fi
