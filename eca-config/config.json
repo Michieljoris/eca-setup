@@ -70,6 +70,15 @@
                                      "high":  { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "high"} },
                                      "xhigh": { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "xhigh"} }
                                    } }}
+    },
+    "moonshot": {
+      "api": "openai-chat",
+      "url": "https://api.kimi.com/coding/v1",
+      "key": "${cmd:if test -r /home/mj/.config/eca-secrets.env; then . /home/mj/.config/eca-secrets.env && printf %s \"$MOONSHOT_API_KEY\"; fi}",
+      "models": {
+        "kimi-k3.1-pro": {},
+        "kimi-k3": {}
+      }
     }
   },
   "defaultModel": "llmhub/paiton/qwen4",
