@@ -27,6 +27,10 @@ eca_netns() {
 				ct state established,related accept
 			/usr/sbin/nft add rule inet eca_egress output \
 				oif lo ip daddr 127.0.0.1 tcp dport 3128 accept
+			# Host-side MCP bridges bind loopback only and are part of the
+			# ECA session. Keep the exception to their exact contiguous range.
+			/usr/sbin/nft add rule inet eca_egress output \
+				oif lo ip daddr 127.0.0.1 tcp dport 5555-5558 accept
 			# Log packet metadata, not payloads. Rate-limit journal noise, but
 			# count and drop every denied packet with the final rule.
 			/usr/sbin/nft add rule inet eca_egress output \

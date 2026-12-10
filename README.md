@@ -20,13 +20,17 @@ Layout, the image build, and the rest: [`docs/setup.md`](docs/setup.md).
 `jai/eca.conf` loads `jai/eca-netns.sh`, which wraps only the ECA command in
 `pasta --splice-only` and an inside-namespace `nft` firewall. The jail has no
 external network route and can make outbound TCP connections only to the host
-`jai-net` proxy at `127.0.0.1:3128`. Direct access to other host-loopback ports,
-IPv6, UDP, and ICMP is denied. This is independent of the `eca-msb` network
-policy.
+`jai-net` proxy at `127.0.0.1:3128` and the loopback MCP bridges on ports
+5555-5558. Direct access to other host-loopback ports, IPv6, UDP, and ICMP is
+denied. This is independent of the `eca-msb` network policy.
 
 The proxy addon records HTTP response statuses, CONNECT outcomes, and bounded
 SSH or native-Git protocol metadata without storing protocol payloads.
-`audit-view` shows response and tunnel records by default. Denied IP output is
+`audit-view` shows response and tunnel records by default. One connection
+(CONNECT, request, response) renders as a single summary row: click it, or use
+the `grouped` button or the `g` key, to expand the steps or to switch the whole
+table to one row per record. Groups with a failed step expand on their own.
+Denied IP output is
 counted and logged with the `eca-netns-deny` prefix in the host kernel journal;
 inspect it on the host with `journalctl -k -g 'eca-netns-deny'`. Kernel logging
 is rate-limited to 10 messages per second with a 20-packet burst, while the

@@ -33,7 +33,11 @@ repo, so this file describes what is actually running.
   audit page on 127.0.0.1:8741), `jai-net-log.py` (the mitmproxy addon that
   writes the audit log, including HTTP response statuses, CONNECT outcomes, and
   bounded SSH or native-Git protocol metadata without protocol payloads).
-  `audit-view` shows response and tunnel records by default.
+  `audit-view` shows response and tunnel records by default, and collapses the
+  records of one connection (CONNECT, request, response) into a single row that
+  expands on click and expands by itself when a step failed. The `grouped`
+  button or the `g` key switches the table back to one row per record;
+  `AUDIT_VIEW_GROUPED=0` serves that flat view as the default.
 - `systemd/` — the four bridge units (`kagi`, `kiwix`, `distill`, `fetch`),
   exposing streamable HTTP on 127.0.0.1:5555/5556/5557/5558. The first three
   bridge stdio servers through supergateway; `fetch` runs the pinned native
@@ -53,7 +57,8 @@ repo, so this file describes what is actually running.
   lost), `eca-netns.sh` (defines `eca_netns()`, which `eca.conf`'s `script`
   line loads and its `command` hook invokes to wrap only the ECA command in a
   `pasta --splice-only` namespace with a default-drop `nft` egress chain that
-  allows only the jai-net proxy on 127.0.0.1:3128). Denied output is counted and
+  allows the jai-net proxy on 127.0.0.1:3128 and the loopback MCP bridges on
+  ports 5555-5558). Denied output is counted and
   rate-limited into the host kernel journal with the `eca-netns-deny` prefix;
   inspect it on the host with `journalctl -k -g 'eca-netns-deny'`. These records
   are packet metadata, not payloads, and do not appear in `audit-view`.

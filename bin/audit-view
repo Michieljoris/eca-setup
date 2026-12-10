@@ -7,8 +7,12 @@ Serves a single self-contained HTML page at / and the parsed log at
 Env:
   AUDIT_VIEW_LOG       log file to read (default ~/jai-net/audit.jsonl)
   AUDIT_VIEW_CONFIG    JSON filter config (default ~/.config/jai-net/audit-view.json)
-  AUDIT_VIEW_PORT    port to bind (default 8741); falls back to an
-                      OS-assigned port if the port is busy
+  AUDIT_VIEW_PORT      port to bind (default 8741); falls back to an
+                       OS-assigned port if the port is busy
+  AUDIT_VIEW_GROUPED   0 serves the page flat (one row per record); any other
+                       value, and the default, serves it collapsed (one row per
+                       connection). A click on the "grouped" button, or the g
+                       key, overrides the served default in the browser.
 
 Config (all keys optional, all lists):
   path_suffixes   http records whose path ends with one of these are hidden
@@ -19,6 +23,11 @@ Config (all keys optional, all lists):
 The file's lists ADD to the built-in baseline in DEFAULT_CONFIG below; they do
 not replace it. The baseline carries noise this setup produces itself, so a
 stale config file cannot turn the filtering back off by omission.
+
+The page renders ONE row per connection: the steps of an outbound hop
+(connect, connect_result, http, response, tunnel) collapse into a single
+summary line, and a group expands when a step went wrong. Grouping is a view
+concern only; the log keeps every record.
 """
 import json
 import os
@@ -38,6 +47,11 @@ CONFIG_PATH = Path(os.environ.get(
     "AUDIT_VIEW_CONFIG",
     Path.home() / ".config" / "jai-net" / "audit-view.json",
 ))
+# Served default for the collapse toggle. PAGE carries this token inside the
+# page script and _send_html substitutes it, so the first paint is already
+# correct without a flash of the other mode.
+GROUPED_TOKEN = "__AUDIT_VIEW_GROUPED__"
+GROUPED_DEFAULT = "0" if os.environ.get("AUDIT_VIEW_GROUPED", "1") == "0" else "1"
 
 DEFAULT_CONFIG = {
     "path_suffixes": ["/v1/chat/completions"],
@@ -172,6 +186,7 @@ h1 .sub { color: #7c8aa5; font-weight: 400; letter-spacing: .02em; text-transfor
 .pills { display: flex; gap: 6px; flex-wrap: wrap; }
 .pills button { background: #1c212b; color: #9aa6b8; border: 1px solid #3a4250; padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-family: inherit; }
 .pills button[aria-pressed="true"] { background: #f2c14e; color: #14171d; border-color: #f2c14e; font-weight: 700; }
+.pills button[disabled] { opacity: .35; cursor: default; }
 #poll { background: #1c212b; color: #9aa6b8; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 8px; font: inherit; font-family: inherit; }
 #status { display: block; font-size: 11px; color: #7c8aa5; margin-top: 8px; }
 #config { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
@@ -196,6 +211,18 @@ tbody tr:nth-child(odd) { background: rgba(255,255,255,.02); }
 .path { color: #b9e3c6; white-space: normal; word-break: break-all; max-width: 340px; }
 .method { display: inline-block; min-width: 28px; background: #2a2f3a; border-radius: 4px; padding: 1px 5px; font-size: 10px; color: #e8e4da; }
 .sni { color: #7c8aa5; font-size: 11px; }
+tr.grp { cursor: pointer; }
+tr.grp td { border-left: 0; }
+tr.grp td:first-child { box-shadow: inset 2px 0 0 #f2c14e; }
+tr.grp:hover td { background: rgba(242, 193, 78, .06); }
+tr.grp[data-open="1"] td:first-child { box-shadow: inset 2px 0 0 #8fe0ad; }
+.kind.grp { background: #1f2734; color: #b6c2d4; border: 1px solid #333c4c; }
+.kind.grp.bad { background: #492326; color: #f29a9a; border: 1px solid #6b3338; }
+.kind.grp.partial { background: #3a2e14; color: #f2b14e; border: 1px solid #54401c; }
+.kind .caret { display: inline-block; width: 1.4ch; }
+tr.step td:first-child { padding-left: 20px; }
+tr.step td:first-child::before { content: '\2514\00a0'; color: #39414f; }
+.hint { color: #4a5568; }
 .empty { color: #7c8aa5; padding: 48px 0; text-align: center; }
 .footer { color: #4a5568; font-size: 11px; padding: 0 16px 18px; max-width: 1100px; margin: 0 auto; }
 </style>
@@ -212,6 +239,10 @@ tbody tr:nth-child(odd) { background: rgba(255,255,255,.02); }
       <button data-src="connect" aria-pressed="false">connect</button>
       <button data-src="tunnel" aria-pressed="false">tunnel</button>
       <button data-src="server" aria-pressed="false">server</button>
+    </div>
+    <div class="pills toggles" role="group" aria-label="view mode">
+      <button id="groupedBtn" aria-pressed="__AUDIT_VIEW_GROUPED__" title="one summary row per connection (g)">grouped</button>
+      <button id="expandBtn" aria-pressed="false" title="expand or collapse every group">expand all</button>
     </div>
     <select id="poll" aria-label="refresh interval">
       <option value="1000">1s</option>
@@ -240,6 +271,22 @@ let pollMs = 3000;
 let timer = null;
 let config = {};
 
+// View mode. Grouping collapses the records of one connection into a single
+// row; the state below survives a reload, the per-group expand/collapse
+// choices do not (they are keyed by connection id, which changes every run).
+function lsGet(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch (err) { return fallback; }
+}
+function lsSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (err) { /* private mode, ignore */ }
+}
+// The default is substituted server-side: _send_html turns the token below
+// into "1" or "0" (see GROUPED_TOKEN in the Python half).
+let grouped = lsGet('audit-view.grouped', '__AUDIT_VIEW_GROUPED__') !== '0';
+// null = follow the default (expand groups with a problem), true/false = forced.
+let forceOpen = null;
+const openMap = new Map();
+
 const $rows = document.getElementById('rows');
 const $empty = document.getElementById('empty');
 const $status = document.getElementById('status');
@@ -247,7 +294,9 @@ const $filter = document.getElementById('filter');
 const $poll = document.getElementById('poll');
 const $footer = document.getElementById('footer');
 const $config = document.getElementById('config');
-const pills = document.querySelectorAll('.pills button');
+const $groupedBtn = document.getElementById('groupedBtn');
+const $expandBtn = document.getElementById('expandBtn');
+const pills = document.querySelectorAll('.pills button[data-src]');
 
 function fmtTime(ts, tmp) {
   if (!ts) return '--:--:--';
@@ -260,7 +309,8 @@ function detail(e) {
   if (e.src === 'http') return e.path || '-';
   if (e.src === 'response') return (e.path || '-') + ' [status ' + (e.status ?? '-') + ']';
   if (e.src === 'connect') return 'CONNECT attempt';
-  if (e.src === 'connect_result' || e.src === 'connect_error') return 'CONNECT status ' + (e.status ?? '-');
+  if (e.src === 'connect_error') return 'CONNECT failed' + (e.error ? ': ' + e.error : '');
+  if (e.src === 'connect_result') return 'CONNECT status ' + (e.status ?? '-');
   if (e.src === 'tunnel') return (e.protocol || 'unknown') + (e.operation ? ' ' + e.operation : '') + ' via CONNECT (' + (e.evidence || 'observed') + ')';
   if (e.src === 'tunnel_end' || e.src === 'tunnel_error') {
     return (e.protocol || 'unknown') + ' ' + (e.src === 'tunnel_error' ? 'error' : 'end') + '; client ' + (e.client_bytes || 0) + ' B; server ' + (e.server_bytes || 0) + ' B' + (e.error ? '; ' + e.error : '');
@@ -269,58 +319,257 @@ function detail(e) {
   return '-';
 }
 
+function recFields(e) {
+  return [e.host, e.port, e.method, e.path, e.sni, e.protocol, e.operation, e.status, e.evidence, e.error, e.src, fmtTime(e.ts)];
+}
+
+function matchesRecord(e, q) {
+  const groups = {
+    connect: ['connect', 'connect_result', 'connect_error'],
+    tunnel: ['tunnel', 'tunnel_end', 'tunnel_error'],
+  };
+  const matchSrc = status === 'all' || e.src === status || (groups[status] || []).includes(e.src);
+  const matchQ = !q || recFields(e).filter(v => v !== null && v !== undefined).join(' ').toLowerCase().includes(q);
+  return matchSrc && matchQ;
+}
+
+function fmtDur(sec) {
+  if (sec === null || sec === undefined || isNaN(sec) || sec < 0) return '';
+  if (sec < 1) return Math.round(sec * 1000) + 'ms';
+  if (sec < 120) return sec.toFixed(2) + 's';
+  return Math.floor(sec / 60) + 'm' + String(Math.round(sec % 60)).padStart(2, '0') + 's';
+}
+
+function makeRow(e, isStep) {
+  const tr = document.createElement('tr');
+  if (isStep) tr.className = 'step';
+  const tdTime = document.createElement('td');
+  tdTime.className = 'time';
+  tdTime.textContent = fmtTime(e.ts);
+  const tdKind = document.createElement('td');
+  const kind = document.createElement('span');
+  kind.className = 'kind ' + e.src;
+  kind.textContent = e.src;
+  tdKind.appendChild(kind);
+  const tdHost = document.createElement('td');
+  tdHost.className = 'host';
+  tdHost.textContent = e.pretty || e.host || '-';
+  const tdPort = document.createElement('td');
+  tdPort.className = 'port';
+  tdPort.textContent = e.port !== null && e.port !== undefined ? String(e.port) : '-';
+  const tdMethod = document.createElement('td');
+  if (e.method) {
+    const m = document.createElement('span');
+    m.className = 'method';
+    m.textContent = e.method;
+    tdMethod.appendChild(m);
+  } else {
+    tdMethod.textContent = '-';
+  }
+  const tdPath = document.createElement('td');
+  tdPath.className = 'path';
+  tdPath.textContent = detail(e);
+  tr.append(tdTime, tdKind, tdHost, tdPort, tdMethod, tdPath);
+  return tr;
+}
+
+// A connection is the unit of an outbound hop: mitmproxy keeps client_conn.id
+// across the CONNECT flow and the HTTP flow riding on it, so every record of
+// one hop shares it. Log lines written before the addon started emitting ids
+// carry neither connection_id nor flow_id; those fall back to host, port,
+// method and path within the same second, which still pairs a request with
+// its response. The fallback is coarse on purpose: two identical requests to
+// one path inside the same second collapse into a single row.
+function groupKey(e) {
+  if (e.connection_id) return 'c:' + e.connection_id;
+  if (e.flow_id) return 'f:' + e.flow_id;
+  const path = String(e.path || e.protocol || e.operation || '').split('?', 1)[0];
+  return 's:' + (e.host || e.pretty || e.addr || '')
+    + '|' + (e.port === undefined || e.port === null ? '' : e.port)
+    + '|' + (e.method || '') + '|' + path
+    + '|' + Math.round(e.ts || 0);
+}
+
+function summarizeGroup(g) {
+  const recs = g.recs;
+  g.first = recs[0].ts || 0;
+  g.last = recs[recs.length - 1].ts || 0;
+  g.span = g.last - g.first;
+  g.steps = recs.length;
+  const reqs = recs.filter(r => r.src === 'http');
+  const resps = recs.filter(r => r.src === 'response');
+  const lastReq = reqs[reqs.length - 1] || {};
+  const lastResp = resps[resps.length - 1] || {};
+  g.method = lastReq.method || lastResp.method || '';
+  g.path = lastReq.path || lastResp.path || '';
+  g.host = lastReq.pretty || lastReq.host || lastResp.pretty || lastResp.host
+    || recs.map(r => r.pretty || r.host).filter(Boolean)[0] || '-';
+  g.port = lastReq.port !== undefined && lastReq.port !== null ? lastReq.port
+    : lastResp.port !== undefined && lastResp.port !== null ? lastResp.port
+      : recs.map(r => r.port).find(p => p !== undefined && p !== null) ?? null;
+  g.statuses = resps.map(r => r.status);
+  // issues = a step went wrong; they drive the red badge and the automatic
+  // expansion. notes = the log is incomplete; they stay on the summary line
+  // and are worth a click, but on their own they must not defeat collapsing.
+  // The addon logs one connect per CONNECT flow and only some of them reach
+  // http_connected, so "without a result" describes the log, not the hop.
+  const issues = [];
+  const notes = [];
+  for (const r of recs) {
+    if (r.src === 'connect_error') issues.push('connect failed' + (r.error ? ': ' + r.error : ''));
+    else if (r.src === 'tunnel_error') issues.push('tunnel failed' + (r.error ? ': ' + r.error : ''));
+    else if (r.src === 'connect_result' && r.status !== undefined && r.status !== null && r.status !== 200) issues.push('CONNECT ' + r.status);
+    else if (r.src === 'response' && (r.status === undefined || r.status === null || r.status >= 400)) {
+      const label = 'status ' + (r.status === undefined || r.status === null ? 'none' : r.status);
+      // Name the request only when several share the connection, so a single
+      // bad response does not repeat the status already shown in the summary.
+      issues.push(resps.length > 1 ? label + ' on ' + (r.path || '/') : label);
+    }
+  }
+  // A lone record has no sibling to be missing, so the note would only fire on
+  // legacy lines whose response never reached the log.
+  if (recs.length > 1 && reqs.length > resps.length) notes.push((reqs.length - resps.length) + ' request(s) without a response');
+  if (recs.some(r => r.src === 'connect')
+      && !recs.some(r => r.src === 'connect_result' || r.src === 'connect_error')) {
+    notes.push('CONNECT without a result');
+  }
+  g.issues = issues;
+  g.notes = notes;
+  g.bad = issues.length > 0;
+  g.partial = notes.length > 0;
+}
+
+function buildGroups(recs) {
+  const byKey = new Map();
+  for (const e of recs) {
+    const key = groupKey(e);
+    let g = byKey.get(key);
+    if (!g) { g = { key: key, recs: [] }; byKey.set(key, g); }
+    g.recs.push(e);
+  }
+  const out = [];
+  for (const g of byKey.values()) {
+    g.recs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    summarizeGroup(g);
+    out.push(g);
+  }
+  return out;
+}
+
+function groupSummaryText(g) {
+  const parts = [];
+  if (g.method || g.path) parts.push((g.method || '?') + ' ' + (g.path || '/'));
+  if (g.statuses.length) {
+    parts.push(g.statuses.length === 1
+      ? 'status ' + g.statuses[0]
+      : g.statuses.length + ' responses (' + g.statuses.join(', ') + ')');
+  }
+  if (!parts.length) {
+    const protocols = g.recs.map(r => r.protocol).filter(Boolean);
+    const connects = g.recs.some(r => r.src === 'connect' || r.src === 'connect_result' || r.src === 'connect_error');
+    if (protocols.length) parts.push(protocols.join(', ') + ' tunnel');
+    else if (connects) parts.push('connect only');
+    else parts.push('no request record');
+  }
+  parts.push(g.steps + (g.steps === 1 ? ' step' : ' steps'));
+  const dur = fmtDur(g.span);
+  if (dur) parts.push(dur);
+  // An issue whose text already appears in the summary is not repeated.
+  const already = new Set(parts);
+  const extras = g.issues.concat(g.notes).filter(t => !already.has(t));
+  return extras.length ? parts.join(' · ') + ' · ' + extras.join('; ') : parts.join(' · ');
+}
+
+function makeGroupRow(g, open, matchedCount, filtered) {
+  const tr = document.createElement('tr');
+  tr.className = 'grp';
+  tr.dataset.key = g.key;
+  tr.dataset.bad = g.bad ? '1' : '0';
+  tr.dataset.open = open ? '1' : '0';
+  const tdTime = document.createElement('td');
+  tdTime.className = 'time';
+  tdTime.textContent = fmtTime(g.first);
+  const tdKind = document.createElement('td');
+  const kind = document.createElement('span');
+  kind.className = 'kind grp' + (g.bad ? ' bad' : g.partial ? ' partial' : '');
+  const caret = document.createElement('span');
+  caret.className = 'caret';
+  caret.textContent = open ? '\u25be' : '\u25b8';
+  const label = document.createElement('span');
+  label.textContent = g.steps + (g.steps === 1 ? ' step' : ' steps');
+  kind.append(caret, label);
+  tdKind.appendChild(kind);
+  const tdHost = document.createElement('td');
+  tdHost.className = 'host';
+  tdHost.textContent = g.host;
+  const tdPort = document.createElement('td');
+  tdPort.className = 'port';
+  tdPort.textContent = g.port !== null && g.port !== undefined ? String(g.port) : '-';
+  const tdMethod = document.createElement('td');
+  if (g.method) {
+    const m = document.createElement('span');
+    m.className = 'method';
+    m.textContent = g.method;
+    tdMethod.appendChild(m);
+  } else {
+    tdMethod.textContent = '-';
+  }
+  const tdPath = document.createElement('td');
+  tdPath.className = 'path';
+  let text = groupSummaryText(g);
+  if (filtered && matchedCount < g.steps) {
+    text += ' (' + matchedCount + ' of ' + g.steps + ' steps match)';
+  }
+  tdPath.textContent = text;
+  tr.append(tdTime, tdKind, tdHost, tdPort, tdMethod, tdPath);
+  return tr;
+}
+
 function render() {
   const q = $filter.value.trim().toLowerCase();
-  let shown = 0;
-  const rows = events.slice().reverse().filter(e => {
-    const groups = {
-      connect: ['connect', 'connect_result', 'connect_error'],
-      tunnel: ['tunnel', 'tunnel_end', 'tunnel_error'],
-    };
-    const matchSrc = status === 'all' || e.src === status || (groups[status] || []).includes(e.src);
-    const fields = [e.host, e.port, e.method, e.path, e.sni, e.protocol, e.operation, e.status, e.evidence, e.error, e.src, fmtTime(e.ts)];
-    const matchQ = !q || fields.filter(v => v !== null && v !== undefined).join(' ').toLowerCase().includes(q);
-    return matchSrc && matchQ;
-  });
+  const filtered = Boolean(q) || status !== 'all';
   $rows.replaceChildren();
-  for (const e of rows) {
-    const tr = document.createElement('tr');
-    const tdTime = document.createElement('td');
-    tdTime.className = 'time';
-    tdTime.textContent = fmtTime(e.ts);
-    const tdKind = document.createElement('td');
-    const kind = document.createElement('span');
-    kind.className = 'kind ' + e.src;
-    kind.textContent = e.src;
-    tdKind.appendChild(kind);
-    const tdHost = document.createElement('td');
-    tdHost.className = 'host';
-    tdHost.textContent = e.host || '-';
-    const tdPort = document.createElement('td');
-    tdPort.className = 'port';
-    tdPort.textContent = e.port !== null && e.port !== undefined ? String(e.port) : '-';
-    const tdMethod = document.createElement('td');
-    if (e.method) {
-      const m = document.createElement('span');
-      m.className = 'method';
-      m.textContent = e.method;
-      tdMethod.appendChild(m);
-    } else {
-      tdMethod.textContent = '-';
+  let shownGroups = 0;
+  let shownRecords = 0;
+  if (!grouped) {
+    const flat = events.slice().reverse().filter(e => matchesRecord(e, q));
+    for (const e of flat) {
+      $rows.appendChild(makeRow(e, false));
+      shownGroups += 1;
+      shownRecords += 1;
     }
-    const tdPath = document.createElement('td');
-    tdPath.className = 'path';
-    tdPath.textContent = detail(e);
-    tr.append(tdTime, tdKind, tdHost, tdPort, tdMethod, tdPath);
-    $rows.appendChild(tr);
-    shown += 1;
+  } else {
+    // Group over every event so the summary reports the real step count and
+    // duration, then let the filter decide which groups are visible.
+    const groups = buildGroups(events);
+    groups.sort((a, b) => b.last - a.last);
+    const live = new Set();
+    for (const g of groups) {
+      live.add(g.key);
+      const matched = g.recs.filter(e => matchesRecord(e, q));
+      if (!matched.length) continue;
+      const open = forceOpen !== null ? forceOpen
+        : openMap.has(g.key) ? openMap.get(g.key) : g.bad;
+      $rows.appendChild(makeGroupRow(g, open, matched.length, filtered));
+      if (open) for (const e of matched) $rows.appendChild(makeRow(e, true));
+      shownGroups += 1;
+      shownRecords += matched.length;
+    }
+    if (openMap.size > 4000) {
+      for (const key of Array.from(openMap.keys())) if (!live.has(key)) openMap.delete(key);
+    }
   }
-  $empty.style.display = rows.length ? 'none' : '';
+  $empty.style.display = shownGroups ? 'none' : '';
   $empty.textContent = q ? 'No matching records.' : 'The log is empty.';
   const total = events.length;
-  $footer.textContent = (q || status !== 'all')
-    ? shown + ' of ' + total + ' records'
+  const count = (q || status !== 'all')
+    ? shownGroups + (grouped ? ' groups, ' : ' rows, ') + shownRecords + ' of ' + total + ' records'
     : total + ' records';
+  $footer.textContent = grouped
+    ? count + ' · click a row to expand or collapse its steps · g for flat'
+    : count + ' · g for grouped';
+  // Expansion only exists when groups exist.
+  $expandBtn.disabled = !grouped;
 }
 
 function renderConfig() {
@@ -371,6 +620,32 @@ function schedule() {
   timer = setTimeout(async () => { await refresh(); schedule(); }, pollMs);
 }
 
+function toggleGrouped() {
+  grouped = !grouped;
+  lsSet('audit-view.grouped', grouped ? '1' : '0');
+  $groupedBtn.setAttribute('aria-pressed', String(grouped));
+  render();
+}
+
+function toggleExpandAll() {
+  forceOpen = forceOpen === true ? false : true;
+  $expandBtn.setAttribute('aria-pressed', String(forceOpen === true));
+  render();
+}
+
+$groupedBtn.setAttribute('aria-pressed', String(grouped));
+$groupedBtn.addEventListener('click', toggleGrouped);
+$expandBtn.addEventListener('click', toggleExpandAll);
+
+$rows.addEventListener('click', (ev) => {
+  const tr = ev.target.closest('tr.grp');
+  if (!tr) return;
+  const key = tr.dataset.key;
+  const current = openMap.has(key) ? openMap.get(key) : tr.dataset.bad === '1';
+  openMap.set(key, !current);
+  render();
+});
+
 $filter.addEventListener('input', render);
 $poll.addEventListener('change', () => { pollMs = parseInt($poll.value, 10) || 0; schedule(); });
 for (const b of pills) {
@@ -381,9 +656,13 @@ for (const b of pills) {
   });
 }
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === '/' && document.activeElement !== $filter) {
+  if (document.activeElement === $filter) return;
+  if (ev.key === '/') {
     ev.preventDefault();
     $filter.focus();
+  } else if (ev.key === 'g' || ev.key === 'G') {
+    ev.preventDefault();
+    toggleGrouped();
   }
 });
 
@@ -401,7 +680,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send_html(self):
-        body = PAGE.encode("utf-8")
+        body = PAGE.replace(GROUPED_TOKEN, GROUPED_DEFAULT).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

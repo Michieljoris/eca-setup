@@ -620,9 +620,11 @@ def probe_backends(cfg, shared, log):
 
 
 SVC_LINE = re.compile(r"^(?P<name>\S+)\s+active=(?P<rest>.*)$")
-# "<url> -> <code>" or "<url> via <proxy> -> <code>" for forward-proxy units.
-SVC_PROBE = re.compile(r"(?P<url>https?://\S+)(?:\s+via\s+(?P<via>https?://\S+))?"
-                       r"\s*->\s*(?P<code>\d{3})")
+# "<url> -> <code>", "<url> MCP initialize -> <code>" for mcp-mode units, or
+# "<url> via <proxy> -> <code>" for forward-proxy units. The head matches
+# lazily up to the first literal '->' and is post-split into URLs; labels like
+# "MCP initialize" are dropped there.
+SVC_PROBE = re.compile(r"(?P<head>https?://\S+.*?)\s*->\s*(?P<code>\d{3})")
 # systemctl is-active / is-enabled vocabularies; anything else is an error
 # string (a missing user bus prints a long "Failed to connect ..." message).
 SVC_STATES = {"active", "activating", "deactivating", "inactive", "failed",
@@ -654,12 +656,20 @@ def parse_check_services(text):
         state, _, tail = m.group("rest").partition(" enabled=")
         probe = SVC_PROBE.search(tail)
         enabled = (tail[:probe.start()] if probe else tail).strip()
+        url = via = None
+        if probe:
+            # Post-split: keep the URL tokens ("via" is a word, not a URL);
+            # drops labels like "MCP initialize". One URL -> no proxy; two ->
+            # url and proxy (the jai-net shape).
+            toks = [t for t in probe.group("head").split() if t.startswith("http")]
+            url = toks[0] if toks else None
+            via = toks[1] if len(toks) > 1 else None
         u = {
             "name": m.group("name"),
             "active": state.strip(),
             "enabled": enabled,
-            "url": probe.group("url") if probe else None,
-            "via": probe.group("via") if probe else None,
+            "url": url or None,
+            "via": via or None,
             "code": int(probe.group("code")) if probe else None,
         }
         # ok: unit active and enabled, probe silent or answering 2xx/3xx.

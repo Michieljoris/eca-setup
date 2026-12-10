@@ -119,6 +119,10 @@ if ! grep -Fq 'counter log prefix \"eca-netns-deny' "$REPO/jai/eca-netns.sh"; th
 	echo "check: eca-netns.sh is missing denial logging" >&2
 	exit 1
 fi
+if ! grep -Fq 'tcp dport 5555-5558 accept' "$REPO/jai/eca-netns.sh"; then
+	echo "check: eca-netns.sh does not admit the loopback MCP bridge ports" >&2
+	exit 1
+fi
 echo "  ok"
 
 echo "==> python scripts compile"

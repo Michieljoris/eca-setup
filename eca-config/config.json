@@ -93,9 +93,6 @@
     "remontoire": {
       "url": "http://localhost:7888/mcp"
     },
-    "distill": {
-      "url": "http://localhost:5557/mcp"
-    },
     "fetch": {
       "url": "http://localhost:5558/mcp"
     },
