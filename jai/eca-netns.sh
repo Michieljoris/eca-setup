@@ -2,8 +2,11 @@
 #
 # jai starts first on the host. This function then puts only the ECA command in
 # a user and network namespace. splice-only provides host-loopback forwarding
-# without an external interface; nft restricts that forwarding to jai-net.
-# Keep pasta's default guest-to-init TCP forwarding: the proxy path uses it.
+# without an external interface; nft restricts that forwarding to an explicit
+# loopback port allowlist. Keep pasta's default guest-to-init TCP forwarding:
+# the proxy path uses it, and pasta mirrors every host loopback listener onto
+# guest loopback, so a port the nft chain drops is unreachable even though it
+# is listening.
 
 eca_netns() {
 	local uid_gid

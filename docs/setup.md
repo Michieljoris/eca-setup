@@ -1,6 +1,8 @@
 # ECA setup — reference
 
 Long-form reference; the short version is [`../README.md`](../README.md).
+Socket threat models and the optional lockdown plan are in
+[`socket-lockdown.md`](socket-lockdown.md).
 
 Single git repo for the paiton ECA setup: the launcher, the host-side MCP
 bridges, the sandbox image definition, the global config, the agents/skills,
