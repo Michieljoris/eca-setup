@@ -121,6 +121,7 @@ link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-brid
 link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
 link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true
 link "$HOME/.local/bin/eca-reveal"                     "$REPO/bin/eca-reveal"          || true
+link "$HOME/.local/bin/eca-changes"                    "$REPO/bin/eca-changes"         || true
 link "$HOME/.local/bin/jai-monitoring-start"           "$REPO/bin/jai-monitoring-start" || true
 link "$HOME/.local/bin/jai-watch"                      "$REPO/bin/jai-watch"            || true
 link "$HOME/.local/bin/jai-watch-view"                 "$REPO/bin/jai-watch-view"       || true

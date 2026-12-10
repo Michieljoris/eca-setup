@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -36,6 +37,12 @@ HOME = Path.home()
 HERE = Path(__file__).resolve().parent
 ECA = shutil.which("eca-changes") or str(HOME / ".local" / "bin" / "eca-changes")
 CHANGES_DIR = None  # detected from eca-changes output
+
+# /api/list response cache: [monotonic_ts, body]
+_list_cache = [0.0, None]
+LIST_TTL = 120.0  # seconds; the UI polls every 5s and a full walk takes
+# ~20-30s, so a short TTL would keep a walk permanently in flight. POST
+# handlers invalidate explicitly after jail<->host copies.
 
 STATUSES = {"DEL", "ADD", "MOD", "OPAQUE", "META", "NOOP"}
 
@@ -129,12 +136,21 @@ def read_noise_defaults():
 
 
 def handle_list():
+    # The UI polls this on a timer and a full walk takes ~20-30s over a
+    # large overlay; cache the body briefly so concurrent/rapid polls do
+    # not stack duplicate eca-changes processes.
+    now = time.monotonic()
+    if CHANGES_DIR and _list_cache[1] is not None and now - _list_cache[0] < LIST_TTL:
+        return 200, _list_cache[1]
     changes = detect_changes_dir()
     proc = run_eca(["-a", "-m"])
     rows = parse_list(proc.stdout)
-    return 200, {"changes_dir": str(changes), "rows": rows,
-                 "noise": read_noise_defaults(),
-                 "exit_code": proc.returncode}
+    body = {"changes_dir": str(changes), "rows": rows,
+            "noise": read_noise_defaults(),
+            "exit_code": proc.returncode}
+    _list_cache[0] = now
+    _list_cache[1] = body
+    return 200, body
 
 
 def handle_diff(query):
@@ -256,6 +272,7 @@ def handle_jail_to_host(payload):
         except Exception as e:  # noqa: BLE001
             results.append({"path": rel, "ok": False, "msg": str(e)})
     ok = all(r["ok"] for r in results) and results
+    _list_cache[0] = 0.0  # invalidate: overlay state just changed
     return (200 if ok else 500), {"results": results}
 
 
@@ -302,6 +319,7 @@ def handle_host_to_jail(payload):
         except Exception as e:  # noqa: BLE001
             results.append({"path": rel, "ok": False, "msg": str(e)})
     ok = all(r["ok"] for r in results) and results
+    _list_cache[0] = 0.0  # invalidate: overlay state just changed
     return (200 if ok else 500), {"results": results}
 
 
@@ -362,7 +380,7 @@ def main():
         sys.exit(2)
     try:
         detect_changes_dir()
-    except RuntimeError as e:
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
         print(f"warning: {e}; will retry on first request", file=sys.stderr)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"eca-changes-web listening on http://{HOST}:{PORT}  (changes: {CHANGES_DIR})")

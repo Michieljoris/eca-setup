@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# eca-changes — summarise what a jai casual-mode jail really changed.
+#
+#   eca-changes [-a] [-m] [-s SINCE] [-x PATTERN]... [CHANGES_DIR]
+#   eca-changes --diff RELPATH [CHANGES_DIR]
+#
+#   -a, --all      don't hide ignored paths
+#   -m, --meta     show metadata-only copy-ups and no-op whiteouts
+#   -s, --since    only entries newer than SINCE (find -newermt syntax)
+#   -x, --ignore   extra ignore glob, relative to $HOME (repeatable)
+#   --diff REL     unified diff of one staged file against the real one
+#
+# Exit: 0 nothing relevant, 1 relevant changes present, 2 error.
+set -uo pipefail
+export LC_ALL=C
+
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+
+show_all=0 show_meta=0 since="" diff_rel="" changes=""
+extra_ignore=()
+while (($#)); do
+	case $1 in
+	-a | --all) show_all=1 ;;
+	-m | --meta) show_meta=1 ;;
+	-s | --since)
+		since=${2:?--since needs an argument}
+		shift
+		;;
+	-x | --ignore)
+		extra_ignore+=("${2:?--ignore needs a pattern}")
+		shift
+		;;
+	--diff)
+		diff_rel=${2:?--diff needs a path}
+		shift
+		;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	--)
+		shift
+		while (($#)); do
+			changes=$1
+			shift
+		done
+		break
+		;;
+	-*)
+		printf 'eca-changes: unknown option %s\n' "$1" >&2
+		exit 2
+		;;
+	*) changes=$1 ;;
+	esac
+	shift
+done
+
+# ---- pick the changes dir ------------------------------------------------
+if [[ -z $changes ]]; then
+	for c in "$HOME/.jai/eca.changes" "$HOME/.jai/default.changes"; do
+		[[ -d $c ]] && {
+			changes=$c
+			break
+		}
+	done
+fi
+if [[ -z $changes ]]; then
+	mapfile -t found < <(find "$HOME/.jai" -mindepth 1 -maxdepth 1 \
+		-name '*.changes' -type d 2>/dev/null | sort)
+	((${#found[@]} == 1)) && changes=${found[0]}
+fi
+if [[ -z $changes || ! -d $changes ]]; then
+	printf 'eca-changes: no changes directory found; pass one explicitly\n' >&2
+	printf '  candidates: %s\n' "$HOME"/.jai/*.changes >&2
+	exit 2
+fi
+changes=${changes%/}
+
+# ---- noise patterns relative to $HOME ------------------------------------
+ignore=(
+	'.cache/*' '*/.cache/*' '*/Cache/*' '*/cache/*'
+	'.local/share/Trash/*' '.local/share/recently-used.xbel'
+	'*.log' '*.lock' '*.tmp' '*.temp' '*.swp' '*.swo' '*~'
+	'*.pyc' '*/__pycache__/*' '*/node_modules/*'
+	'.npm/_logs/*' '.npm/_cacache/*'
+	'*/.git/objects/*' '*/.git/lfs/*' '*/.git/index' '*/.git/FETCH_HEAD'
+	'*.sqlite-wal' '*.sqlite-shm' '*.sqlite-journal'
+)
+[[ -r $HOME/.jai/changes.ignore ]] && while IFS= read -r l; do
+	[[ -z $l || $l == \#* ]] || ignore+=("$l")
+done <"$HOME/.jai/changes.ignore"
+ignore+=("${extra_ignore[@]+"${extra_ignore[@]}"}")
+
+ignored() {
+	local p
+	for p in "${ignore[@]}"; do [[ $1 == $p ]] && return 0; done
+	return 1
+}
+
+xattr_val() { # name path -> prints value, fails if unset
+	local v
+	v=$(getfattr --only-values --absolute-names -n "trusted.overlay.$1" -- "$2" 2>/dev/null) ||
+		v=$(getfattr --only-values --absolute-names -n "user.overlay.$1" -- "$2" 2>/dev/null) ||
+		return 1
+	printf '%s' "$v"
+}
+
+is_whiteout() {
+	local p=$1 b=${1##*/}
+	[[ $b == .wh.* ]] && return 0
+	[[ -c $p && $(stat -c '%t:%T' -- "$p" 2>/dev/null) == 0:0 ]] && return 0
+	[[ -f $p && ! -s $p ]] && [[ $(xattr_val whiteout "$p") ]] && return 0
+	return 1
+}
+
+diffstat() { # real staged -> "+A/-D" or "binary"
+	local a d
+	if ! file --brief -- "$2" 2>/dev/null | grep -qi 'text'; then
+		echo binary
+		return
+	fi
+	read -r a d < <(diff -U0 -- "$1" "$2" 2>/dev/null |
+		awk '/^\+/&&!/^\+\+\+/{a++} /^-/&&!/^---/{d++} END{printf "%d %d", a+0, d+0}')
+	printf '+%s/-%s' "$a" "$d"
+}
+
+# ---- single-file diff mode ----------------------------------------------
+if [[ -n $diff_rel ]]; then
+	real=$HOME/${diff_rel#/}
+	staged=$changes/${diff_rel#/}
+	[[ -e $staged ]] || {
+		printf 'eca-changes: %s not in %s\n' "$diff_rel" "$changes" >&2
+		exit 2
+	}
+	# whiteout: the staged entry is a deletion (0:0 char device, .wh.*
+	# marker, or empty file carrying the whiteout xattr), not content.
+	if [[ -c $staged && $(stat -c '%t:%T' -- "$staged") == 0:0 ]] ||
+		[[ ${diff_rel##*/} == .wh.* ]]; then
+		if [[ -e $real || -L $real ]]; then
+			diff -u --label "/$diff_rel" --label "/$diff_rel (deleted in jail)" \
+				-- "$real" /dev/null
+		else
+			printf 'eca-changes: %s deleted (also absent from home)\n' "$diff_rel"
+		fi
+		exit 0
+	fi
+	if [[ ! -e $real ]]; then
+		diff -u --label "/$diff_rel (absent)" --label "/$diff_rel (staged)" /dev/null "$staged"
+	else diff -u --label "/$diff_rel" --label "/$diff_rel (jail view)" -- "$real" "$staged"; fi
+	exit $(($? > 1))
+fi
+
+# ---- walk ----------------------------------------------------------------
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+declare -A n=([DEL]=0 [ADD]=0 [MOD]=0 [OPAQUE]=0 [META]=0 [NOOP]=0 [IGN]=0)
+
+emit() { printf '%d\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" >>"$tmp"; }
+
+find_args=("$changes" -mindepth 1 -name .work -prune -o)
+[[ -n $since ]] && find_args+=(-newermt "$since")
+find_args+=(-print0)
+
+command -v numfmt >/dev/null && HAVE_NUMFMT=1
+
+while IFS= read -r -d '' p; do
+	rel=${p#"$changes"/}
+	base=${rel##*/}
+	[[ $rel == .work/* ]] && continue
+
+	# Filter noise FIRST: the per-file work below (stat, getfattr, cmp,
+	# diffstat, numfmt) spawns several subprocesses per path; 100k+ ignored
+	# files under .cache made the walk take minutes. Noise rows get a
+	# cheap META stub instead of full classification, even under -a.
+	if ignored "$rel" && ((! show_all)); then
+		((n[IGN]++))
+		continue
+	fi
+	if ignored "$rel"; then
+		((n[IGN]++))
+		t=$rel
+		if [[ $base == .wh.* ]]; then
+			parent=${rel%/*}
+			[[ $parent == "$rel" ]] && parent=""
+			t=${parent:+$parent/}${base#.wh.}
+		fi
+		emit 5 META - - "$t"
+		continue
+	fi
+
+	if is_whiteout "$p"; then
+		parent=${rel%/*}
+		[[ $parent == "$rel" ]] && parent=""
+		target=${parent:+$parent/}${base#.wh.}
+		real=$HOME/$target
+		if [[ -e $real || -L $real ]]; then
+			status=DEL
+			rank=1
+			sz=-
+		else
+			status=NOOP
+			rank=6
+			sz=-
+		fi
+		if [[ $rank == 6 ]] && ((! show_all && ! show_meta)); then
+			((n[NOOP]++))
+			continue
+		fi
+		((n[$status]++))
+		mt=$(stat -c '%y' -- "$p" | cut -c1-16)
+		emit "$rank" "$status" "-" "$mt" "$target"
+		continue
+	fi
+
+	# one stat fork gives both mtime and size (was two, plus cut); %Y is
+	# space-free so the read below cannot mis-split, and printf formats it
+	# without another fork (bash 4.2+ %(fmt)T)
+	read -r mt_e sz < <(stat -c '%Y %s' -- "$p" 2>/dev/null || echo '? 0')
+	[[ $mt_e =~ ^[0-9]+$ ]] || mt_e=0
+	printf -v mt '%(%Y-%m-%d %H:%M)T' "$mt_e"
+
+	if [[ -d $p ]]; then
+		if [[ $(xattr_val opaque "$p") ]]; then
+			status=OPAQUE
+			rank=3
+		elif [[ ! -d $HOME/$rel ]]; then
+			status=ADD
+			rank=2
+		else continue; fi # plain copied-up directory: nothing to say
+	else
+		real=$HOME/$rel
+		if [[ ! -e $real && ! -L $real ]]; then
+			status=ADD
+			rank=2
+		elif [[ -L $p ]]; then
+			if [[ -L $real && $(readlink -- "$p") == $(readlink -- "$real") ]]; then
+				status=META
+				rank=5
+			else
+				status=MOD
+				rank=4
+			fi
+		elif [[ -f $p && -f $real ]] && cmp -s -- "$p" "$real"; then
+			status=META
+			rank=5
+		else
+			status=MOD
+			rank=4
+		fi
+		sz=${sz:-0}
+		[[ -n $HAVE_NUMFMT ]] && sz=$(numfmt --to=iec-i --suffix=B -- "$sz" 2>/dev/null || echo "$sz")
+		[[ $status == MOD ]] && sz="$sz $(diffstat "$real" "$p")"
+		[[ $status == ADD && $sz != 0 ]] && sz="$sz $(diffstat /dev/null "$p")"
+	fi
+
+	if [[ $rank == 5 ]] && ((! show_all && ! show_meta)); then
+		((n[META]++))
+		continue
+	fi
+	((n[$status]++))
+	emit "$rank" "$status" "$sz" "$mt" "$rel"
+done < <(find "${find_args[@]}")
+
+# ---- report --------------------------------------------------------------
+printf '%s\n' "$changes"
+printf '%-8s %-22s %-16s %s\n' STATUS SIZE CHANGED PATH
+printf '%-8s %-22s %-16s %s\n' '------' '----' '-------' '----'
+sort -t$'\t' -k1,1n -k5,5 "$tmp" | while IFS=$'\t' read -r rank status sz mt rel; do
+	printf '%-8s %-22s %-16s %s\n' "$status" "$sz" "$mt" "$rel"
+done
+
+rel_total=$((n[DEL] + n[ADD] + n[MOD] + n[OPAQUE]))
+printf '\nrelevant: %d  (deleted %d, added %d, modified %d, opaque %d)\n' \
+	"$rel_total" "${n[DEL]}" "${n[ADD]}" "${n[MOD]}" "${n[OPAQUE]}"
+printf 'hidden:   %d ignored, %d metadata-only, %d no-op whiteouts\n' \
+	"${n[IGN]}" "${n[META]}" "${n[NOOP]}"
+
+if ((rel_total > 0)); then
+	printf '\nInspect:  eca-changes --diff RELPATH %s\n' "$changes"
+	printf 'Review:   jai -u -j eca   # unmount before touching the upper dir\n'
+	printf 'Apply:    (cd %s && find . -type f ! -name ".wh.*" -print0) |\n' "$changes"
+	printf '            rsync -a --from0 --files-from=- %s/ "$HOME"/\n' "$changes"
+	exit 1
+fi
+exit 0
