@@ -16,11 +16,19 @@
   body {
     margin: 0; background: var(--bg); color: var(--fg);
     font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    /* column flex so the panes fill whatever height the (wrapping) header
+       leaves; main used to hardcode calc(100vh - 53px) for a one-row header */
+    display: flex; flex-direction: column; height: 100vh;
   }
   header {
     display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
     padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
     position: sticky; top: 0; z-index: 5;
+  }
+  /* refresh + the apply buttons live on their own header row, left-aligned */
+  header .actions {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    justify-content: flex-start; flex: 1 0 100%;
   }
   header h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
   header .meta { color: var(--dim); font-size: 12px; }
@@ -37,14 +45,35 @@
     padding: 6px 10px; border-radius: 6px; cursor: pointer;
   }
   header label:hover { background: var(--panel2); }
+  header details { position: relative; }
+  header details > summary {
+    list-style: none; cursor: pointer; background: var(--panel2);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px;
+    user-select: none;
+  }
+  header details > summary::-webkit-details-marker { display: none; }
+  header details > summary::after { content: " \25BE"; color: var(--dim); }
+  .noisepop {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 30;
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; min-width: 300px; box-shadow: 0 6px 24px #0008;
+  }
+  .noisehead {
+    display: flex; gap: 6px; align-items: center; padding-bottom: 6px;
+    border-bottom: 1px solid var(--border); margin-bottom: 4px;
+  }
+  .noisepop label { padding: 3px 6px; font-size: 12.5px; }
+  .noisepop label .meta { margin-left: auto; }
   input[type=checkbox] {
     width: 18px; height: 18px; accent-color: #1f6feb; cursor: pointer;
     margin: 0; flex: none;
   }
-  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 600; }
+  button.up      { background: #238636; border-color: #238636; color: #fff; font-weight: 600; }
+  button.down    { background: #c2530b; border-color: #c2530b; color: #fff; font-weight: 600; }
   button.danger  { background: #b62324; border-color: #b62324; color: #fff; font-weight: 600; }
   button:disabled { opacity: .45; cursor: default; }
-  main { display: grid; grid-template-columns: minmax(380px, 44%) 1fr; gap: 0; height: calc(100vh - 53px); }
+  main { display: grid; grid-template-columns: minmax(380px, 44%) 1fr; gap: 0;
+         flex: 1 1 auto; min-height: 0; }
   #listpane { overflow: auto; border-right: 1px solid var(--border); }
   #diffpane { overflow: auto; background: var(--panel); }
   table { border-collapse: collapse; width: 100%; }
@@ -67,9 +96,12 @@
     border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px;
   }
   .btn:hover { border-color: var(--accent); color: var(--accent); }
-  td .btn.diffbtn { display: block; width: 100%; min-width: 80px; padding: 5px 12px; }
   td.path { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 12.5px; word-break: break-all; }
   td.size, td.changed { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  /* size + changed columns are the diff hot zone; check/status/path select */
+  td.showdiff { cursor: zoom-in; }
+  td.showdiff:hover { color: var(--accent); background: #26303f; }
+  td.pick { cursor: pointer; }
   .badge {
     display: inline-block; min-width: 52px; text-align: center;
     border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 700;
@@ -100,6 +132,33 @@
     font-size: 13px; box-shadow: 0 6px 24px #0008;
   }
   #toast.err { border-color: var(--del); }
+  /* confirmation dialog for the destructive buttons (orange and red) */
+  #modal {
+    position: fixed; inset: 0; z-index: 40; display: flex;
+    align-items: center; justify-content: center; padding: 20px;
+    background: #0b0d11c4;
+  }
+  #modal[hidden] { display: none; }
+  #modal .modalbox {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px 20px; width: 100%; max-width: 580px;
+    box-shadow: 0 18px 50px #000c;
+  }
+  #modal.danger .modalbox { border-color: var(--del); box-shadow: 0 18px 50px #000c, 0 0 0 1px #f8514955; }
+  #modaltitle { font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+  #modal.danger #modaltitle { color: var(--del); }
+  #modalbody { font-size: 13.5px; }
+  #modalbody code { font-family: ui-monospace, monospace; }
+  #modallist {
+    margin: 12px 0 0; padding: 8px 10px; max-height: 34vh; overflow: auto;
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
+    font-family: ui-monospace, monospace; font-size: 12px; color: var(--dim);
+    list-style: none; word-break: break-all;
+  }
+  .modalbtns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+  .modalbtns .btn { padding: 6px 16px; font-size: 13px; }
+  #modalok { background: var(--accent); border-color: var(--accent); color: #0d1117; font-weight: 700; }
+  #modal.danger #modalok { background: var(--del); border-color: var(--del); color: #fff; }
   .warn {
     padding: 8px 16px; background: #2d2412; color: #e3b341; font-size: 12.5px;
     border-bottom: 1px solid var(--border);
@@ -117,7 +176,17 @@
     <option>MOD</option><option>ADD</option><option>DEL</option>
     <option>OPAQUE</option><option>META</option><option>NOOP</option>
   </select>
-  <label title="Hidden by default: atuin state and bash/zsh history (agent bash runs), npm state (.npm dir, .npmrc, npm-debug.log), the z.sh ranking database .z, jai-masked secret files, .jai, caches, .pyc/__pycache__, plus META (identical to home) and NOOP (whiteout of absent file) rows"><input type="checkbox" id="shownoise"> show noise</label>
+  <details id="noisemenu" title="Choose which noise groups hide rows. Noise covers atuin state and bash/zsh history (agent bash runs), npm state (.npm dir, .npmrc, npm-debug.log), the z.sh ranking database .z, jai-masked secret files, .jai, caches and .pyc/__pycache__. With no filter applied, META (identical to home) and NOOP (whiteout of absent file) rows also show.">
+    <summary>noise filters <span class="meta" id="noiseact"></span></summary>
+    <div class="noisepop">
+      <div class="noisehead">
+        <button class="btn" id="noiseshow">show all</button>
+        <button class="btn" id="noisehide">hide all</button>
+        <span class="meta" style="margin-left:auto">rows hidden per filter</span>
+      </div>
+      <div id="noisefilters"></div>
+    </div>
+  </details>
   <label><input type="checkbox" id="selectall"> select all visible</label>
   <span class="meta" id="count"></span>
   <span style="flex:1"></span>
@@ -129,12 +198,17 @@
     <option value="60000">poll 60s</option>
   </select>
   <span class="meta" id="polstatus"></span>
-  <button id="refresh">refresh</button>
-  <button id="copybtn" class="primary" disabled>copy selected up</button>
-  <button id="delbtn" class="danger" disabled>delete selected</button>
+  <div class="actions">
+    <button id="refresh">refresh</button>
+    <button id="copyup" class="up" disabled title="host -> jail: write the real home files over the staged overlay copies">copy up (host &rarr; jail)</button>
+    <button id="copydown" class="down" disabled title="jail -> host: write the staged copies into your real home directory">copy down (jail &rarr; host)</button>
+    <button id="delbtn" class="danger" disabled>delete selected</button>
+  </div>
 </header>
-<div class="warn">Copying writes into your real home directory. Whiteout (.wh.*) entries
-  delete the matching real file. Apply <b>after</b> unmounting the jail overlay
+<div class="warn">Two directions. <b>Copy up (host &rarr; jail)</b> writes the real home files
+  over the staged copies, discarding jail-side edits. <b>Copy down (jail &rarr; host)</b> pushes
+  the staged overlay copies into your real home directory; whiteout (.wh.*) entries delete the
+  matching real file. Apply <b>after</b> unmounting the jail overlay
   (<code>jai -u -j eca</code>); applying under a live mount can be masked or undone.</div>
 <main>
   <div id="listpane">
@@ -143,17 +217,28 @@
         <th style="width:34px"></th>
         <th data-col="status" style="width:70px">status <span class="arr"></span></th>
         <th data-col="path">path <span class="arr"></span></th>
-        <th data-col="size" style="width:110px">size / diff <span class="arr"></span></th>
-        <th data-col="changed" style="width:120px">changed <span class="arr"></span></th>
-        <th style="width:104px"></th>
+        <th data-col="size" style="width:110px" title="click a size or changed cell to show that file's diff">size <span class="arr"></span></th>
+        <th data-col="changed" style="width:120px" title="click a size or changed cell to show that file's diff">changed <span class="arr"></span></th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="spinner" id="loading">loading&hellip;</div>
   </div>
-  <div id="diffpane"><div class="placeholder">Click a file to see its diff (real file vs staged overlay copy).</div></div>
+  <div id="diffpane"><div class="placeholder">Select a file with its checkbox, status or path; click its
+    size or changed cell to see the diff (real file vs staged overlay copy).</div></div>
 </main>
 <div id="toast"></div>
+<div id="modal" hidden>
+  <div class="modalbox">
+    <div id="modaltitle"></div>
+    <div id="modalbody"></div>
+    <ul id="modallist"></ul>
+    <div class="modalbtns">
+      <button class="btn" id="modalcancel">cancel</button>
+      <button class="btn" id="modalok">confirm</button>
+    </div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -185,30 +270,55 @@ let DIFF_SIG = null;
 // .atuin/* covers atuin's own state dir (logs/, bin/, DB) as well as the
 // older .local/share/atuin layout; .z is the classic z.sh (rake/z) ranking
 // database, rewritten on every cd (agent shells cd constantly).
-const NOISE_BUILTIN = [
-  ".atuin/*", ".local/share/atuin/*", ".bash_history", ".bash_history.*",
-  ".zsh_history", ".zsh_history.*", ".z",
-  ".npm/*", "*/.npm/*", ".npmrc", "*/.npmrc", "*/npm-debug.log*",
-  ".ssh/*", ".gnupg/*", ".password-store/*", ".aws/*", ".azure/*",
-  ".config/gcloud/*", ".config/gh/*", ".config/google-chrome/*",
-  ".config/mozilla/*", ".mozilla/*", ".config/BraveSoftware/*", ".config/chromium/*",
-  ".config/Keybase/*", ".config/kube/*", ".config/OpenRA/*",
-  ".local/share/keyrings/*", ".netrc", ".git-credentials",
-  ".docker/*", ".java/.userPrefs/*", ".ivy2/*", ".m2/settings.xml",
-  ".cache/*", "*/.cache/*", ".jai/*",
-  "*.pyc", "*/__pycache__/*"
+// The filters are individually toggleable from the "noise filters" dropdown;
+// "show noise (all)" bypasses the whole set. ACTIVE holds the filter ids whose
+// patterns currently hide rows (default: all of them, matching the CLI).
+const NOISE_FILTERS = [
+  { id: "history", label: "shell history & atuin state", globs: [
+    ".atuin/*", ".local/share/atuin/*", ".bash_history", ".bash_history.*",
+    ".zsh_history", ".zsh_history.*", ".z" ] },
+  { id: "npm", label: "npm state", globs: [
+    ".npm/*", "*/.npm/*", ".npmrc", "*/.npmrc", "*/npm-debug.log*" ] },
+  { id: "secrets", label: "secret / credential files (jai masks)", globs: [
+    ".ssh/*", ".gnupg/*", ".password-store/*", ".aws/*", ".azure/*",
+    ".config/gcloud/*", ".config/gh/*", ".config/Keybase/*",
+    ".local/share/keyrings/*", ".netrc", ".git-credentials" ] },
+  { id: "browsers", label: "browser profiles", globs: [
+    ".config/google-chrome/*", ".config/mozilla/*", ".mozilla/*",
+    ".config/BraveSoftware/*", ".config/chromium/*" ] },
+  { id: "appstate", label: "app state & tool caches (docker, kube, ivy, m2)", globs: [
+    ".config/kube/*", ".config/OpenRA/*", ".docker/*",
+    ".java/.userPrefs/*", ".ivy2/*", ".m2/settings.xml" ] },
+  { id: "caches", label: "generic caches", globs: [ ".cache/*", "*/.cache/*" ] },
+  { id: "eca", label: "eca / jai state (.jai)", globs: [ ".jai/*" ] },
+  { id: "pyc", label: "python bytecode", globs: [ "*.pyc", "*/__pycache__/*" ] }
 ];
+const ALL_NOISE_IDS = NOISE_FILTERS.map(f => f.id).concat(["extra"]);
+function globRe(g) {
+  const base = String(g).trim().replace(/\/\*$/, "");
+  return new RegExp("^" + base.split("*").map(escapeRe).join(".*") + "(/.*)?$");
+}
+for (const f of NOISE_FILTERS) f.res = f.globs.map(globRe);
 function escapeRe(s) { return s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"); }
-let NOISE_RES = [];
+let ACTIVE_NOISE = new Set(ALL_NOISE_IDS);
+let EXTRA_RES = [];   // server-supplied patterns (~/.jai/.defaults)
+let NOISE_RES = [];   // compiled patterns of the ACTIVE filters
 function rebuildNoise(extra) {
-  const pats = [...NOISE_BUILTIN, ...(extra || [])]
-    .map(g => String(g).trim()).filter(Boolean);
-  NOISE_RES = pats.map(g => {
-    const base = g.replace(/\/\*$/, "");
-    return new RegExp("^" + base.split("*").map(escapeRe).join(".*") + "(/.*)?$");
-  });
+  EXTRA_RES = (extra || []).map(g => String(g).trim()).filter(Boolean).map(globRe);
+}
+function applyNoise() {
+  NOISE_RES = [];
+  for (const f of NOISE_FILTERS) if (ACTIVE_NOISE.has(f.id)) NOISE_RES.push(...f.res);
+  if (ACTIVE_NOISE.has("extra")) NOISE_RES.push(...EXTRA_RES);
+}
+function noiseItems() {
+  const items = NOISE_FILTERS.map(f => ({ id: f.id, label: f.label, res: f.res }));
+  if (EXTRA_RES.length)
+    items.push({ id: "extra", label: "jai .defaults (server-supplied)", res: EXTRA_RES });
+  return items;
 }
 rebuildNoise();
+applyNoise();
 const isNoise = p => NOISE_RES.some(r => r.test(p));
 
 function sizeBytes(s) {
@@ -304,18 +414,19 @@ function refreshOpenDiff() {
   const sig = [r.status, r.size, r.changed].join("\u0001");
   if (sig === DIFF_SIG) return;
   DIFF_SIG = sig;
-  loadDiff(DIFF_PATH);
+  loadDiff(DIFF_PATH, r.status === "DEL");
 }
 
 function visibleRows() {
   const q = $("search").value.trim().toLowerCase();
   const st = $("statusfilter").value;
-  const noise = $("shownoise").checked;
+  // No noise filter applied == "show all": every row shows, META and NOOP
+  // included. Any filter applied == hide those rows and, as the eca-changes
+  // CLI does, also hide META/NOOP unless an explicit status filter is set.
+  const noise = ACTIVE_NOISE.size === 0;
   return ROWS.filter(r =>
     (!st || r.status === st) &&
     (noise || !isNoise(r.path)) &&
-    // META/NOOP hidden by default like the eca-changes CLI; an explicit
-    // status filter overrides this.
     (noise || st || (r.status !== "META" && r.status !== "NOOP")) &&
     (!q || r.path.toLowerCase().includes(q)));
 }
@@ -331,6 +442,27 @@ function sortRows(rows) {
   });
 }
 
+function renderFilterMenu() {
+  const box = $("noisefilters");
+  const items = noiseItems();
+  const nActive = items.filter(it => ACTIVE_NOISE.has(it.id)).length;
+  $("noiseact").textContent =
+    nActive === 0 ? "showing all" :
+    nActive === items.length ? "hiding all" : `${nActive}/${items.length}`;
+  box.innerHTML = items.map(it =>
+    `<label title="${esc(it.label)}"><input type="checkbox" data-f="${it.id}"` +
+    ` ${ACTIVE_NOISE.has(it.id) ? "checked" : ""}>` +
+    ` ${esc(it.label)} <span class="meta">${ROWS.filter(r => it.res.some(re => re.test(r.path))).length}</span></label>`
+  ).join("");
+  for (const cb of box.querySelectorAll("input")) {
+    cb.addEventListener("change", () => {
+      if (cb.checked) ACTIVE_NOISE.add(cb.dataset.f); else ACTIVE_NOISE.delete(cb.dataset.f);
+      applyNoise();
+      render();
+    });
+  }
+}
+
 function render() {
   const rows = sortRows(visibleRows());
   const tb = $("rows");
@@ -339,36 +471,28 @@ function render() {
     const tr = document.createElement("tr");
     if (SEL.has(r.path)) tr.className = "selected";
     const isDel = r.status === "DEL";
-    const canDiff = !isDel;
     tr.innerHTML =
       `<td class="check"><input type="checkbox" tabindex="-1" ${SEL.has(r.path) ? "checked" : ""}></td>` +
-      `<td><span class="badge ${r.status}">${r.status}</span></td>` +
-      `<td class="path">${esc(r.path)}${isDel ? " <span style='color:var(--dim)'>(will be deleted)</span>" : ""}</td>` +
-      `<td class="size">${esc(r.size)}</td>` +
-      `<td class="changed">${esc(r.changed)}</td>` +
-      (canDiff ? `<td><button class="btn diffbtn" title="show diff">diff</button></td>`
-               : `<td></td>`);
-    // clicking anywhere on the row (including the checkbox cell) toggles
-    // selection; the checkbox itself is pointer-events:none so there is
-    // exactly one toggle per click
+      `<td class="pick"><span class="badge ${r.status}">${r.status}</span></td>` +
+      `<td class="path pick">${esc(r.path)}${isDel ? " <span style='color:var(--dim)'>(will be deleted)</span>" : ""}</td>` +
+      `<td class="size showdiff" title="show diff (real file vs staged copy)">${esc(r.size)}</td>` +
+      `<td class="changed showdiff" title="show diff (real file vs staged copy)">${esc(r.changed)}</td>`;
+    // Checkbox cell, status badge and path select the file; the size and
+    // changed columns show its diff. One listener dispatches on the cell class
+    // so there is exactly one action per click.
     tr.addEventListener("click", ev => {
-      if (ev.target.closest(".diffbtn")) return;
+      if (ev.target.closest(".showdiff")) { loadDiff(r.path, isDel); return; }
       const on = !SEL.has(r.path);
       if (on) SEL.add(r.path); else SEL.delete(r.path);
       tr.querySelector("input").checked = on;
       tr.className = on ? "selected" : "";
       updateButtons();
     });
-    const dbtn = tr.querySelector(".diffbtn");
-    if (dbtn) dbtn.addEventListener("click", ev => {
-      ev.stopPropagation();
-      loadDiff(r.path);
-    });
     tb.appendChild(tr);
   }
   const st = $("statusfilter").value;
   const hiddenCount = ROWS.filter(r => !SEL.has(r.path) &&
-    (!$("shownoise").checked &&
+    (ACTIVE_NOISE.size > 0 &&
      (isNoise(r.path) || (st === "" && (r.status === "META" || r.status === "NOOP"))))).length;
   $("count").textContent = `${SEL.size} selected / ${rows.length} shown` +
     (rows.length !== ROWS.length ? ` (of ${ROWS.length})` : "") +
@@ -378,30 +502,43 @@ function render() {
       th.dataset.col === SORT.col ? (SORT.dir > 0 ? "\u25B2" : "\u25BC") : "";
   }
   $("selectall").checked = rows.length > 0 && rows.every(r => SEL.has(r.path));
+  renderFilterMenu();
   updateButtons();
 }
 
 function updateButtons() {
+  // copy up (host -> jail) accepts any selection; copy down (jail -> host)
+  // needs a staged file, so DEL rows are excluded (they go through delete).
   let hasDel = false, hasCopy = false;
   for (const p of SEL) {
     const r = ROWS.find(x => x.path === p);
     if (r && r.status === "DEL") hasDel = true; else hasCopy = true;
   }
-  $("copybtn").disabled = !hasCopy;
-  $("copybtn").textContent = `copy up (${[...SEL].filter(p => {
+  const copyDown = [...SEL].filter(p => {
     const r = ROWS.find(x => x.path === p); return !(r && r.status === "DEL");
-  }).length})`;
+  }).length;
+  $("copyup").disabled = SEL.size === 0;
+  $("copyup").textContent = `copy up host → jail (${SEL.size})`;
+  $("copydown").disabled = !hasCopy;
+  $("copydown").textContent = `copy down jail → host (${copyDown})`;
   $("delbtn").disabled = !hasDel;
   $("delbtn").textContent = `delete (${[...SEL].filter(p => {
     const r = ROWS.find(x => x.path === p); return r && r.status === "DEL";
   }).length})`;
 }
 
-async function loadDiff(path) {
+async function loadDiff(path, isDel) {
   DIFF_PATH = path;
   const row = ROWS.find(x => x.path === path);
   DIFF_SIG = row ? [row.status, row.size, row.changed].join("\u0001") : null;
   const pane = $("diffpane");
+  if (isDel === undefined) isDel = !!(row && row.status === "DEL");
+  if (isDel) {
+    pane.innerHTML = `<div class="diffhead">${esc(path)}</div>` +
+      `<div class="placeholder">DEL: present in your real home, deleted in the jail ` +
+      `(whiteout .wh.*). Nothing staged to diff; copy up (host → jail) restores it.</div>`;
+    return;
+  }
   pane.innerHTML = `<div class="diffhead">${esc(path)}</div><div class="spinner">loading diff&hellip;</div>`;
   try {
     const r = await fetch("/api/diff?path=" + encodeURIComponent(path));
@@ -430,16 +567,19 @@ function renderDiff(text) {
   return `<pre class="diff">${out.join("")}</pre>`;
 }
 
-async function post(paths, forceDelete) {
-  const btns = [$("copybtn"), $("delbtn")];
+// kind: "up" = host -> jail (real home files over the staged copies),
+// "down" = jail -> host (staged copies into $HOME, whiteouts delete),
+// "del" = jail -> host whiteout apply only.
+async function post(paths, kind) {
+  const btns = [$("copyup"), $("copydown"), $("delbtn")];
   btns.forEach(b => b.disabled = true);
   IN_FLIGHT = true; // pause polling so ticks cannot interleave with the apply
   DIFF_SIG = null;  // real home just changed; re-read the open diff after the reload
   try {
-    const r = await fetch("/api/copy", {
+    const r = await fetch(kind === "up" ? "/api/host-to-jail" : "/api/jail-to-host", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paths: [...paths], force_delete: !!forceDelete })
+      body: JSON.stringify({ paths: [...paths], force_delete: kind === "del" })
     });
     const j = await r.json();
     const ok = j.results.filter(x => x.ok);
@@ -448,7 +588,7 @@ async function post(paths, forceDelete) {
     for (const p of paths) SEL.delete(p);
     await loadList({ force: true });
   } catch (e) {
-    toast("copy failed: " + e.message, true);
+    toast((kind === "up" ? "copy up" : "copy down") + " failed: " + e.message, true);
   } finally {
     IN_FLIGHT = false;
     updateButtons();
@@ -465,17 +605,78 @@ function selectedSplit() {
   return { dels, copies };
 }
 
-$("copybtn").addEventListener("click", () => {
+// Confirmation dialog. Resolves true on confirm, false on cancel/Escape.
+// askConfirm({title, body, paths, okLabel, danger}) -> Promise<boolean>.
+let MODAL_RES = null;
+function modalDone(v) {
+  const r = MODAL_RES;
+  MODAL_RES = null;
+  $("modal").hidden = true;
+  if (r) r(v);
+}
+function askConfirm(opts) {
+  return new Promise(resolve => {
+    MODAL_RES = resolve;
+    const m = $("modal");
+    m.className = opts.danger ? "danger" : "";
+    $("modaltitle").textContent = opts.title;
+    $("modalbody").innerHTML = opts.body;
+    const paths = opts.paths || [];
+    const shown = paths.slice(0, 12);
+    $("modallist").innerHTML = shown.map(p => `<li>${esc(p)}</li>`).join("") +
+      (paths.length > shown.length
+        ? `<li>&hellip; and ${paths.length - shown.length} more</li>` : "");
+    $("modallist").hidden = shown.length === 0;
+    $("modalok").textContent = opts.okLabel || "confirm";
+    m.hidden = false;
+    $("modalok").focus();
+  });
+}
+$("modalok").addEventListener("click", () => modalDone(true));
+$("modalcancel").addEventListener("click", () => modalDone(false));
+
+$("copyup").addEventListener("click", async () => {
+  const paths = [...SEL];
+  if (!paths.length) return;
+  const yes = await askConfirm({
+    title: "Copy up: host → jail?",
+    body: `Write <b>${paths.length}</b> real home file(s) over the staged jail copies. ` +
+          `Any jail-side edits to them are <b>discarded</b>.`,
+    paths: paths,
+    okLabel: `copy ${paths.length} up`
+  });
+  if (!yes) return;
+  post(paths, "up");
+});
+$("copydown").addEventListener("click", async () => {
   const { copies } = selectedSplit();
   if (!copies.length) return;
-  if (!confirm(`Copy ${copies.length} staged file(s) into your real home directory?`)) return;
-  post(copies, false);
+  const yes = await askConfirm({
+    title: "Are you sure? Copy down: jail → host",
+    body: `<b>${copies.length}</b> staged file(s) overwrite the same paths in your real ` +
+          `home directory. Whatever is in <code>~</code> now is replaced by the overlay ` +
+          `version; the two are not merged.`,
+    paths: copies,
+    okLabel: `copy ${copies.length} down`
+  });
+  if (!yes) return;
+  post(copies, "down");
 });
-$("delbtn").addEventListener("click", () => {
+$("delbtn").addEventListener("click", async () => {
   const { dels } = selectedSplit();
   if (!dels.length) return;
-  if (!confirm(`Delete ${dels.length} real file(s)/dir(s) from your home directory (whiteout apply)?`)) return;
-  post(dels, true);
+  const yes = await askConfirm({
+    danger: true,
+    title: `⚠ Are you sure? Delete ${dels.length} path(s) from ~`,
+    body: `These are <b>deleted from your real home directory</b>, not moved aside. ` +
+          `A directory goes with everything inside it. The jail already deleted them, so ` +
+          `nothing staged comes back: once <code>~</code> loses the file, this page cannot ` +
+          `restore it. Only a backup or git can.`,
+    paths: dels,
+    okLabel: `delete ${dels.length} for good`
+  });
+  if (!yes) return;
+  post(dels, "del");
 });
 function schedulePoll() {
   clearTimeout(POLL_TIMER);
@@ -505,7 +706,29 @@ document.addEventListener("visibilitychange", () => {
 $("refresh").addEventListener("click", () => loadList({ force: true }));
 $("search").addEventListener("input", render);
 $("statusfilter").addEventListener("change", render);
-$("shownoise").addEventListener("change", render);
+$("noiseshow").addEventListener("click", () => {
+  ACTIVE_NOISE = new Set(); // no filter applied: every row shows
+  applyNoise();
+  render();
+});
+$("noisehide").addEventListener("click", () => {
+  ACTIVE_NOISE = new Set(ALL_NOISE_IDS); // every builtin + server filter
+  applyNoise();
+  render();
+});
+// Keep the dropdown usable: close it on outside click or Escape.
+document.addEventListener("click", ev => {
+  const d = $("noisemenu");
+  if (d.open && !d.contains(ev.target)) d.open = false;
+});
+document.addEventListener("keydown", ev => {
+  if (!$("modal").hidden) {
+    if (ev.key === "Escape") { ev.preventDefault(); modalDone(false); return; }
+    if (ev.key === "Enter") { ev.preventDefault(); modalDone(true); return; }
+    return; // the dialog owns the keyboard while it is open
+  }
+  if (ev.key === "Escape") $("noisemenu").open = false;
+});
 for (const th of document.querySelectorAll("thead th[data-col]")) {
   th.addEventListener("click", () => {
     const c = th.dataset.col;

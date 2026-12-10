@@ -126,6 +126,14 @@ link "$HOME/.config/systemd/user/eca-changes-web.service" "$REPO/systemd/eca-cha
 link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-monitoring.service" || true
 link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
 link "$HOME/.config/systemd/user/llmhub.service"       "$REPO/systemd/llmhub.service"       || true
+
+# RAPL: llmhub's user unit reads CPU package power from
+# /sys/class/powercap/intel-rapl:0/energy_uj, which is root-only by default.
+if [ ! -e /etc/udev/rules.d/60-powercap.rules ]; then
+	fail "/etc/udev/rules.d/60-powercap.rules missing — copy scripts/60-powercap.rules there (sudo) and run: sudo udevadm control --reload && sudo udevadm trigger -s powercap"
+else
+	info "udev rule: /etc/udev/rules.d/60-powercap.rules present"
+fi
 link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/eca-sandbox-overrides.json" || true
 
 # jai configuration. jai resolves $JAI_CONFIG_DIR (default ~/.jai) on the host,

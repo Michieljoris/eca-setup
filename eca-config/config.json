@@ -1,4 +1,7 @@
 {
+  "network": {
+    "caCertFile": "/home/mj/.mitmproxy/mitmproxy-ca-cert.pem"
+  },
   "providers": {
     "openrouter": {
       "api": "openai-chat",

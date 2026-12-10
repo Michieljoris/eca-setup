@@ -171,12 +171,29 @@ const TILES = [
   // speed has its own renderer (renderSpeedTile): decode headline, unit and
   // figure row built at tile-creation time.
   { key: "speed",  label: "Speed" },
-  { key: "gpu",    label: "GPU load",   fmt: v => v==null?"--":v+" %",                 sub: s => s.gpu_name||"GPU" },
   { key: "vram",   label: "VRAM",       fmt: s => s.vram_used_gb==null?"--":s.vram_used_gb+" / "+s.vram_total_gb+" GB", sub: () => "graphics memory" },
-  { key: "temp",   label: "GPU temp",   fmt: v => v==null?"--":v.toFixed(0)+" \u00b0C", sub: () => "", temp: true },
-  { key: "power",  label: "Power",      fmt: s => s.power_w==null?"--":s.power_w.toFixed(0)+" W", sub: s => s.power_cap_w?("of "+s.power_cap_w.toFixed(0)+" W limit"):"" },
-  { key: "cputemp", label: "CPU temp",  fmt: v => v==null?"--":v.toFixed(0)+" \u00b0C", sub: () => "" },
-  { key: "cpu",    label: "CPU",        fmt: v => v==null?"--":v.toFixed(0)+" %",      sub: s => s.cpu_threads?(s.cpu_threads+" threads"):"" },
+  { key: "temp",   label: "Temp",       temp: true,
+    fmt: s => {
+      const p = (l, v) => l + " " + (v==null?"--":v.toFixed(0)) + " \u00b0";
+      return [p("CPU", s.cpu_temp_c), p("GPU", s.temp_c), p("Sys", s.sys_temp_c)].join(" / ");
+    },
+    sub: () => "" },
+  { key: "power",  label: "Power",
+    fmt: s => {
+      const parts = [s.power_w, s.cpu_power_w].filter(v => v != null);
+      return parts.length ? parts.reduce((a,b)=>a+b,0).toFixed(0) + " W" : "--";
+    },
+    sub: s => {
+      const parts = [];
+      if (s.power_w != null) parts.push("GPU " + s.power_w.toFixed(0) + " W");
+      if (s.cpu_power_w != null) parts.push("CPU " + s.cpu_power_w.toFixed(0) + " W");
+      let txt = parts.join(" + ");
+      if (s.power_cap_w) txt += (txt ? "  " : "") + "of " + s.power_cap_w.toFixed(0) + " W limit";
+      return txt;
+    } },
+  { key: "load",   label: "Load",
+    fmt: s => "GPU " + (s.gpu_pct==null?"--":s.gpu_pct) + " % / CPU " + (s.cpu_pct==null?"--":s.cpu_pct.toFixed(0)) + " %",
+    sub: s => s.cpu_threads ? (s.cpu_threads + " threads") : "" },
   { key: "disk",   label: "Disk IO",    bars: true },
   { key: "net",    label: "Network",    bars: true },
   { key: "uptime", label: "Uptime / OS", nograph: true, fmt: s => s.uptime_s==null?"--":fmtUptime(s.uptime_s), sub: s => [s.os_pretty, s.os_nick?("nick: "+s.os_nick):null, s.kernel?("linux "+s.kernel):null, s.rocm?("rocm "+s.rocm):null].filter(Boolean).join("  ") || "" },
@@ -489,23 +506,20 @@ async function tick() {
       continue;
     }
     let cur;
-    if (t.key === "gpu") cur = s.gpu_pct;
-    else if (t.key === "vram") cur = s;
-    else if (t.key === "temp") cur = s.temp_c;
+    if (t.key === "vram") cur = s;
+    else if (t.key === "temp") cur = s;
     else if (t.key === "power") cur = s;
-    else if (t.key === "cputemp") cur = s.cpu_temp_c;
-    else if (t.key === "cpu") cur = s.cpu_pct;
+    else if (t.key === "load") cur = s;
     else if (t.key === "uptime") cur = s;
     else if (t.key === "diskfree") cur = s;
     ref.val.textContent = t.fmt(cur);
     ref.sub.textContent = t.sub(s);
     const histKey = {
-      gpu: "gpu_pct", vram: "vram_used_gb", temp: "temp_c",
-      power: "power_w", cputemp: "cpu_temp_c", cpu: "cpu_pct",
+      load: "gpu_pct", vram: "vram_used_gb", temp: "temp_c", power: "power_w",
     }[t.key];
     const hist = (d.hist || {})[histKey] || [];
     if (!t.nograph) {
-      sparkline(ref.cv, hist, t.temp || t.key === "cputemp" ? "#f2b04c" : "#3fe0a5");
+      sparkline(ref.cv, hist, t.temp ? "#f2b04c" : "#3fe0a5");
     }
   }
 

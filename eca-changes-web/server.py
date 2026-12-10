@@ -8,8 +8,14 @@ The server shells out to `eca-changes` (or ~/.local/bin/eca-changes):
     GET  /            -> index.html
     GET  /api/list    -> {changes_dir, rows:[{status,size,changed,path}]}
     GET  /api/diff?path=REL   -> {diff: "..."}  unified diff, real vs staged
-    POST /api/copy    -> {paths:[REL,...]}      copy staged files into $HOME
-                         (.wh.* whiteouts delete the real file instead)
+    POST /api/jail-to-host -> {paths:[REL,...], force_delete:bool}
+                             copy the staged files into $HOME; .wh.* whiteouts
+                             delete the real file instead (force_delete limits
+                             the run to whiteout apply)
+    POST /api/host-to-jail -> {paths:[REL,...]}
+                             copy the real $HOME files over the staged copies,
+                             dropping the .wh.* marker so the entry is no
+                             longer a deletion
 
 Run this OUTSIDE the jai jail (on the host), as the normal user.
 """
@@ -178,7 +184,42 @@ def apply_whiteout(staged, results, label):
         results.append({"path": label, "ok": False, "msg": str(e)})
 
 
-def handle_copy(payload):
+def rsync_or_copy(src, dst, delete=False):
+    """Copy src (a file, or a directory's contents) over dst.
+
+    Dir targets merge, never nest. delete=True mirrors src over dst (removing
+    dst entries absent from src) but protects .wh.* markers from deletion.
+    """
+    if shutil.which("rsync"):
+        # trailing slash on dir sources = copy contents (merge, not nest)
+        s = str(src) + "/" if src.is_dir() else str(src)
+        # -c: the jail copy and the real file often share size and mtime (both
+        # came from the same rsync -a), and the size+mtime quick check would
+        # call them identical and skip the transfer.
+        cmd = ["rsync", "-a", "-c", "--exclude=.wh.*"]
+        if delete:
+            cmd.append("--delete")
+        cmd += [s, str(dst)]
+        subprocess.run(cmd, check=True, capture_output=True, text=True)
+    else:
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns(".wh.*"))
+        else:
+            shutil.copy2(src, dst)
+
+
+def drop_whiteout(rel):
+    """Remove the staged .wh.<name> marker for rel, if any. Used by copy-down:
+    the file is back on the host side of the row, so the deletion is undone."""
+    wo = whiteout_path_for(rel)
+    if wo is not None and wo.is_file():
+        wo.unlink()
+        return wo
+    return None
+
+
+def handle_jail_to_host(payload):
     paths = payload.get("paths") or []
     results = []
     for rel in paths:
@@ -210,18 +251,54 @@ def handle_copy(payload):
             if not str(rp).startswith(str(HOME.resolve()) + os.sep):
                 raise RuntimeError("target escapes HOME")
             target_parent.mkdir(parents=True, exist_ok=True)
-            if shutil.which("rsync"):
-                # trailing slash on dir sources = copy contents (merge, not nest)
-                src = str(staged) + "/" if staged.is_dir() else str(staged)
-                subprocess.run(["rsync", "-a", "--exclude=.wh.*", src, str(HOME / rel)],
-                               check=True, capture_output=True, text=True)
-            else:
-                if staged.is_dir():
-                    shutil.copytree(staged, HOME / rel, dirs_exist_ok=True,
-                                    ignore=shutil.ignore_patterns(".wh.*"))
-                else:
-                    shutil.copy2(staged, HOME / rel)
+            rsync_or_copy(staged, HOME / rel)
             results.append({"path": rel, "ok": True, "msg": f"copied ~/{rel}"})
+        except Exception as e:  # noqa: BLE001
+            results.append({"path": rel, "ok": False, "msg": str(e)})
+    ok = all(r["ok"] for r in results) and results
+    return (200 if ok else 500), {"results": results}
+
+
+def handle_host_to_jail(payload):
+    """host -> jail: write the real home files over the staged overlay copies.
+
+    Discards jail-side edits to the selected paths; for DEL rows it also drops
+    the .wh.* marker, restoring the file inside the jail.
+    """
+    paths = payload.get("paths") or []
+    results = []
+    home_res = HOME.resolve()
+    changes_res = CHANGES_DIR.resolve()
+    for rel in paths:
+        rel = safe_rel(rel)
+        if not rel:
+            results.append({"path": rel, "ok": False, "msg": "invalid path"})
+            continue
+        source = HOME / rel
+        try:
+            rp = source.resolve()
+            if not str(rp).startswith(str(home_res) + os.sep):
+                raise RuntimeError("source escapes HOME")
+        except OSError as e:
+            results.append({"path": rel, "ok": False, "msg": str(e)})
+            continue
+        if not source.exists() and not source.is_symlink():
+            results.append({"path": rel, "ok": False, "msg": "absent from home"})
+            continue
+        target = CHANGES_DIR / rel
+        try:
+            tp = target.resolve()
+            if tp != changes_res and not str(tp).startswith(str(changes_res) + os.sep):
+                raise RuntimeError("target escapes changes dir")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # dirs mirror the host (host is the source of truth); .wh.* markers
+            # inside are excluded, so they survive and keep nested deletions
+            rsync_or_copy(source, target, delete=source.is_dir())
+            msg = f"copied ~/{rel} into the jail"
+            wo = drop_whiteout(rel)
+            if wo is not None:
+                msg += f" (dropped whiteout {wo.name})"
+            results.append({"path": rel, "ok": True, "msg": msg})
         except Exception as e:  # noqa: BLE001
             results.append({"path": rel, "ok": False, "msg": str(e)})
     ok = all(r["ok"] for r in results) and results
@@ -267,8 +344,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or 0)
             payload = json.loads(self.rfile.read(length) or b"{}")
-            if url.path == "/api/copy":
-                code, body = handle_copy(payload)
+            if url.path == "/api/jail-to-host":
+                code, body = handle_jail_to_host(payload)
+                self._send(code, body)
+            elif url.path == "/api/host-to-jail":
+                code, body = handle_host_to_jail(payload)
                 self._send(code, body)
             else:
                 self._send(404, {"error": "not found"})

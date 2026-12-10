@@ -61,7 +61,16 @@
    power) plus a 120-byte binary `gpu_metrics` file parsed with struct at
    fixed offsets (see `read_gpu_metrics_bin`). Offsets follow
    `rsmi_gpu_metrics_t` v1; the PCIe bandwidth fields are unpopulated on
-   ROCm 10 — the PCIe tile was replaced by CPU temp because of this.
+   ROCm 10 — the PCIe tile was dropped because of this. System temp comes
+   from acpitz (Nuvoton NCT as fallback); CPU power comes from Intel RAPL
+   `energy_uj` deltas (`find_rapl_package`, wrap handled via
+   `max_energy_range_uj`; the kernel exposes it 0400 root-only, so
+   `scripts/60-powercap.rules` must be installed to `/etc/udev/rules.d` and
+   triggered once — without it `cpu_power_w` stays None and the Power tile
+   degrades to GPU-only). Dashboard-wise, CPU temp and system temp share
+   the GPU temp tile (`Temp`), CPU power is added to the GPU power tile
+   (`Power`, headline = total), and the GPU/CPU load tiles were merged into
+   one `Load` tile.
 2. tok/s in the table is output/total-duration (end-to-end). DECODE is
    (output-1)/(last-first token); PREFILL is prompt/TTFT and is only
    meaningful on multi-K prompts.

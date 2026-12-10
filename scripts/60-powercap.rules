@@ -1,0 +1,6 @@
+# 60-powercap.rules — make Intel RAPL energy counters readable by the
+# desktop user. llmhub (a user unit) samples CPU package power from
+# intel-rapl:0/energy_uj, which the kernel exposes 0400 root-only; without
+# this rule the CPU power figure in the Power tile stays "--".
+# Apply after installing: sudo udevadm control --reload && sudo udevadm trigger -s powercap
+SUBSYSTEM=="powercap", ACTION=="add|bind|change", RUN+="/bin/sh -c 'chmod a+r %p/energy_uj'"

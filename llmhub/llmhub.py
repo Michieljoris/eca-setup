@@ -121,6 +121,34 @@ def find_cpu_hwmon():
     return None
 
 
+def find_sys_hwmon():
+    """Locate a system/chassis temperature sensor (acpitz, else Nuvoton NCT)."""
+    try:
+        fallback = None
+        for h in sorted(os.listdir("/sys/class/hwmon")):
+            name = read_first_line(f"/sys/class/hwmon/{h}/name")
+            if name == "acpitz":
+                return f"/sys/class/hwmon/{h}"
+            if fallback is None and name and name.startswith(("nct6",)):
+                fallback = f"/sys/class/hwmon/{h}"
+        return fallback
+    except OSError:
+        return None
+
+
+def find_rapl_package():
+    """Locate the RAPL CPU package powercap directory (intel-rapl:N)."""
+    try:
+        for d in sorted(os.listdir("/sys/class/powercap")):
+            if d.startswith("intel-rapl:"):
+                rest = d[len("intel-rapl:"):]
+                if rest and ":" not in rest:  # package, not core/dram subdomain
+                    return f"/sys/class/powercap/{d}"
+    except OSError:
+        pass
+    return None
+
+
 def read_gpu_metrics_bin(dev):
     """Parse gpu_metrics (struct rsmi_gpu_metrics_t prefix, base offset 4).
 
@@ -193,6 +221,8 @@ class Sampler:
         self.dev = find_gpu_card(cfg["gpu_card"])
         self.hwmon = find_hwmon(self.dev) if self.dev else None
         self.cpu_hwmon = find_cpu_hwmon()
+        self.sys_hwmon = find_sys_hwmon()
+        self.rapl_pkg = find_rapl_package()
         self.gpu_name = None
         if self.dev:
             u = read_first_line(f"{self.dev}/unique_id")
@@ -202,6 +232,7 @@ class Sampler:
         self.lock = asyncio.Lock()  # replaced in main; placeholder
         self.state = {}
         self._prev_cpu = None
+        self._prev_rapl = None
         self._prev_disk = None
         self._prev_net = None
         self._prev_gpu_bin = None
@@ -236,6 +267,27 @@ class Sampler:
             return os.cpu_count()
         except OSError:
             return None
+
+    def cpu_power_w(self):
+        """CPU package power (W) from RAPL energy_uj delta; wraps at
+        max_energy_range_uj. First sample returns None (baseline only)."""
+        if not self.rapl_pkg:
+            return None
+        e = read_first_line(f"{self.rapl_pkg}/energy_uj")
+        rng = read_first_line(f"{self.rapl_pkg}/max_energy_range_uj")
+        if not (e and e.isdigit()):
+            return None
+        e = int(e)
+        rng = int(rng) if rng and rng.isdigit() else 0
+        if self._prev_rapl is None:
+            self._prev_rapl = (e, rng)
+            return None
+        pe, prng = self._prev_rapl
+        de = e - pe
+        if de < 0 and (rng or prng):
+            de += rng or prng
+        self._prev_rapl = (e, rng)
+        return round(max(0, de) / 1e6, 1)  # delta uJ per second of sampling
 
     def disk_mbs(self):
         """Sum read/write deltas of real disks (nvme/sd/vd), MB/s."""
@@ -404,6 +456,11 @@ class Sampler:
             v = read_first_line(f"{self.cpu_hwmon}/temp1_input")
             if v and v.isdigit():
                 s["cpu_temp_c"] = round(int(v) / 1000.0, 1)
+        if self.sys_hwmon:
+            v = read_first_line(f"{self.sys_hwmon}/temp1_input")
+            if v and v.isdigit():
+                s["sys_temp_c"] = round(int(v) / 1000.0, 1)
+        s["cpu_power_w"] = self.cpu_power_w()
         r, w = self.disk_mbs()
         s["disk_read_mbs"] = round(r, 1) if r is not None else None
         s["disk_write_mbs"] = round(w, 1) if w is not None else None

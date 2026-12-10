@@ -41,12 +41,23 @@ def server_connect(data):
 def requestheaders(flow: http.HTTPFlow):
     if _is_probe(flow):
         return
-    # Metadata only: never log request bodies, headers, or query strings.
-    path = flow.request.path.split("?", 1)[0]
+    # Metadata only: never log request bodies, headers. The query string IS
+    # logged (full flow.request.path); it may carry ids or short tokens.
+    path = flow.request.path
     # OpenAI-style completions calls are not interesting to log; host and
     # port may change, but the path suffix is the stable marker.
-    if path.endswith("/v1/chat/completions"):
+    if path.split("?", 1)[0].endswith("/v1/chat/completions"):
         return
     _write(src="http", host=flow.request.host,
            port=flow.request.port, pretty=flow.request.pretty_host,
            method=flow.request.method, path=path)
+
+
+def response(flow: http.HTTPFlow):
+    if _is_probe(flow):
+        return
+    # Status code only, for incident triage: no sizes, no bodies.
+    _write(src="response", host=flow.request.host,
+           port=flow.request.port, pretty=flow.request.pretty_host,
+           method=flow.request.method, path=flow.request.path,
+           status=flow.response.status_code)

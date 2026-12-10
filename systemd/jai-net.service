@@ -6,7 +6,7 @@ PartOf=graphical-session.target
 [Service]
 ExecStart=%h/.local/bin/mitmdump \
   --listen-host 127.0.0.1 --listen-port 3128 \
-  --set ignore_hosts=.* --set show_ignored_hosts=true --set flow_detail=2 \
+  --set flow_detail=0 \
   -s %h/.config/jai-net/log.py
 Restart=on-failure
 
