@@ -87,6 +87,20 @@ if ! grep -Fq '"-Duser.home=$HOME"' "$REPO/bin/eca-jailed" || ! grep -Fq '"-Duse
 	echo "check: eca-jailed does not preserve native ECA user.home and user.name" >&2
 	exit 1
 fi
+for pattern in 'def http_connected' 'def http_connect_error' 'def tcp_message' 'def tcp_end' 'def tcp_error'; do
+	if ! grep -Fq "$pattern" "$REPO/bin/jai-net-log.py"; then
+		echo "check: jai-net-log.py is missing $pattern" >&2
+		exit 1
+	fi
+done
+if ! grep -Fq '"exclude_src": ["server"]' "$REPO/bin/audit-view"; then
+	echo "check: audit-view must show response and tunnel records by default" >&2
+	exit 1
+fi
+if ! grep -Fq 'counter log prefix \"eca-netns-deny' "$REPO/jai/eca-netns.sh"; then
+	echo "check: eca-netns.sh is missing denial logging" >&2
+	exit 1
+fi
 echo "  ok"
 
 echo "==> python scripts compile"

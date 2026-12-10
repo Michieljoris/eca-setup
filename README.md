@@ -24,6 +24,15 @@ external network route and can make outbound TCP connections only to the host
 IPv6, UDP, and ICMP is denied. This is independent of the `eca-msb` network
 policy.
 
+The proxy addon records HTTP response statuses, CONNECT outcomes, and bounded
+SSH or native-Git protocol metadata without storing protocol payloads.
+`audit-view` shows response and tunnel records by default. Denied IP output is
+counted and logged with the `eca-netns-deny` prefix in the host kernel journal;
+inspect it on the host with `journalctl -k -g 'eca-netns-deny'`. Kernel logging
+is rate-limited to 10 messages per second with a 20-packet burst, while the
+final `nft` drop counter counts every denied packet. Denials do not appear in
+`audit-view`, and reading the kernel buffer inside the jail is not permitted.
+
 `bin/eca-jailed` passes native `-Duser.home` and `-Duser.name` properties
 explicitly because the namespace UID would otherwise make ECA use `/root` for
 its database and configuration. The wrapper requires `/usr/bin/pasta` and

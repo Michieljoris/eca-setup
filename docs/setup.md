@@ -29,16 +29,18 @@ repo, so this file describes what is actually running.
   the watch/audit viewers), `jai-watch` (overlay-write desktop notifications),
   `jai-watch-view` (watch-log page on 127.0.0.1:8737), `audit-view` (proxy
   audit page on 127.0.0.1:8741), `jai-net-log.py` (the mitmproxy addon that
-  writes the audit log).
+  writes the audit log, including HTTP response statuses, CONNECT outcomes, and
+  bounded SSH or native-Git protocol metadata without protocol payloads).
+  `audit-view` shows response and tunnel records by default.
 - `systemd/` — the three bridge units (`kagi`, `kiwix`, `distill`), each
   bridging a stdio MCP server to streamable HTTP on 127.0.0.1:5555/5556/5557,
   plus `eca-changes-web` (jail overlay review UI on 127.0.0.1:8642, serving
   `eca-changes-web/` from this repo), `jai-monitoring` (the jai watch stack),
-  `jai-net` (the mitmdump proxy on 127.0.0.1:3128; `mitmdump` writes its flow
-  detail to stdout, so the flows land in the user journal via
-  `journalctl --user -u jai-net -f`, and there is no mitmweb UI on 8081; the
-  mitmproxy binary itself is a prerequisite, never tracked), and `llmhub` (the
-  local-LLM proxy).
+  `jai-net` (the mitmdump proxy on 127.0.0.1:3128; `flow_detail=0` disables
+  mitmdump's normal per-flow journal output, while the addon writes structured
+  metadata to `/home/mj/jai-net/audit.jsonl`; there is no mitmweb UI on 8081,
+  and the mitmproxy binary itself is a prerequisite, never tracked), and
+  `llmhub` (the local-LLM proxy).
 - `jai/` — the jai configuration for the `eca` jail, symlinked into
   `~/.jai/`: `eca.conf` (the `dir`/`setenv` directives the jail runs with; it
   starts with `conf .defaults` because a `<name>.conf` replaces `default.conf`
@@ -46,8 +48,11 @@ repo, so this file describes what is actually running.
   lost), `eca-netns.sh` (defines `eca_netns()`, which `eca.conf`'s `script`
   line loads and its `command` hook invokes to wrap only the ECA command in a
   `pasta --splice-only` namespace with a default-drop `nft` egress chain that
-  allows only the jai-net proxy on 127.0.0.1:3128), `eca.jail` (`mode casual`,
-  `nocwd`; read after the `.conf`), and
+  allows only the jai-net proxy on 127.0.0.1:3128). Denied output is counted and
+  rate-limited into the host kernel journal with the `eca-netns-deny` prefix;
+  inspect it on the host with `journalctl -k -g 'eca-netns-deny'`. These records
+  are packet metadata, not payloads, and do not appear in `audit-view`.
+  `eca.jail` (`mode casual`, `nocwd`; read after the `.conf`), and
   `.jairc` (shell functions sourced into every jail by `.defaults`). jai reads
   all of them on the host, because a casual jail masks `~/.jai` with a private
   root-owned tmpfs. `bin/eca-jailed` passes `--conf` explicitly: jai derives the

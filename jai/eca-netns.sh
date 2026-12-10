@@ -24,6 +24,12 @@ eca_netns() {
 				ct state established,related accept
 			/usr/sbin/nft add rule inet eca_egress output \
 				oif lo ip daddr 127.0.0.1 tcp dport 3128 accept
+			# Log packet metadata, not payloads. Rate-limit journal noise, but
+			# count and drop every denied packet with the final rule.
+			/usr/sbin/nft add rule inet eca_egress output \
+				limit rate 10/second burst 20 packets \
+				counter log prefix \"eca-netns-deny \" level info
+			/usr/sbin/nft add rule inet eca_egress output counter drop
 			exec "$@"
 		' eca-netns "$@"
 }

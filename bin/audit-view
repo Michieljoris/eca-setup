@@ -41,9 +41,9 @@ CONFIG_PATH = Path(os.environ.get(
 
 DEFAULT_CONFIG = {
     "path_suffixes": ["/v1/chat/completions"],
-    # response records mirror every http record with just the status code;
-    # kept in the log file but hidden here so the page stays scannable.
-    "exclude_src": ["server", "response"],
+    # Server records are noisy upstream details. Response and tunnel records
+    # remain visible because they carry status, protocol, and outcome evidence.
+    "exclude_src": ["server"],
     # PROBE_HOST in jai-net-log.py: the proxy answers it locally, so the
     # dashboard's 15 s health poll should not reach the log at all. Listed here
     # as well, because records written before that short-circuit exist, and
@@ -74,10 +74,9 @@ def load_config():
 
 
 def host_of(rec):
-    src = rec.get("src")
-    if src == "connect" or src == "http":
+    if "host" in rec or "pretty" in rec:
         return (rec.get("pretty") or rec.get("host") or "").lower()
-    if src == "server":
+    if rec.get("src") == "server":
         addr = rec.get("addr") or ""
         m = re.match(r"\('([^']*)',\s*(\d+)\)", addr)
         if m:
@@ -86,13 +85,12 @@ def host_of(rec):
 
 
 def port_of(rec):
-    src = rec.get("src")
-    if src == "connect" or src == "http":
+    if "port" in rec:
         try:
             return int(rec.get("port"))
         except Exception:
             return None
-    if src == "server":
+    if rec.get("src") == "server":
         addr = rec.get("addr") or ""
         m = re.match(r"\('([^']*)',\s*(\d+)\)", addr)
         if m:
@@ -117,9 +115,9 @@ def passes_filter(rec, cfg):
         else:
             if host == p:
                 return False
-    # path suffix filter for http records
-    if src == "http":
-        path = (rec.get("path") or "").lower()
+    # Apply path noise filters before the query string to requests and responses.
+    if src in ("http", "response"):
+        path = (rec.get("path") or "").split("?", 1)[0].lower()
         for suffix in cfg["path_suffixes"]:
             if suffix and path.endswith(str(suffix).lower()):
                 return False
@@ -188,7 +186,10 @@ tbody tr:nth-child(odd) { background: rgba(255,255,255,.02); }
 .time { color: #7c8aa5; }
 .kind { display: inline-block; min-width: 58px; text-align: center; border-radius: 4px; padding: 1px 6px; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
 .kind.http { background: #163f3a; color: #4fd0a5; border: 1px solid #1f5c50; }
-.kind.connect { background: #3a2e14; color: #f2b14e; border: 1px solid #54401c; }
+.kind.connect, .kind.connect_result { background: #3a2e14; color: #f2b14e; border: 1px solid #54401c; }
+.kind.response { background: #19372a; color: #8fe0ad; border: 1px solid #28573d; }
+.kind.tunnel, .kind.tunnel_end { background: #392447; color: #d5a6f2; border: 1px solid #58366d; }
+.kind.connect_error, .kind.tunnel_error { background: #492326; color: #f29a9a; border: 1px solid #6b3338; }
 .kind.server { background: #232b45; color: #8fa7e8; border: 1px solid #2c3760; }
 .host { color: #e8e4da; }
 .port { color: #7c8aa5; }
@@ -207,7 +208,9 @@ tbody tr:nth-child(odd) { background: rgba(255,255,255,.02); }
     <div class="pills" role="group" aria-label="record type">
       <button data-src="all" aria-pressed="true">ALL</button>
       <button data-src="http" aria-pressed="false">http</button>
+      <button data-src="response" aria-pressed="false">response</button>
       <button data-src="connect" aria-pressed="false">connect</button>
+      <button data-src="tunnel" aria-pressed="false">tunnel</button>
       <button data-src="server" aria-pressed="false">server</button>
     </div>
     <select id="poll" aria-label="refresh interval">
@@ -255,7 +258,13 @@ function fmtTime(ts, tmp) {
 
 function detail(e) {
   if (e.src === 'http') return e.path || '-';
-  if (e.src === 'connect') return 'CONNECT';
+  if (e.src === 'response') return (e.path || '-') + ' [status ' + (e.status ?? '-') + ']';
+  if (e.src === 'connect') return 'CONNECT attempt';
+  if (e.src === 'connect_result' || e.src === 'connect_error') return 'CONNECT status ' + (e.status ?? '-');
+  if (e.src === 'tunnel') return (e.protocol || 'unknown') + (e.operation ? ' ' + e.operation : '') + ' via CONNECT (' + (e.evidence || 'observed') + ')';
+  if (e.src === 'tunnel_end' || e.src === 'tunnel_error') {
+    return (e.protocol || 'unknown') + ' ' + (e.src === 'tunnel_error' ? 'error' : 'end') + '; client ' + (e.client_bytes || 0) + ' B; server ' + (e.server_bytes || 0) + ' B' + (e.error ? '; ' + e.error : '');
+  }
   if (e.src === 'server') return e.sni ? 'sni: ' + e.sni : '-';
   return '-';
 }
@@ -264,8 +273,13 @@ function render() {
   const q = $filter.value.trim().toLowerCase();
   let shown = 0;
   const rows = events.slice().reverse().filter(e => {
-    const matchSrc = status === 'all' || e.src === status;
-    const matchQ = !q || (e.host + ' ' + e.port + ' ' + e.method + ' ' + e.path + ' ' + (e.sni || '') + ' ' + fmtTime(e.ts)).toLowerCase().includes(q);
+    const groups = {
+      connect: ['connect', 'connect_result', 'connect_error'],
+      tunnel: ['tunnel', 'tunnel_end', 'tunnel_error'],
+    };
+    const matchSrc = status === 'all' || e.src === status || (groups[status] || []).includes(e.src);
+    const fields = [e.host, e.port, e.method, e.path, e.sni, e.protocol, e.operation, e.status, e.evidence, e.error, e.src, fmtTime(e.ts)];
+    const matchQ = !q || fields.filter(v => v !== null && v !== undefined).join(' ').toLowerCase().includes(q);
     return matchSrc && matchQ;
   });
   $rows.replaceChildren();
