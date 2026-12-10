@@ -64,6 +64,14 @@ else
 	fail "jai not found in PATH — eca-jailed needs it to run the ECA server"
 fi
 
+for tool in pasta nft; do
+	if command -v "$tool" >/dev/null 2>&1; then
+		info "$tool: $(command -v "$tool")"
+	else
+		fail "$tool not found in PATH — eca-jailed network isolation needs it"
+	fi
+done
+
 if [ -x "$HOME/.local/bin/mitmdump" ]; then
 	info "mitmdump: present (jai-net proxy)"
 else
@@ -146,6 +154,7 @@ link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/ec
 link "$HOME/.jai/eca.conf"                                     "$REPO/jai/eca.conf"       || true
 link "$HOME/.jai/eca.jail"                                     "$REPO/jai/eca.jail"       || true
 link "$HOME/.jai/.jairc"                                       "$REPO/jai/.jairc"         || true
+link "$HOME/.jai/eca-netns.sh"                                 "$REPO/jai/eca-netns.sh"   || true
 
 # The clojure image context is built by scripts/build-image.sh from the repo;
 # the only repo-adjacent input it needs is the focus project's deps.edn.

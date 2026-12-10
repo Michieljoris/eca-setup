@@ -39,6 +39,9 @@ export LC_ALL=C
 
 ECA="${ECA_SERVER_BIN:-$HOME/.eca-desktop/eca}"
 JAI="${JAI_BIN:-$(command -v jai || echo "$HOME/bin/jai")}"
+# pasta maps the jailed command to namespace root, which makes native ECA
+# default to /root for its database. JAVA_TOOL_OPTIONS is ignored by the binary.
+ECA_HOST_USER="${USER:-${LOGNAME:-$(id -un)}}"
 
 # ---- 1. Gate: only "server" is jailed ------------------------------------------
 # The desktop always spawns `<path> server`. With no args, assume server.
@@ -99,7 +102,8 @@ JAI_CONF="${JAI_CONFIG_DIR:-$HOME/.jai}/eca.conf"
 {
 	printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"
 	cat
-} | "$JAI" -j eca --conf="$JAI_CONF" "$ECA" "$@" &
+} | "$JAI" -j eca --conf="$JAI_CONF" \
+	"$ECA" "-Duser.home=$HOME" "-Duser.name=$ECA_HOST_USER" "$@" &
 jail=$!
 trap 'kill -TERM "$jail" 2>/dev/null' TERM INT HUP
 wait "$jail"

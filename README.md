@@ -15,6 +15,24 @@ Two commands matter:
 
 Layout, the image build, and the rest: [`docs/setup.md`](docs/setup.md).
 
+## ECA-jailed network isolation
+
+`jai/eca.conf` loads `jai/eca-netns.sh`, which wraps only the ECA command in
+`pasta --splice-only` and an inside-namespace `nft` firewall. The jail has no
+external network route and can make outbound TCP connections only to the host
+`jai-net` proxy at `127.0.0.1:3128`. Direct access to other host-loopback ports,
+IPv6, UDP, and ICMP is denied. This is independent of the `eca-msb` network
+policy.
+
+`bin/eca-jailed` passes native `-Duser.home` and `-Duser.name` properties
+explicitly because the namespace UID would otherwise make ECA use `/root` for
+its database and configuration. The wrapper requires `/usr/bin/pasta` and
+`/usr/sbin/nft`. After installing the repository links, restart the ECA desktop
+server and validate external provider access, local providers, MCP servers, and
+direct-bypass failures from the host. The `jai-net` proxy still needs its own
+destination policy; this wrapper makes the proxy unavoidable rather than making
+every destination safe.
+
 ## Host-side cert trust (one-time)
 
 The jailed ECA reaches the network through the `jai-net` mitmdump proxy

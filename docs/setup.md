@@ -20,8 +20,10 @@ repo, so this file describes what is actually running.
   session runs through the jail wrapper.
 - `bin/` — the host-side scripts: `eca-msb` (the launcher the editor calls),
   `eca-jailed` (jail wrapper the desktop spawns as its server; it nulls
-  `params.processId` in the first `initialize` frame, then execs the real
-  binary under `jai -j eca`), `kagi-mcp-bridge` (host-side kagi shim),
+  `params.processId` in the first `initialize` frame, passes native
+  `-Duser.home` and `-Duser.name` properties so namespace root cannot redirect
+  ECA state to `/root`, then execs the real binary under `jai -j eca`),
+  `kagi-mcp-bridge` (host-side kagi shim),
   `eca-repl` (guest dev JVM), `eca-flowstorm` (host debug UI), `eca-reveal`
   (host Reveal GUI), and the jai stack: `jai-monitoring-start` (supervisor for
   the watch/audit viewers), `jai-watch` (overlay-write desktop notifications),
@@ -41,9 +43,13 @@ repo, so this file describes what is actually running.
   `~/.jai/`: `eca.conf` (the `dir`/`setenv` directives the jail runs with; it
   starts with `conf .defaults` because a `<name>.conf` replaces `default.conf`
   entirely, so without that line the mask list and the unsetenv filters are
-  lost), `eca.jail` (`mode casual`, `nocwd`; read after the `.conf`), and
+  lost), `eca-netns.sh` (defines `eca_netns()`, which `eca.conf`'s `script`
+  line loads and its `command` hook invokes to wrap only the ECA command in a
+  `pasta --splice-only` namespace with a default-drop `nft` egress chain that
+  allows only the jai-net proxy on 127.0.0.1:3128), `eca.jail` (`mode casual`,
+  `nocwd`; read after the `.conf`), and
   `.jairc` (shell functions sourced into every jail by `.defaults`). jai reads
-  all three on the host, because a casual jail masks `~/.jai` with a private
+  all of them on the host, because a casual jail masks `~/.jai` with a private
   root-owned tmpfs. `bin/eca-jailed` passes `--conf` explicitly: jai derives the
   config file name from the `cmd` argument, not from `-j`, and the ECA binary is
   an absolute path, so `-j eca` alone would fall back to `default.conf` and
@@ -96,6 +102,7 @@ Run `./scripts/install.sh --check` first. It reports what is missing (msb, npx,
 the secrets file, the mitmdump binary, which links) and changes nothing.
 
 Provide the prerequisites by hand: msb, a node/npx, jai, mitmproxy (for `mitmdump`),
+pasta and nft (for the ECA-jailed network isolation),
 `~/.config/eca-secrets.env` (chmod 600, created by the operator, never by the
 installer), and the `eca-clojure:latest` image or an `ECA_MSB_IMAGE`.
 

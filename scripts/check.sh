@@ -79,9 +79,14 @@ echo "==> wrapper scripts syntax"
 for f in "$REPO/bin/eca-msb" "$REPO/bin/eca-jailed" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
 	bash -n "$f"
 done
+bash -n "$REPO/jai/eca-netns.sh"
 for f in "$REPO"/scripts/*.sh; do
 	bash -n "$f"
 done
+if ! grep -Fq '"-Duser.home=$HOME"' "$REPO/bin/eca-jailed" || ! grep -Fq '"-Duser.name=$ECA_HOST_USER"' "$REPO/bin/eca-jailed"; then
+	echo "check: eca-jailed does not preserve native ECA user.home and user.name" >&2
+	exit 1
+fi
 echo "  ok"
 
 echo "==> python scripts compile"
@@ -157,12 +162,21 @@ else
 $HOME/.jai/eca.conf|$REPO/jai/eca.conf
 $HOME/.jai/eca.jail|$REPO/jai/eca.jail
 $HOME/.jai/.jairc|$REPO/jai/.jairc
+$HOME/.jai/eca-netns.sh|$REPO/jai/eca-netns.sh
 EOF
 	# eca.conf replaces default.conf, so it MUST re-include the shipped
 	# defaults; without that line the mask list and the *_TOKEN / *_KEY
 	# unsetenv filters are silently dropped for the eca jail.
 	if ! grep -Eq '^conf[[:space:]]+\.defaults' "$REPO/jai/eca.conf"; then
 		echo "check: jai/eca.conf does not re-include .defaults" >&2
+		exit 1
+	fi
+	if ! grep -Eq '^script[[:space:]]+eca-netns\.sh[[:space:]]*$' "$REPO/jai/eca.conf"; then
+		echo "check: jai/eca.conf does not load eca-netns.sh" >&2
+		exit 1
+	fi
+	if ! grep -Eq '^command[[:space:]].*eca_netns[[:space:]]' "$REPO/jai/eca.conf"; then
+		echo "check: jai/eca.conf does not use the eca_netns command hook" >&2
 		exit 1
 	fi
 	echo "  ok"

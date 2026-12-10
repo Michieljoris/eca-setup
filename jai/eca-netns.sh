@@ -1,0 +1,29 @@
+# ECA network isolation for the jai command hook.
+#
+# jai starts first on the host. This function then puts only the ECA command in
+# a user and network namespace. splice-only provides host-loopback forwarding
+# without an external interface; nft restricts that forwarding to jai-net.
+# Keep pasta's default guest-to-init TCP forwarding: the proxy path uses it.
+
+eca_netns() {
+	local uid_gid
+	uid_gid="$(/usr/bin/id -u):$(/usr/bin/id -g)"
+	exec /usr/bin/pasta \
+		-4 \
+		--splice-only \
+		--no-udp \
+		--no-icmp \
+		--runas "$uid_gid" \
+		-- \
+		/bin/bash -c '
+			set -e
+			/usr/sbin/nft add table inet eca_egress
+			/usr/sbin/nft add chain inet eca_egress output \
+				"{ type filter hook output priority 0; policy drop; }"
+			/usr/sbin/nft add rule inet eca_egress output \
+				ct state established,related accept
+			/usr/sbin/nft add rule inet eca_egress output \
+				oif lo ip daddr 127.0.0.1 tcp dport 3128 accept
+			exec "$@"
+		' eca-netns "$@"
+}
