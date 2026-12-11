@@ -98,10 +98,8 @@
   .btn:hover { border-color: var(--accent); color: var(--accent); }
   td.path { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 12.5px; word-break: break-all; }
   td.size, td.changed { color: var(--dim); font-size: 12px; white-space: nowrap; }
-  /* size + changed columns are the diff hot zone; check/status/path select */
-  td.showdiff { cursor: zoom-in; }
-  td.showdiff:hover { color: var(--accent); background: #26303f; }
-  td.pick { cursor: pointer; }
+  /* any cell click selects and shows the diff */
+  tr { cursor: pointer; }
   .badge {
     display: inline-block; min-width: 52px; text-align: center;
     border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 700;
@@ -217,15 +215,15 @@
         <th style="width:34px"></th>
         <th data-col="status" style="width:70px">status <span class="arr"></span></th>
         <th data-col="path">path <span class="arr"></span></th>
-        <th data-col="size" style="width:110px" title="click a size or changed cell to show that file's diff">size <span class="arr"></span></th>
-        <th data-col="changed" style="width:120px" title="click a size or changed cell to show that file's diff">changed <span class="arr"></span></th>
+        <th data-col="size" style="width:110px" title="click any cell to select the file and show its diff">size <span class="arr"></span></th>
+        <th data-col="changed" style="width:120px" title="click any cell to select the file and show its diff">changed <span class="arr"></span></th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="spinner" id="loading">loading&hellip;</div>
   </div>
-  <div id="diffpane"><div class="placeholder">Select a file with its checkbox, status or path; click its
-    size or changed cell to see the diff (real file vs staged overlay copy).</div></div>
+  <div id="diffpane"><div class="placeholder">Click a file row to select it and see the diff
+    (real file vs staged overlay copy). Checkbox-only clicks just toggle selection.</div></div>
 </main>
 <div id="toast"></div>
 <div id="modal" hidden>
@@ -475,18 +473,17 @@ function render() {
       `<td class="check"><input type="checkbox" tabindex="-1" ${SEL.has(r.path) ? "checked" : ""}></td>` +
       `<td class="pick"><span class="badge ${r.status}">${r.status}</span></td>` +
       `<td class="path pick">${esc(r.path)}${isDel ? " <span style='color:var(--dim)'>(will be deleted)</span>" : ""}</td>` +
-      `<td class="size showdiff" title="show diff (real file vs staged copy)">${esc(r.size)}</td>` +
-      `<td class="changed showdiff" title="show diff (real file vs staged copy)">${esc(r.changed)}</td>`;
-    // Checkbox cell, status badge and path select the file; the size and
-    // changed columns show its diff. One listener dispatches on the cell class
-    // so there is exactly one action per click.
+      `<td class="size" title="click to select and show diff">${esc(r.size)}</td>` +
+      `<td class="changed" title="click to select and show diff">${esc(r.changed)}</td>`;
+    // Any cell click toggles selection and shows the file's diff; checkbox
+    // clicks only toggle selection (the row handler would double-toggle).
     tr.addEventListener("click", ev => {
-      if (ev.target.closest(".showdiff")) { loadDiff(r.path, isDel); return; }
       const on = !SEL.has(r.path);
       if (on) SEL.add(r.path); else SEL.delete(r.path);
       tr.querySelector("input").checked = on;
       tr.className = on ? "selected" : "";
       updateButtons();
+      if (!ev.target.closest(".check")) loadDiff(r.path, isDel);
     });
     tb.appendChild(tr);
   }

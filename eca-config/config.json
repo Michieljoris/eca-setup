@@ -7,8 +7,42 @@
       "api": "openai-chat",
       "url": "https://openrouter.ai/api/v1",
       "key": "${cmd:if test -r /home/mj/.config/eca-secrets.env; then . /home/mj/.config/eca-secrets.env && printf %s \"$OPENROUTER_API_KEY\"; fi}",
+      "fetchModels": false,
       "models": {
-        "qwen/qwen4-max": { "imageInput": true }
+        "tencent/hy4-flash": {
+          "imageInput": true,
+          "limit": {
+            "context": 524288
+          },
+          "extraPayload": {
+            "provider": {
+              "sort": {
+                "by": "price",
+                "partition": "none"
+              },
+              "preferred_min_throughput": {
+                "p90": 50
+              }
+            }
+          }
+        },
+        "deepseek/deepseek-v4.1-flash-1017": {
+          "imageInput": true,
+          "limit": {
+            "context": 1048576
+          },
+          "extraPayload": {
+            "provider": {
+              "sort": {
+                "by": "price",
+                "partition": "none"
+              },
+              "preferred_min_throughput": {
+                "p90": 50
+              }
+            }
+          }
+        }
       }
     },
     "strata": {
@@ -16,7 +50,10 @@
       "url": "http://127.0.0.1:8080/v1",
       "fetchModels": true,
       "models": {
-        "qwen4-35b-a3b-balanced": {"context": 256000, "imageInput": true }
+        "qwen4-35b-a3b-balanced": {
+          "context": 256000,
+          "imageInput": true
+        }
       }
     },
     "paiton": {
@@ -29,16 +66,40 @@
       "models": {
         "inkling-2-mini": {
           "imageInput": true,
-          "limit": { "context": 1048576, "output": 65536 }
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          }
         },
         "qwen4": {
           "imageInput": true,
-          "limit": {"context": 262144},
+          "limit": {
+            "context": 262144
+          },
           "variants": {
-            "off":   { "chat_template_kwargs": {"enable_thinking": false} },
-            "low":   { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "low"} },
-            "high":  { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "high"} },
-            "xhigh": { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "xhigh"} }
+            "off": {
+              "chat_template_kwargs": {
+                "enable_thinking": false
+              }
+            },
+            "low": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "low"
+              }
+            },
+            "high": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "high"
+              }
+            },
+            "xhigh": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "xhigh"
+              }
+            }
           }
         }
       }
@@ -51,7 +112,9 @@
         "version": "http-1.1"
       },
       "models": {
-        "Inkling-2-Mini": { "imageInput": true }
+        "Inkling-2-Mini": {
+          "imageInput": true
+        }
       }
     },
     "llmhub": {
@@ -61,15 +124,40 @@
       "httpClient": {
         "version": "http-1.1"
       },
-      "models": {"paiton/qwen4": { "imageInput": true,
-                                   "limit": { "context": 262144,
-                                              "output": 65536 },
-                                   "variants": {
-                                     "off":   { "chat_template_kwargs": {"enable_thinking": false} },
-                                     "low":   { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "low"} },
-                                     "high":  { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "high"} },
-                                     "xhigh": { "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "xhigh"} }
-                                   } }}
+      "models": {
+        "paiton/qwen4": {
+          "imageInput": true,
+          "limit": {
+            "context": 262144,
+            "output": 65536
+          },
+          "variants": {
+            "off": {
+              "chat_template_kwargs": {
+                "enable_thinking": false
+              }
+            },
+            "low": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "low"
+              }
+            },
+            "high": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "high"
+              }
+            },
+            "xhigh": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "xhigh"
+              }
+            }
+          }
+        }
+      }
     },
     "moonshot": {
       "api": "openai-chat",
@@ -149,7 +237,10 @@
       "visible": false,
       "description": "Route large-output tools through context-mode; block curl/wget",
       "actions": [
-        { "type": "shell", "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-pretooluse.sh" }
+        {
+          "type": "shell",
+          "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-pretooluse.sh"
+        }
       ]
     },
     "context-mode.post-tool": {
@@ -158,7 +249,10 @@
       "visible": false,
       "description": "Journal tool events for context-mode session continuity",
       "actions": [
-        { "type": "shell", "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-posttooluse.sh" }
+        {
+          "type": "shell",
+          "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-posttooluse.sh"
+        }
       ]
     }
   },
