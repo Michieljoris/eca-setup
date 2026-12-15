@@ -83,12 +83,13 @@
     background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
     padding: 8px 12px; display: flex; align-items: center; gap: 10px;
   }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--err); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--err); flex: none; }
   .dot.on { background: var(--accent); }
   .dot.warn { background: var(--orange); }
   .dot.unk { background: #555; }
   .backend .bname { font-weight: 700; }
   .backend .bmeta { color: var(--dim); font-size: 12px; }
+  .backend .bmeta .hot { color: var(--accent); font-weight: 700; }
   .backend .berr { color: var(--err); font-size: 12px; }
 
   .svcp {
@@ -545,15 +546,24 @@ async function tick() {
   }
 
   // backends
+  // rows are newest-first, so row 0 is the single last-used model overall:
+  // it alone is highlighted, and switching provider unhighlights the rest.
+  const lastReq = (d.requests||[])[0];
   const bd = document.getElementById("backends"); bd.textContent = "";
   for (const b of (d.backends||[])) {
     const e = el("div", "backend");
     e.append(el("span", "dot" + (b.online?" on":"")));
     const col = el("div");
     col.append(el("div", "bname", b.name));
-    const models = (b.models||[]).join(", ");
-    col.append(el("div", "bmeta", b.url + (models?"  "+models:"") +
-      (b.online && b.latency_ms!=null ? "  "+b.latency_ms+"ms" : "")));
+    const meta = el("div", "bmeta", b.url);
+    for (const m of (b.models||[])) {
+      meta.append(document.createTextNode("  "));
+      const hot = !!lastReq && lastReq.backend === b.name && lastReq.model != null &&
+        m.toLowerCase() === String(lastReq.model).toLowerCase();
+      meta.append(el("span", hot ? "hot" : null, m));
+    }
+    if (b.online && b.latency_ms!=null) meta.append(document.createTextNode("  "+b.latency_ms+"ms"));
+    col.append(meta);
     if (!b.online && b.error) col.append(el("div", "berr", b.error));
     e.append(col); bd.append(e);
   }

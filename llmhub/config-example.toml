@@ -21,28 +21,16 @@ interval = 1.0
 # seconds between runs; floored at 5.
 interval = 15
 
-# One [[backend]] per LLM server. url must be the base URL of its OpenAI API.
-# models: the model names the backend serves (used for routing).
-# At most one backend should be running at a time; if several are up, the
-# first healthy match wins. Route on the fly with a "backend": "<name>" field
-# or the model alias "<name>/<model>" in any request.
+# Backends and their model lists come from the ECA config.json providers
+# (no duplication of the model config). Optional [[backend]] blocks below
+# append or override eca-derived backends (same name merges); api_key
+# supports "${cmd:<shell>}" (stdout is the key), "${ENV_VAR}" and literals.
 
-[[backend]]
-name = "paiton"
-url = "http://localhost:8000"
-models = ["qwen4", "inkling-2-mini"]
+[eca]
+config = "/home/mj/.config/eca/config.json"
 
-[[backend]]
-name = "strata"
-url = "http://localhost:8080"
-models = ["qwen4-35b-a3b-balanced"]
-
-[[backend]]
-name = "redshift"
-url = "http://localhost:8005"
-models = ["Inkling-2-Mini"]
-
-[[backend]]
-name = "fake-test"
-url = "http://localhost:9100"
-models = ["fake"]
+# Example extra backend (not present in the ECA config):
+# [[backend]]
+# name = "fake-test"
+# url = "http://localhost:9100"
+# models = ["fake"]

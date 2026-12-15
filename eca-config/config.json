@@ -26,6 +26,24 @@
             }
           }
         },
+        "deepseek/deepseek-v4.1-flash-1214": {
+          "imageInput": true,
+          "limit": {
+            "context": 1048576
+          },
+          "extraPayload": {
+            "provider": {
+              "sort": {
+                "by": "price",
+                "partition": "none"
+              },
+              "preferred_min_throughput": {
+                "p90": 50
+              }
+            }
+          }
+        },
+
         "deepseek/deepseek-v4.1-flash-1017": {
           "imageInput": true,
           "limit": {
@@ -42,12 +60,27 @@
               }
             }
           }
+        },
+        "~deepseek/deepseek-flash-latest": {
+          "imageInput": true,
+          "limit": {
+            "context": 1048576
+          },
+          "extraPayload": {
+            "provider": {
+              "sort": {
+                "by": "price",
+                "partition": "none"
+              },
+              "preferred_min_throughput": {"p90": 50}
+            }
+          }
         }
       }
     },
     "strata": {
       "api": "openai-chat",
-      "url": "http://127.0.0.1:8080/v1",
+      "url": "http://127.0.0.1:47831/v1",
       "fetchModels": true,
       "models": {
         "qwen4-35b-a3b-balanced": {
@@ -61,7 +94,7 @@
       "url": "http://localhost:8000/v1",
       "fetchModels": true,
       "httpClient": {
-        "version": "http-1.1"
+          "version": "http-1.1"
       },
       "models": {
         "inkling-2-mini": {
@@ -104,15 +137,15 @@
         }
       }
     },
-    "redshift": {
+    "unsloth": {
       "api": "openai-chat",
-      "url": "http://localhost:8005/v1",
+      "url": "http://localhost:8888/v1",
       "fetchModels": true,
       "httpClient": {
         "version": "http-1.1"
       },
       "models": {
-        "Inkling-2-Mini": {
+        "ukisai/Swift-Qwen4-35B-A3B-GGUF": {
           "imageInput": true
         }
       }
@@ -125,6 +158,58 @@
         "version": "http-1.1"
       },
       "models": {
+        "openrouter/deepseek/deepseek-v4.1-flash-1214": {
+          "imageInput": true,
+          "limit": {
+            "context": 1048576
+          },
+          "extraPayload": {
+            "provider": {
+              "sort": {
+                "by": "price",
+                "partition": "none"
+              },
+              "preferred_min_throughput": {
+                "p90": 50
+              }
+            }
+          }
+        },
+
+        "openrouter/deepseek/deepseek-v4.1-flash-1017": {
+          "imageInput": true,
+          "limit": {
+            "context": 1048576
+          },
+          "extraPayload": {
+            "provider": {
+              "sort": {
+                "by": "price",
+                "partition": "none"
+              },
+              "preferred_min_throughput": {
+                "p90": 50
+              }
+            }
+          }
+        },
+        "openrouter/~deepseek/deepseek-flash-latest": {
+          "imageInput": true,
+          "limit": {
+            "context": 1048576
+          },
+          "extraPayload": {
+            "provider": {
+              "sort": {
+                "by": "price",
+                "partition": "none"
+              },
+              "preferred_min_throughput": {
+                "p90": 50
+              }
+            }
+          }
+        },
         "paiton/qwen4": {
           "imageInput": true,
           "limit": {
@@ -184,6 +269,18 @@
     "fetch": {
       "url": "http://localhost:5558/mcp"
     },
+    "ast-bro": {
+      "command": "/home/mj/.cargo/bin/ast-bro",
+      "args": [
+        "mcp"
+      ]
+    },
+     "codebase-memory-mcp": {
+      "command": "/home/mj/.local/bin/codebase-memory-mcp"
+    },
+    "jcodemunch": {
+      "command": "jcodemunch-mcp"
+    },
     "context-mode": {
       "command": "/home/mj/.local/share/mise/installs/node/25/bin/node",
       "args": [
@@ -195,11 +292,20 @@
       "env": {
         "PATH": "${cmd:printf %s \"$HOME/.local/share/mise/installs/node/25/bin:$PATH\"}"
       }
+    },
+    "serena": {
+      "command": "/home/mj/.local/bin/serena",
+      "args": [
+        "start-mcp-server"
+      ]
     }
   },
   "disabledTools": [
     "kagi__extract"
   ],
+  "mcpToolSearch": {
+    "deferAllWhenTotalTokensExceedPercentOfContext": 3
+  },
   "remote": {
     "enabled": true,
     "password": "something"

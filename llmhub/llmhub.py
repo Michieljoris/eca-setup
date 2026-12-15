@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import struct
 import subprocess
 import sys
@@ -39,6 +40,77 @@ SERVICES_INTERVAL = 15.0  # seconds between check-services.sh runs
 
 # ---------------------------------------------------------------- config ----
 
+def resolve_secret(value):
+    """Expand a config secret: "${cmd:<shell>}" runs the shell command and
+    uses its stdout; "${ENV_VAR}" reads the environment; otherwise literal."""
+    if not value:
+        return ""
+    m = re.fullmatch(r"\$\{cmd:(.*)\}", value, re.S)
+    if m:
+        try:
+            out = subprocess.run(["/bin/bash", "-c", m.group(1)],
+                                 capture_output=True, text=True, timeout=5)
+            return out.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    if value.startswith("${") and value.endswith("}"):
+        return os.environ.get(value[2:-1], "")
+    return value
+
+
+def eca_backends(eca_path):
+    """Derive llmhub backends from an ECA config.json's providers, so the
+    model list is not duplicated between the two configs.
+
+    - every provider except "llmhub" itself becomes a backend; the trailing
+      "/v1" of its url is stripped (llmhub prepends the url path to the
+      client's /v1/... request path);
+    - declared models are the provider's model keys verbatim (a leading
+      "~" is significant, e.g. openrouter "~deepseek/x" IDs);
+      providers with "fetchModels": true may later expand to the full
+      served list, others report declared models only;
+    - the "llmhub" provider's "<backend>/<model>" alias entries are mapped
+      onto the matching backend (openrouter/deepseek/... -> openrouter);
+    - the provider "key" is resolved with resolve_secret (${cmd:...}).
+    """
+    with open(os.path.expanduser(eca_path)) as f:
+        eca = json.load(f)
+    providers = eca.get("providers") or {}
+    backends = {}
+    order = []
+    for name, p in providers.items():
+        if name == "llmhub" or not isinstance(p, dict):
+            continue
+        url = (p.get("url") or "").rstrip("/")
+        if url.endswith("/v1"):
+            url = url[:-3].rstrip("/")
+        if not url:
+            continue
+        models = [m for m in (p.get("models") or {})]
+        backends[name] = {
+            "name": name,
+            "url": url,
+            "models": models,
+            "api_key": resolve_secret(p.get("key", "")),
+            "fetch_served": p.get("fetchModels", True) is not False,
+            "online": False,
+            "latency_ms": None,
+            "error": None,
+            "served": [],      # models reported by the backend itself
+            "ctx_window": {},  # model -> max_context_length (vllm /v1/models)
+        }
+        order.append(name)
+    # alias entries under the "llmhub" provider: "<backend>/<model>".
+    # "~" is significant (openrouter floating IDs like "~deepseek/x"
+    # require it), so model names are kept verbatim.
+    for m in ((providers.get("llmhub") or {}).get("models") or {}):
+        prefix, sep, rest = m.partition("/")
+        b = backends.get(prefix.lower())
+        if sep and b and rest and rest not in b["models"]:
+            b["models"].append(rest)
+    return [backends[n] for n in order]
+
+
 def load_config(path):
     with open(path, "rb") as f:
         cfg = tomllib.load(f)
@@ -46,17 +118,33 @@ def load_config(path):
     metrics = cfg.get("metrics", {})
     services = cfg.get("services", {})
     backends = []
+    eca_path = (cfg.get("eca") or {}).get("config", "")
+    if eca_path:
+        try:
+            backends.extend(eca_backends(os.path.expanduser(eca_path)))
+        except (OSError, ValueError) as e:
+            print(f"llmhub: cannot read eca config {eca_path}: {e}",
+                  file=sys.stderr)
     for b in cfg.get("backend", []):
-        backends.append({
+        entry = {
             "name": b.get("name", b.get("url", "?")),
             "url": b["url"].rstrip("/"),
-            "models": [m.lower() for m in b.get("models", [])],
+            "models": list(b.get("models", [])),
+            "api_key": resolve_secret(b.get("api_key", "")),
+            "fetch_served": True,
             "online": False,
             "latency_ms": None,
             "error": None,
             "served": [],      # models reported by the backend itself
             "ctx_window": {},  # model -> max_context_length (vllm /v1/models)
-        })
+        }
+        prev = next((x for x in backends if x["name"] == entry["name"]), None)
+        if prev:  # merge legacy block over the eca-derived one
+            if b.get("api_key"):
+                prev["api_key"] = entry["api_key"]
+            prev["models"] = list({*prev["models"], *entry["models"]})
+            continue
+        backends.append(entry)
     return {
         "host": proxy.get("host", "0.0.0.0"),
         "port": int(proxy.get("port", 8377)),
@@ -558,8 +646,11 @@ class RequestLog:
 
 # ------------------------------------------------------------- backends ----
 
-def http_json(url, timeout=3.0):
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+def http_json(url, timeout=3.0, api_key=""):
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
 
@@ -593,23 +684,29 @@ def probe_backends(cfg, shared, log):
         for b in cfg["backends"]:
             t0 = time.time()
             try:
-                data = http_json(f"{b['url']}/v1/models", timeout=4.0)
+                data = http_json(f"{b['url']}/v1/models", timeout=4.0,
+                                 api_key=b.get("api_key", ""))
                 b["online"] = True
                 b["error"] = None
                 b["latency_ms"] = round((time.time() - t0) * 1000)
-                served = []
-                for m in data.get("data", []):
-                    mid = m.get("id", "")
-                    served.append(mid)
-                    card = {}
-                    # vllm exposes context_length in the card fields
-                    for key in ("max_model_len", "context_length",
-                                "max_context_length"):
-                        if key in m:
-                            card[key] = m[key]
-                    if card:
-                        b["ctx_window"][mid] = card
-                b["served"] = served
+                # fetchModels: false -> report only the declared models;
+                # keep the served list empty so nothing expands.
+                if b.get("fetch_served", True):
+                    served = []
+                    for m in data.get("data", []):
+                        mid = m.get("id", "")
+                        served.append(mid)
+                        card = {}
+                        # vllm exposes context_length in the card fields
+                        for key in ("max_model_len", "context_length",
+                                    "max_context_length"):
+                            if key in m:
+                                card[key] = m[key]
+                        if card:
+                            b["ctx_window"][mid] = card
+                    b["served"] = served
+                else:
+                    b["served"] = []
             except Exception as e:  # noqa: BLE001
                 b["online"] = False
                 b["error"] = str(e)[:120]
@@ -749,7 +846,8 @@ def pick_backend(cfg, model, backend_name=None):
                 if b["name"] == prefix:
                     return b
         for b in online:
-            if model_l in b["models"] or model_l in [s.lower() for s in b["served"]]:
+            if (model_l in [m.lower() for m in b["models"]]
+                    or model_l in [s.lower() for s in b["served"]]):
                 return b
     if len(online) == 1:
         return online[0]
@@ -801,10 +899,18 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
     chunks_out = []
 
     try:
-        host, port = backend_hostport(backend)
-        cr, cw = await asyncio.open_connection(host, port)
-        hdr = (f"POST {path} HTTP/1.1\r\n"
-               f"Host: {backend['url'].split('://', 1)[1]}\r\n"
+        scheme, host, port, base_path = backend_hostport(backend)
+        if scheme == "https":
+            cr, cw = await asyncio.open_connection(
+                host, port, ssl=ssl.create_default_context(),
+                server_hostname=host)
+        else:
+            cr, cw = await asyncio.open_connection(host, port)
+        auth = (f"Authorization: Bearer {backend['api_key']}\r\n"
+                if backend.get("api_key") else "")
+        hdr = (f"POST {base_path}{path} HTTP/1.1\r\n"
+               f"Host: {host}\r\n"
+               f"{auth}"
                f"Accept: text/event-stream\r\n"
                f"Content-Type: application/json\r\n"
                f"Content-Length: {len(body)}\r\n"
@@ -977,9 +1083,18 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
 
 
 def backend_hostport(backend):
-    url = backend["url"].split("://", 1)[1]
-    host, _, port = url.partition(":")
-    return host, int(port or 80)
+    """(scheme, host, port, base_path) from the backend url. base_path is
+    the url path (without trailing slash), prepended to the request path,
+    so "https://openrouter.ai/api" + "/v1/chat/completions" -> "/api/v1/...".
+    """
+    parts = backend["url"].split("://", 1)
+    scheme = parts[0] if len(parts) == 2 else "http"
+    rest = parts[1] if len(parts) == 2 else parts[0]
+    hostport, _, base = rest.partition("/")
+    host, _, port = hostport.partition(":")
+    if not port:
+        port = 443 if scheme == "https" else 80
+    return scheme, host, int(port), ("/" + base if base else "")
 
 
 async def send_json(writer, code, obj):
