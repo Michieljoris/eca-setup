@@ -89,6 +89,7 @@ ignore=(
 	'*.log' '*.lock' '*.tmp' '*.temp' '*.swp' '*.swo' '*~'
 	'*.pyc' '*/__pycache__/*' '*/node_modules/*'
 	'.npm/_logs/*' '.npm/_cacache/*'
+	'.config/google-chrome-headless/*'
 	'*/.git/objects/*' '*/.git/lfs/*' '*/.git/index' '*/.git/FETCH_HEAD'
 	'*.sqlite-wal' '*.sqlite-shm' '*.sqlite-journal'
 )
