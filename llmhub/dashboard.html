@@ -159,8 +159,9 @@
   .backend .bname { font-weight: 700; }
   .backend .bmeta { color: var(--dim); font-size: 12px; }
   .backend .bmeta .hot { color: var(--accent); font-weight: 700; }
-  /* reported context window, dim so it reads as metadata next to the name */
-  .backend .bmeta .bwin { color: var(--dim); }
+  /* reported context window of the provider's last-used model: dim and normal
+     weight so the bold provider name stays the headline of the box */
+  .backend .bname .bwin { color: var(--dim); font-weight: normal; font-size: 12px; }
   .backend .berr { color: var(--err); font-size: 12px; }
 
   .svcp {
@@ -288,11 +289,11 @@ const TILES = [
     graphs: [{ histKey: "power_w", label: "power (W)", color: "#3fe0a5" }] },
   { key: "diskfree", label: "Disk space", nograph: true, bars: true },
   // temp has its own renderer (per-sensor spans, threshold tiers): no fmt/sub.
-  // temp_c is the GPU sensor, so the graphs name their sensor: GPU in orange,
-  // CPU in white (no third hue in the palette to spend).
+  // Graphs carry the Load tile's sensor colors, so a swatch means the same
+  // sensor everywhere: CPU orange, GPU green.
   { key: "temp",   label: "Temp",       temp: true,
-    graphs: [{ histKey: "temp_c", label: "GPU (C)", color: "#f2b04c" },
-             { histKey: "cpu_temp_c", label: "CPU (C)", color: "#e8e8e8" }] },
+    graphs: [{ histKey: "cpu_temp_c", label: "CPU (C)", color: "#f2b04c" },
+             { histKey: "temp_c", label: "GPU (C)", color: "#3fe0a5" }] },
   { key: "load",   label: "Load",
     fmt: s => "CPU " + (s.cpu_pct==null?"--":s.cpu_pct.toFixed(0)) + " % / GPU " + (s.gpu_pct==null?"--":s.gpu_pct) + " %",
     sub: s => s.cpu_threads ? (s.cpu_threads + " threads") : "",
@@ -338,9 +339,9 @@ function el(t, cls, txt) { const e = document.createElement(t); if (cls) e.class
 // marks per family; the I/O tile keeps its server-side hot flags, which are
 // already the same orange/red pair against 0.6x and 1x of its own thresholds.
 const TIERS = {
-  load:  { warn: 70, crit: 90 },   // percent of capacity: cpu, ram, ctx fill
+  load:  { warn: 50, crit: 90 },   // percent of capacity: cpu, ram, ctx fill
   store: { warn: 85, crit: 95 },   // percent of storage used
-  temp:  { warn: 70, crit: 85 },   // sensor degrees C
+  temp:  { warn: 60, crit: 85 },   // sensor degrees C
 };
 function tier(kind, v) {
   if (v == null) return "";
@@ -893,20 +894,37 @@ async function tick() {
     const e = el("div", "backend");
     e.append(el("span", "dot" + (b.online?" on":"")));
     const col = el("div");
-    col.append(el("div", "bname", b.name));
+    // The max context belongs to the provider as it was last used, so it sits
+    // after the name rather than next to each model: the green model name in
+    // the line below says which one that window came from. A provider that has
+    // never served a request falls back to its only model, when it has one.
+    const models = b.models || [];
+    const hotModel = lastReq && lastReq.backend === b.name ? lastReq.model : null;
+    let winModel = hotModel;
+    if (winModel == null && models.length === 1) winModel = models[0];
+    const win = winModel == null ? null : ctxWindow(b, winModel);
+    const nameLine = el("div", "bname");
+    nameLine.append(document.createTextNode(b.name));
+    if (win) {
+      const w = el("span", "bwin", " " + fmtWin(win));
+      w.title = "context window of " + winModel + " (last used model)";
+      nameLine.append(w);
+    }
+    col.append(nameLine);
     const meta = el("div", "bmeta", b.url);
-    for (const m of (b.models||[])) {
+    for (const m of models) {
       meta.append(document.createTextNode("  "));
       const hot = !!lastReq && lastReq.backend === b.name && lastReq.model != null &&
         m.toLowerCase() === String(lastReq.model).toLowerCase();
       meta.append(el("span", hot ? "hot" : null, m));
-      // context window when the backend reports one: /v1/models card fields
-      // first, vllm's cache_config max_model_len as the fallback the server
-      // folds into the same card
-      const win = ctxWindow(b, m);
-      if (win) meta.append(el("span", "bwin", " " + fmtWin(win)));
     }
-    if (b.online && b.latency_ms!=null) meta.append(document.createTextNode("  "+b.latency_ms+"ms"));
+    if (b.online && b.latency_ms!=null) {
+      // probe round trip, not generation speed: llmhub GETs /v1/models of this
+      // backend every probe cycle and times the whole request
+      const lat = el("span", "blat", "  " + b.latency_ms + "ms");
+      lat.title = "llmhub -> " + b.url + "/v1/models round trip of the last probe";
+      meta.append(lat);
+    }
     col.append(meta);
     if (!b.online && b.error) col.append(el("div", "berr", b.error));
     e.append(col); bd.append(e);

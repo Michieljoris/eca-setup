@@ -71,7 +71,9 @@
    degrades to GPU-only). Dashboard-wise, CPU temp and system temp share
    the GPU temp tile (`Temp`: headline `Sys / CPU / GPU`, second line
    `SSDn ...` in the headline font via class `.sub.temp-line`, one labelled
-   graph per sensor — `temp_c` is the GPU, `cpu_temp_c` the CPU),
+   graph per sensor — CPU first in orange, then GPU in green, the same sensor
+   colors the Load tile uses; `cpu_temp_c` is the CPU sensor, `temp_c` the
+   GPU one),
    CPU power is added to the GPU power tile
    (`Power`, headline = total), and the GPU/CPU load tiles were merged into
    one `Load` tile (headline `CPU / GPU`, plus one labelled graph per sensor:
@@ -112,7 +114,10 @@
      `max_model_len` out of vllm's `cache_config` labels in the same single
      `/metrics` fetch that yields `kv_usage` (`kv_cache_usage` is now a thin
      wrapper over it). `ctxWindow()` in `dashboard.html` does a
-     case-insensitive fallback lookup and `fmtWin()` prints binary K.
+     case-insensitive fallback lookup and `fmtWin()` prints binary K. The
+     number sits after the provider name and follows the last-used model
+     (single-model providers fall back to that model), because the window is a
+     property of the model actually being served, not of the provider.
 
 ## Testing
 
@@ -144,8 +149,8 @@
 2. Dashboard styling: dark `#0b0b0b` bg, teal `#3fe0a5` accent, orange
    `#f2b04c` for temperature/tx overlays, ui-monospace font.
 2a. Threshold highlighting is one palette: white normal, orange warn, red
-   crit, chosen by `tier(kind, v)` against the `TIERS` table (load 70/90,
-   store 85/95, temp 70/85 C) and applied as `.t-warn` / `.t-crit` on text and
+   crit, chosen by `tier(kind, v)` against the `TIERS` table (load 50/90,
+   store 85/95, temp 60/85 C) and applied as `.t-warn` / `.t-crit` on text and
    as background classes on `.bar` / `.dbar` fills via `setBar(id, pct)`.
    New percentage or temperature readouts MUST go through those helpers rather
    than inventing a threshold; the I/O tile's server EWMA flags and the power

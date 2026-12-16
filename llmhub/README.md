@@ -59,8 +59,8 @@ backend wins (fine when one server runs at a time).
   rather than to nproc x 100 %; resident memory is statm pages.
 - Threshold colors are one palette everywhere: white while normal, orange at
   the warn mark, red at the critical mark. The marks are percent of capacity
-  70/90 (CPU load, RAM, context fill), storage used 85/95 (disk space bars and
-  the SMART USED column), and sensor temperature 70/85 C. The I/O tile keeps
+  50/90 (CPU load, RAM, context fill), storage used 85/95 (disk space bars and
+  the SMART USED column), and sensor temperature 60/85 C. The I/O tile keeps
   its server-side EWMA flags, which use the same orange/red pair against 0.6x
   and 1x of its own thresholds; the power tile uses the idle draw and the cap.
 - The Speed tile leads with decode speed (pure generation tok/s), live while a
@@ -70,14 +70,20 @@ backend wins (fine when one server runs at a time).
   requests table carries the same figures per request, prefill before decode.
 - Every metric tile except Disk space carries labelled graphs (swatch plus
   sensor name above each curve): Speed traces decode tok/s, GPU Power traces
-  watts, Temp traces the GPU sensor (orange) and the CPU sensor (white), Load
-  traces CPU and GPU percent, I/O traces the disk and net read/write pairs.
+  watts, Temp traces CPU (orange) and GPU (green) temperature, Load traces CPU
+  and GPU percent in those same sensor colors, I/O traces the disk and net
+  read/write pairs.
 - Probes backends every 5 s on `/v1/models` and scrapes vllm
   `/metrics` for KV-cache usage, shown as the Context fill readout at the top
-  right of the Speed tile. Each provider box lists its models with the max
-  context the backend reports: the `/v1/models` card fields first
-  (`max_model_len`, `context_length`, `max_context_length`), vllm's
-  `cache_config` label as the fallback, both folded into one card per model.
+  right of the Speed tile. Each provider box carries the max context after its
+  name, taken from the model it was last used with (green in the model line),
+  or from its only model when it has never served a request; a provider
+  serving several models with no recorded use shows none. Sources are the
+  `/v1/models` card fields (`max_model_len`, `context_length`,
+  `max_context_length`) with vllm's `cache_config` label as fallback, folded
+  into one card per model. The trailing millisecond figure is the probe round
+  trip, the time llmhub's own `/v1/models` request to that backend took, not a
+  generation speed.
 - A two-panel row sits under the Disks box: a CPU load slider over the top 10
   processes by CPU, and a System RAM slider over the top 10 processes by
   memory. The CPU slider shows the mean of the last 30 s of samples
