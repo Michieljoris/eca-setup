@@ -36,6 +36,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 SERVICES_SCRIPT = os.path.normpath(
     os.path.join(_HERE, "..", "scripts", "check-services.sh"))
 SERVICES_INTERVAL = 15.0  # seconds between check-services.sh runs
+SMART_INTERVAL = 300.0  # seconds between smartctl SMART health reads
 
 
 # ---------------------------------------------------------------- config ----
@@ -117,6 +118,7 @@ def load_config(path):
     proxy = cfg.get("proxy", {})
     metrics = cfg.get("metrics", {})
     services = cfg.get("services", {})
+    disk_health = cfg.get("disk_health", {})
     backends = []
     eca_path = (cfg.get("eca") or {}).get("config", "")
     if eca_path:
@@ -153,6 +155,8 @@ def load_config(path):
         "disks": list(metrics.get("disks", ["/home", "/root"])),
         "svc_script": services.get("script") or SERVICES_SCRIPT,
         "svc_interval": float(services.get("interval", SERVICES_INTERVAL)),
+        "dh_interval": float(disk_health.get("interval", SMART_INTERVAL)),
+        "dh_smartctl": disk_health.get("smartctl", "smartctl"),
         "backends": backends,
         "config_path": path,
     }
@@ -829,6 +833,118 @@ def check_services(cfg, shared):
         time.sleep(interval)
 
 
+def list_block_disks():
+    """[(name, model)] for whole physical disks: allowlist real-disk name
+    prefixes, skip partitions and removable media (USB sticks, readers)."""
+    out = []
+    try:
+        entries = sorted(os.listdir("/sys/block"))
+    except OSError:
+        return out
+    for name in entries:
+        if not name.startswith(("nvme", "sd", "hd", "vd", "mmcblk")):
+            continue
+        if name.startswith("sd") and name[2:3].isdigit():
+            continue  # sd a1-style partitions, defensively
+        base = f"/sys/block/{name}"
+        if os.path.exists(f"{base}/partition"):
+            continue
+        try:
+            with open(f"{base}/removable") as f:
+                if f.read().strip() == "1":
+                    continue
+        except OSError:
+            pass
+        model = None
+        try:
+            model = read_first_line(f"{base}/device/model")
+        except OSError:
+            pass
+        out.append((name, (model or name).strip()))
+    return out
+
+
+def read_disk_health(smartctl, name, model):
+    """One disk's SMART wear counters via `sudo -n smartctl -j -a`.
+
+    Degrades to an error string per disk (no sudoers rule, unreadable
+    device, bad JSON); never raises. NVMe health-log fields populate the
+    wear columns; SATA disks keep power-on hours only.
+    """
+    row = {"name": name, "model": model, "serial": None,
+           "power_on_hours": None, "tb_written": None, "pct_used": None,
+           "spare": None, "media_errors": None, "temp_c": None,
+           "error": None}
+    try:
+        proc = subprocess.run(["sudo", "-n", smartctl, "-j", "-a",
+                               "/dev/" + name],
+                              capture_output=True, text=True, timeout=8)
+    except FileNotFoundError:
+        row["error"] = "smartctl not found"
+        return row
+    except subprocess.TimeoutExpired:
+        row["error"] = "smartctl timeout"
+        return row
+    except Exception as e:  # noqa: BLE001
+        row["error"] = f"{type(e).__name__}: {str(e)[:80]}"
+        return row
+    if proc.returncode != 0:
+        lines = [l for l in (proc.stderr or "").strip().splitlines() if l]
+        msg = lines[-1][:120] if lines else f"smartctl rc={proc.returncode}"
+        row["error"] = msg
+        return row
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        row["error"] = "smartctl returned no JSON"
+        return row
+    row["model"] = (data.get("model_name") or model or "").strip() or name
+    row["serial"] = data.get("serial_number")
+    row["power_on_hours"] = (data.get("power_on_time") or {}).get("hours")
+    nvme = data.get("nvme_smart_health_information_log") or {}
+    if nvme:
+        duw = nvme.get("data_units_written")
+        if duw is not None:
+            row["tb_written"] = round(duw * 512000 / 1e12, 1)  # 1 unit = 512,000 B
+        row["pct_used"] = nvme.get("percentage_used")
+        row["spare"] = nvme.get("available_spare")
+        row["media_errors"] = nvme.get("media_errors")
+        # smartctl -j reports the composite temperature either in kelvin
+        # (raw NVMe log, >= 200) or already in celsius, depending on
+        # version; only subtract the offset for kelvin-range values.
+        t = nvme.get("temperature")
+        if t:
+            if t >= 200:
+                t -= 273.15
+            row["temp_c"] = round(t, 1)
+    else:
+        for attr in ((data.get("ata_smart_attributes") or {})
+                     .get("table") or []):
+            val = (attr.get("raw") or {}).get("value")
+            if attr.get("name") == "Wear_Leveling_Count" and val is not None:
+                row["pct_used"] = None  # raw value is cycles, not %; keep honest
+    return row
+
+
+def disk_health_loop(cfg, shared):
+    """Poll SMART wear counters on an interval and publish them.
+
+    Mirrors check_services: failures become error strings inside the
+    payload, the loop itself never dies.
+    """
+    interval = max(30.0, cfg["dh_interval"])
+    smartctl = cfg["dh_smartctl"]
+    while True:
+        rows = [read_disk_health(smartctl, name, model)
+                for name, model in list_block_disks()]
+        err = None
+        if rows and all(r["error"] for r in rows):
+            err = rows[0]["error"]
+        shared["disk_health"] = {"at": time.time(), "interval": interval,
+                                 "disks": rows, "error": err}
+        time.sleep(interval)
+
+
 def pick_backend(cfg, model, backend_name=None):
     """Explicit backend name / 'name/model' alias first, then model match,
     then any online backend."""
@@ -1242,6 +1358,7 @@ def build_stats(cfg, log, shared):
         } for b in cfg["backends"]],
         "speed": speed,
         "services": shared.get("services"),
+        "disk_health": shared.get("disk_health"),
         "config_path": cfg["config_path"],
     }
 
@@ -1274,6 +1391,9 @@ def main():
     h.start()
     s = threading.Thread(target=check_services, args=(cfg, shared), daemon=True)
     s.start()
+    dh = threading.Thread(target=disk_health_loop, args=(cfg, shared),
+                          daemon=True)
+    dh.start()
 
     async def run():
         server = await asyncio.start_server(

@@ -76,6 +76,8 @@
   td.status { color: var(--accent); }
   td.status.err { color: var(--err); }
   td.status.run { color: var(--orange); }
+  td.warn { color: var(--orange); }
+  td.bad { color: var(--err); }
   tr:nth-child(odd) td { background: #101010; }
 
   .backends { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
@@ -115,6 +117,21 @@
 <h1><b>llmhub</b> &nbsp;local LLM router + dashboard &nbsp;<span id="clock"></span></h1>
 
 <div class="tiles" id="tiles"></div>
+
+<div class="svcp">
+  <div class="cap">
+    <span class="title">Disks</span>
+    <span class="meta" id="dh-meta">loading...</span>
+  </div>
+  <table>
+    <thead><tr>
+      <th>DISK</th><th>MODEL</th><th>POWER ON</th><th>WRITTEN</th>
+      <th>USED</th><th>SPARE</th><th>MEDIA ERR</th><th>TEMP</th>
+    </tr></thead>
+    <tbody id="dh"></tbody>
+  </table>
+  <div class="svcnote" id="dh-note"></div>
+</div>
 
 <div class="mid">
   <div>
@@ -416,6 +433,54 @@ function renderServices(svc) {
   }
 }
 
+// Disks box: SMART wear counters per physical disk. Power-on hours read as
+// days from 96 h up; USED/SPARE/MEDIA ERR carry status colors. A blanket
+// sudo failure points at the sudoers rule instead of repeating per row.
+function fmtHours(h) {
+  if (h == null) return "--";
+  if (h >= 96) return Math.round(h / 24) + " d";
+  return Math.round(h) + " h";
+}
+
+function renderDiskHealth(dh) {
+  const box = document.getElementById("dh");
+  const meta = document.getElementById("dh-meta");
+  const note = document.getElementById("dh-note");
+  box.textContent = ""; note.textContent = "";
+  if (!dh || !(dh.disks || []).length) {
+    meta.textContent = dh ? "no disks" : "loading...";
+    return;
+  }
+  const rows = dh.disks;
+  const age = dh.at ? Math.max(0, Math.round(Date.now()/1000 - dh.at)) : null;
+  meta.textContent = rows.length + " disks \u00b7 checked " +
+    (age == null ? "?" : age) + "s ago";
+  if (dh.error && rows.every(r => r.error)) {
+    note.textContent = /password|sudo/i.test(dh.error)
+      ? "smartctl needs a passwordless sudoers rule: " +
+        "sudo install -m 440 -o root -g root scripts/llmhub-smartctl.sudoers /etc/sudoers.d/llmhub-smartctl"
+      : dh.error;
+    meta.textContent = "no data";
+  }
+  for (const r of rows) {
+    const tr = el("tr");
+    const usedCls = r.pct_used == null ? "" :
+      r.pct_used >= 100 ? " bad" : r.pct_used >= 80 ? " warn" : "";
+    const errCls = r.media_errors ? " bad" : "";
+    const spareCls = r.spare != null && r.spare <= 10 ? " warn" : "";
+    tr.append(
+      el("td", null, r.name),
+      el("td", null, r.model || "--"),
+      el("td", null, r.error ? "--" : fmtHours(r.power_on_hours)),
+      el("td", null, r.tb_written == null ? "--" : r.tb_written.toFixed(1) + " TB"),
+      el("td", usedCls.trim() || null, r.pct_used == null ? "--" : r.pct_used + " %"),
+      el("td", spareCls.trim() || null, r.spare == null ? "--" : r.spare + " %"),
+      el("td", errCls.trim() || null, r.media_errors == null ? "--" : String(r.media_errors)),
+      el("td", null, r.temp_c == null ? "--" : r.temp_c.toFixed(0) + " \u00b0"));
+    box.append(tr);
+  }
+}
+
 // Durations read in milliseconds below a second and in seconds at or above
 // it, so a slow prefill shows "2.31 s" instead of "2310 ms".
 function fmtDur(sec) {
@@ -570,6 +635,9 @@ async function tick() {
 
   // services box (server runs scripts/check-services.sh on an interval)
   renderServices(d.services);
+
+  // disks box (server reads SMART wear counters via smartctl on an interval)
+  renderDiskHealth(d.disk_health);
 
   // requests
   const tb = document.getElementById("reqs"); tb.textContent = "";

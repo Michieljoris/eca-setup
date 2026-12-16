@@ -1,0 +1,9 @@
+# llmhub Disks panel reads SMART wear counters as root without a password.
+# Install (sudo):
+#   sudo install -m 440 -o root -g root llmhub-smartctl.sudoers /etc/sudoers.d/llmhub-smartctl
+# Then verify: sudo visudo -c -f /etc/sudoers.d/llmhub-smartctl
+#
+# No arguments in the rule: Ubuntu 26.04's sudo-rs rejects wildcards in
+# command arguments. An argument-less rule matches smartctl with any
+# arguments, and llmhub only ever invokes `smartctl -j -a /dev/<disk>`.
+%sudo ALL=(root) NOPASSWD: /usr/sbin/smartctl

@@ -60,6 +60,13 @@ backend wins (fine when one server runs at a time).
   table carries the same figures per request, prefill before decode.
 - Probes backends every 5 s on `/v1/models` and scrapes vllm
   `/metrics` for KV-cache usage, shown as the Context fill bar.
+- The Disks box reads SMART wear counters per physical disk (power-on
+  hours, TB written, percentage used, available spare, media errors,
+  temp) via `sudo -n smartctl -j -a` on an interval (default 300 s,
+  `[disk_health] interval`). It needs the passwordless sudoers rule
+  `../scripts/llmhub-smartctl.sudoers` installed to
+  `/etc/sudoers.d/llmhub-smartctl`; without it the panel shows the
+  install hint. SATA disks report power-on hours only.
 - The Services box runs `../scripts/check-services.sh` on an interval
   (default 15 s) and shows one row per repo-managed unit: green when the unit
   is active and enabled and its probe answers 2xx/3xx, orange when the enabled

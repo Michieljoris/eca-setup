@@ -144,6 +144,14 @@ if [ ! -e /etc/udev/rules.d/60-powercap.rules ]; then
 else
 	info "udev rule: /etc/udev/rules.d/60-powercap.rules present"
 fi
+
+# llmhub's Disks panel shells out to smartctl for the SMART wear counters,
+# which need root; a passwordless sudoers rule keeps the user service quiet.
+if [ ! -e /etc/sudoers.d/llmhub-smartctl ]; then
+	fail "/etc/sudoers.d/llmhub-smartctl missing — run: sudo install -m 440 -o root -g root scripts/llmhub-smartctl.sudoers /etc/sudoers.d/llmhub-smartctl (llmhub Disks panel)"
+else
+	info "sudoers: /etc/sudoers.d/llmhub-smartctl present"
+fi
 link "$HOME/.local/share/eca-images/eca-sandbox-overrides.json" "$REPO/images/eca-sandbox-overrides.json" || true
 
 # jai configuration. jai resolves $JAI_CONFIG_DIR (default ~/.jai) on the host,

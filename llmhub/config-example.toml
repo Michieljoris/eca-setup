@@ -21,6 +21,17 @@ interval = 1.0
 # seconds between runs; floored at 5.
 interval = 15
 
+# The Disks box reads SMART wear counters (power-on hours, TB written,
+# percentage used, available spare, media errors, temp) per physical disk
+# via `sudo -n smartctl -j -a`. Needs the passwordless sudoers rule
+# ../scripts/llmhub-smartctl.sudoers; without it the panel shows the
+# install hint instead of numbers.
+[disk_health]
+# seconds between reads; floored at 30.
+# interval = 300
+# smartctl binary name or absolute path
+# smartctl = "smartctl"
+
 # Backends and their model lists come from the ECA config.json providers
 # (no duplication of the model config). Optional [[backend]] blocks below
 # append or override eca-derived backends (same name merges); api_key
