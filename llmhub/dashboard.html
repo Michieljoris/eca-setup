@@ -29,11 +29,15 @@
   .tile .label { color: var(--dim); margin-bottom: 2px; }
   .tile .value { font-size: 19px; font-weight: 700; line-height: 1.2; }
   .tile .value.temp { color: var(--orange); }
+  .tile .value.temp .hot { color: var(--err); }
   .tile .value.big { font-size: 25px; letter-spacing: -0.5px; }
   .tile .unit { color: var(--dim); font-size: 12px; font-weight: normal; }
   .tile .live { color: var(--orange); font-size: 11px; }
   .tile .live::before { content: "\25cf"; margin-right: 4px; }
   .tile .sub { color: var(--dim); margin: 2px 0 6px; font-size: 12px; }
+  .tile .sub.promoted { color: var(--text); font-size: 19px; font-weight: 700; line-height: 1.2; }
+  .tile .sub.promoted .over { color: var(--orange); }
+  .tile .sub.promoted .sm { font-size: 13px; font-weight: normal; }
   .statrow { display: flex; flex-wrap: wrap; gap: 2px 10px;
              margin: 3px 0 6px; font-size: 12px; }
   .statrow span { white-space: nowrap; }
@@ -189,26 +193,11 @@ const TILES = [
   // speed has its own renderer (renderSpeedTile): decode headline, unit and
   // figure row built at tile-creation time.
   { key: "speed",  label: "Speed" },
-  { key: "vram",   label: "VRAM",       fmt: s => s.vram_used_gb==null?"--":s.vram_used_gb+" / "+s.vram_total_gb+" GB", sub: () => "graphics memory" },
-  { key: "temp",   label: "Temp",       temp: true,
-    fmt: s => {
-      const p = (l, v) => l + " " + (v==null?"--":v.toFixed(0)) + " \u00b0";
-      return [p("CPU", s.cpu_temp_c), p("GPU", s.temp_c), p("Sys", s.sys_temp_c)].join(" / ");
-    },
-    sub: () => "" },
-  { key: "power",  label: "Power",
-    fmt: s => {
-      const parts = [s.power_w, s.cpu_power_w].filter(v => v != null);
-      return parts.length ? parts.reduce((a,b)=>a+b,0).toFixed(0) + " W" : "--";
-    },
-    sub: s => {
-      const parts = [];
-      if (s.power_w != null) parts.push("GPU " + s.power_w.toFixed(0) + " W");
-      if (s.cpu_power_w != null) parts.push("CPU " + s.cpu_power_w.toFixed(0) + " W");
-      let txt = parts.join(" + ");
-      if (s.power_cap_w) txt += (txt ? "  " : "") + "of " + s.power_cap_w.toFixed(0) + " W limit";
-      return txt;
-    } },
+  // temp has its own renderer (per-sensor spans, >70 C in red): no fmt/sub.
+  { key: "temp",   label: "Temp",       temp: true },
+  // subonly: no headline value; the sub-line carries value styling (see
+  // .promoted) and is rendered by renderPowerSub, not by the generic loop.
+  { key: "power",  label: "GPU Power (VRAM)", subonly: true },
   { key: "load",   label: "Load",
     fmt: s => "GPU " + (s.gpu_pct==null?"--":s.gpu_pct) + " % / CPU " + (s.cpu_pct==null?"--":s.cpu_pct.toFixed(0)) + " %",
     sub: s => s.cpu_threads ? (s.cpu_threads + " threads") : "" },
@@ -270,15 +259,32 @@ function renderNetTile(ref, s, hist) {
 
 function el(t, cls, txt) { const e = document.createElement(t); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 
+// Power / VRAM sub-line: GPU watts (orange when over the power cap), CPU
+// watts, cap, then VRAM used/total in parens at title size (see .sm).
+function renderPowerSub(box, s) {
+  box.textContent = "";
+  if (s.power_w != null) {
+    const over = s.power_cap_w != null && s.power_w > s.power_cap_w;
+    box.append(el("span", over ? "over" : "", s.power_w.toFixed(0) + " W"));
+  }
+  if (s.cpu_power_w != null)
+    box.append(document.createTextNode((s.power_w != null ? " + " : "") +
+      "CPU " + s.cpu_power_w.toFixed(0) + " W"));
+  if (s.power_cap_w)
+    box.append(document.createTextNode("  of " + s.power_cap_w.toFixed(0) + " W limit"));
+  if (s.vram_used_gb != null)
+    box.append(el("span", "sm", " (" + s.vram_used_gb + " / " + s.vram_total_gb + " GB)"));
+}
+
 const tilesDiv = document.getElementById("tiles");
 const tileRefs = {};
 for (const t of TILES) {
   const spd = t.key === "speed";           // headline + unit + figure row
   const d = el("div", "tile");
   const lab = el("div", "label", t.label);
-  const val = t.bars ? null
+  const val = (t.bars || t.subonly) ? null
     : el("div", "value" + (t.temp ? " temp" : spd ? " big" : ""), "--");
-  const sub = (t.bars || spd) ? null : el("div", "sub", "");
+  const sub = (t.bars || spd) ? null : el("div", "sub" + (t.subonly ? " promoted" : ""), "");
   const bars = t.bars ? el("div", "dbars") : null;
   const cv = t.nograph ? null : el("canvas");
   if (cv) { cv.width = 260; cv.height = 42; }
@@ -292,11 +298,13 @@ for (const t of TILES) {
     d.append(line, stat);
   } else if (val) {
     d.append(val, sub);
+  } else if (sub) {
+    d.append(sub);
   }
   if (bars) d.append(bars);
   if (cv) d.append(cv);
   tilesDiv.append(d);
-  tileRefs[t.key] = { val, sub, bars, cv, unit, stat };
+  tileRefs[t.key] = { tile: d, val, sub, bars, cv, unit, stat };
 }
 
 function sparkline(cv, data, color) {
@@ -556,6 +564,14 @@ async function tick() {
     gpu_name: s.gpu_name, pcie_width: s.pcie_width, pcie_speed_gts: s.pcie_speed_gts,
   });
 
+  // SSD temps: NVMe hwmon feeds ssd_temp_c each sample; SATA disks fall back
+  // to the SMART composite temp (refreshed on the disk_health interval).
+  if (!s.ssd_temp_c) {
+    const dhT = ((d.disk_health || {}).disks || [])
+      .map(x => x.temp_c).filter(v => v != null);
+    if (dhT.length) s.ssd_temp_c = dhT;
+  }
+
   for (const t of TILES) {
     const ref = tileRefs[t.key];
     if (t.key === "speed") { renderSpeedTile(ref, d); continue; }
@@ -572,16 +588,29 @@ async function tick() {
       continue;
     }
     let cur;
-    if (t.key === "vram") cur = s;
-    else if (t.key === "temp") cur = s;
+    if (t.key === "temp") cur = s;
     else if (t.key === "power") cur = s;
     else if (t.key === "load") cur = s;
     else if (t.key === "uptime") cur = s;
     else if (t.key === "diskfree") cur = s;
-    ref.val.textContent = t.fmt(cur);
-    ref.sub.textContent = t.sub(s);
+    if (t.key === "temp") {
+      // Each sensor above 70 C renders red; the rest stay orange.
+      const parts = [["CPU", s.cpu_temp_c], ["GPU", s.temp_c], ["Sys", s.sys_temp_c]]
+        .concat((s.ssd_temp_c || []).map(v => ["SSD", v]));
+      ref.val.textContent = "";
+      parts.forEach(([l, v], i) => {
+        if (i) ref.val.append(document.createTextNode(" / "));
+        ref.val.append(el("span", v != null && v > 70 ? "hot" : "",
+          l + " " + (v==null?"--":v.toFixed(0)) + " \u00b0"));
+      });
+    } else if (t.subonly) {
+      renderPowerSub(ref.sub, s);
+    } else {
+      ref.val.textContent = t.fmt(cur);
+      ref.sub.textContent = t.sub(s);
+    }
     const histKey = {
-      load: "gpu_pct", vram: "vram_used_gb", temp: "temp_c", power: "power_w",
+      load: "gpu_pct", temp: "temp_c", power: "power_w",
     }[t.key];
     const hist = (d.hist || {})[histKey] || [];
     if (!t.nograph) {

@@ -70,7 +70,15 @@
    degrades to GPU-only). Dashboard-wise, CPU temp and system temp share
    the GPU temp tile (`Temp`), CPU power is added to the GPU power tile
    (`Power`, headline = total), and the GPU/CPU load tiles were merged into
-   one `Load` tile.
+   one `Load` tile. VRAM was folded into the GPU power tile
+   (`GPU Power (VRAM)`); the VRAM tile and its sparkline were dropped. The
+   tile is `subonly` (`TILES` flag): no total-watts headline, and the
+   sub-line carries the headline font, color and placement via class
+   `.sub.promoted`. The sub-line is built by `renderPowerSub` (not the
+   generic loop): GPU watts turn orange (`.over`) when over the power cap,
+   VRAM used/total follows in parens at title size (`.sm`, 13 px), no
+   per-item GPU/VRAM words since the title carries them. The tile keeps the
+   power sparkline.
 2. tok/s in the table is output/total-duration (end-to-end). DECODE is
    (output-1)/(last-first token); PREFILL is prompt/TTFT and is only
    meaningful on multi-K prompts.

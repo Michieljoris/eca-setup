@@ -201,6 +201,19 @@ def find_hwmon(dev):
     return None
 
 
+def find_ssd_hwmons():
+    """hwmon dirs of NVMe SSD temperature sensors (one per drive)."""
+    dirs = []
+    try:
+        for h in sorted(os.listdir("/sys/class/hwmon")):
+            base = f"/sys/class/hwmon/{h}"
+            if read_first_line(f"{base}/name") == "nvme":
+                dirs.append(base)
+    except OSError:
+        pass
+    return dirs
+
+
 def find_cpu_hwmon():
     """Locate the CPU temperature sensor (coretemp / k10temp)."""
     try:
@@ -314,6 +327,7 @@ class Sampler:
         self.hwmon = find_hwmon(self.dev) if self.dev else None
         self.cpu_hwmon = find_cpu_hwmon()
         self.sys_hwmon = find_sys_hwmon()
+        self.ssd_hwmons = find_ssd_hwmons()
         self.rapl_pkg = find_rapl_package()
         self.gpu_name = None
         if self.dev:
@@ -552,6 +566,13 @@ class Sampler:
             v = read_first_line(f"{self.sys_hwmon}/temp1_input")
             if v and v.isdigit():
                 s["sys_temp_c"] = round(int(v) / 1000.0, 1)
+        ssd_temps = []
+        for h in self.ssd_hwmons:
+            v = read_first_line(f"{h}/temp1_input")
+            if v and v.isdigit():
+                ssd_temps.append(round(int(v) / 1000.0, 1))
+        if ssd_temps:
+            s["ssd_temp_c"] = ssd_temps
         s["cpu_power_w"] = self.cpu_power_w()
         r, w = self.disk_mbs()
         s["disk_read_mbs"] = round(r, 1) if r is not None else None
