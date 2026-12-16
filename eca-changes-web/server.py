@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,13 +39,22 @@ HERE = Path(__file__).resolve().parent
 ECA = shutil.which("eca-changes") or str(HOME / ".local" / "bin" / "eca-changes")
 CHANGES_DIR = None  # detected from eca-changes output
 
-# /api/list response cache: {no_prune: (monotonic_ts, body)}. The pruning
+# /api/list cache: {no_prune: (mono_start, wall_start, body)}. The pruning
 # walk and the full (-P) walk produce different bodies, so each variant
-# gets its own entry. LIST_TTL is generous because the UI polls every 5s
-# and a full walk can take a while; POST handlers invalidate explicitly
+# gets its own entry.
+#
+# Refresh is stale-while-revalidate and single-flight: a stale request is
+# answered instantly from the cache while one background thread re-walks;
+# concurrent polls see _walking and never stack duplicate eca-changes.
+# LIST_TTL is a floor, not a ceiling: the changes dir mtime bumps whenever
+# entries are added or removed at the top level, forcing an early refresh.
+# Deep-only changes (a file edited inside an existing subtree) do not bump
+# it, so the TTL bounds their latency. POST handlers invalidate explicitly
 # after jail<->host copies.
 _list_cache = {}
-LIST_TTL = 120.0
+_list_lock = threading.Lock()
+_walking = {}  # {no_prune: True} while a background walk runs
+LIST_TTL = 10.0
 
 STATUSES = {"DEL", "ADD", "MOD", "OPAQUE", "META", "NOOP"}
 
@@ -163,25 +173,82 @@ def read_noise_defaults():
     return pats
 
 
-def handle_list(no_prune=False):
-    # The UI polls this on a timer and a full walk takes ~20-30s over a
-    # large overlay; cache the body briefly so concurrent/rapid polls do
-    # not stack duplicate eca-changes processes. no_prune=True passes -P
-    # so eca-changes walks ignored subtrees instead of pruning them.
-    now = time.monotonic()
-    hit = _list_cache.get(bool(no_prune))
-    if CHANGES_DIR and hit is not None and now - hit[0] < LIST_TTL:
-        return 200, hit[1]
+def _do_walk(no_prune):
+    """Run one eca-changes listing and build the response body.
+
+    Returns (body, wall_start); wall_start is captured before the walk so
+    the mtime trigger can detect entries added while it ran.
+    """
     changes = detect_changes_dir()
     args = ["-a", "-m"] + (["-P"] if no_prune else [])
+    wall_start = time.time()
     proc = run_eca(args)
     rows = parse_list(proc.stdout)
     body = {"changes_dir": str(changes), "rows": rows,
             "noise": read_noise_defaults(),
             "summary": parse_summary(proc.stdout),
             "no_prune": bool(no_prune),
+            "stale": False,
             "exit_code": proc.returncode}
-    _list_cache[bool(no_prune)] = (now, body)
+    return body, wall_start
+
+
+def _needs_refresh(mono_start, wall_start, now):
+    # Early trigger: overlay entry additions bump the changes dir mtime,
+    # so top-level activity forces a refresh before the TTL expires.
+    # Strict > is safe against mtime truncation (it rounds down, so a
+    # write just before the walk start cannot falsely trigger).
+    try:
+        if Path(CHANGES_DIR).stat().st_mtime > wall_start:
+            return True
+    except OSError:
+        pass
+    return now - mono_start >= LIST_TTL
+
+
+def _start_walk(no_prune):
+    """Kick off one background walk unless one is already running."""
+    with _list_lock:
+        if _walking.get(no_prune):
+            return
+        _walking[no_prune] = True
+
+    def worker():
+        try:
+            body, wall_start = _do_walk(no_prune)
+            with _list_lock:
+                _list_cache[no_prune] = (time.monotonic(), wall_start, body)
+        except Exception as e:  # noqa: BLE001
+            # keep serving the old cached body; the next poll retries
+            sys.stderr.write("[eca-changes-web] walk failed (no_prune=%s): %s\n"
+                             % (no_prune, e))
+        finally:
+            with _list_lock:
+                _walking.pop(no_prune, None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def handle_list(no_prune=False):
+    # Stale-while-revalidate, single-flight per variant. Warm requests are
+    # answered instantly from the cache; a stale one starts one background
+    # walk and marks the body stale. Cold requests (first load, or after
+    # POST invalidation) walk synchronously so the UI waits for real data.
+    no_prune = bool(no_prune)
+    now = time.monotonic()
+    with _list_lock:
+        hit = _list_cache.get(no_prune)
+    if hit is not None:
+        mono_start, wall_start, body = hit
+        if not _needs_refresh(mono_start, wall_start, now):
+            return 200, body
+        _start_walk(no_prune)
+        stale_body = dict(body)
+        stale_body["stale"] = True
+        return 200, stale_body
+    body, wall_start = _do_walk(no_prune)
+    with _list_lock:
+        _list_cache[no_prune] = (time.monotonic(), wall_start, body)
     return 200, body
 
 
@@ -194,8 +261,16 @@ def handle_diff(query):
     proc = run_eca(["--diff", rel])
     if proc.returncode == 2:
         return 404, {"error": proc.stderr.strip() or "diff failed"}
-    # rc 0 = identical, 1 = differs, both are fine
-    return 200, {"diff": proc.stdout or proc.stderr, "exit_code": proc.returncode}
+    # rc 0 = identical, 1 = differs, both are fine.
+    # +A/-D counts ride along so the UI can show them on click; the walk
+    # itself no longer pays three forks per row for diffstat.
+    diff_text = proc.stdout or proc.stderr
+    added = sum(1 for ln in diff_text.splitlines()
+                if ln.startswith("+") and not ln.startswith("+++"))
+    removed = sum(1 for ln in diff_text.splitlines()
+                  if ln.startswith("-") and not ln.startswith("---"))
+    return 200, {"diff": diff_text, "added": added, "removed": removed,
+                 "exit_code": proc.returncode}
 
 
 def whiteout_path_for(rel):

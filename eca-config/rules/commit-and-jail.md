@@ -13,3 +13,4 @@ Always-on contract for git commits and the sandbox filesystem.
 2. Changes persist only in the overlay; the host is unaffected until the user copies files over manually.
 3. Do not assume host-side effects (builds, running services, watchers) see edits immediately.
 4. When edits are complete, list which files changed so the user knows what to copy over.
+5. Ask user to perform actions eca is not allowed, eg. sudo and other such, wait for user to report back results. 

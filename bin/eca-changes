@@ -10,15 +10,17 @@
 #   -x, --ignore   extra ignore glob, relative to $HOME (repeatable)
 #   -P, --no-prune walk ignored subtrees too (undoes directory pruning;
 #                  ignored files come back as META stubs under -a)
+#   --stats        add +A/-D counts to MOD/ADD rows (off by default: three
+#                  forks per changed row; the web UI gets counts on click)
 #   --diff REL     unified diff of one staged file against the real one
 #
 # Exit: 0 nothing relevant, 1 relevant changes present, 2 error.
 set -uo pipefail
 export LC_ALL=C
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
-show_all=0 show_meta=0 since="" diff_rel="" changes="" no_prune=0
+show_all=0 show_meta=0 since="" diff_rel="" changes="" no_prune=0 stats=0
 extra_ignore=()
 while (($#)); do
 	case $1 in
@@ -33,6 +35,7 @@ while (($#)); do
 		shift
 		;;
 	-P | --no-prune) no_prune=1 ;;
+	--stats) stats=1 ;;
 	--diff)
 		diff_rel=${2:?--diff needs a path}
 		shift
@@ -280,17 +283,27 @@ while IFS= read -r -d '' p; do
 				status=MOD
 				rank=4
 			fi
-		elif [[ -f $p && -f $real ]] && cmp -s -- "$p" "$real"; then
-			status=META
-			rank=5
+		elif [[ -f $p && -f $real ]]; then
+			# size pre-check: one stat fork beats cmp reading both files,
+			# and differing sizes settle MOD without touching content
+			rsz=$(stat -c '%s' -- "$real" 2>/dev/null || echo '?')
+			if [[ $rsz == "$sz" ]] && cmp -s -- "$p" "$real"; then
+				status=META
+				rank=5
+			else
+				status=MOD
+				rank=4
+			fi
 		else
 			status=MOD
 			rank=4
 		fi
 		sz=${sz:-0}
 		[[ -n $HAVE_NUMFMT ]] && sz=$(numfmt --to=iec-i --suffix=B -- "$sz" 2>/dev/null || echo "$sz")
-		[[ $status == MOD ]] && sz="$sz $(diffstat "$real" "$p")"
-		[[ $status == ADD && $sz != 0 ]] && sz="$sz $(diffstat /dev/null "$p")"
+		if ((stats)); then
+			[[ $status == MOD ]] && sz="$sz $(diffstat "$real" "$p")"
+			[[ $status == ADD && $sz != 0 ]] && sz="$sz $(diffstat /dev/null "$p")"
+		fi
 	fi
 
 	if [[ $rank == 5 ]] && ((! show_all && ! show_meta)); then

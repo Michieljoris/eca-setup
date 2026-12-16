@@ -266,6 +266,9 @@ let POLL_FAILED = false;
 let IN_FLIGHT = false;
 let LAST_SIG = null;
 let LAST_UPDATED = "";
+// Set when /api/list answered from cache while a background walk runs;
+// shown in the poll status so the reader knows fresh data is coming.
+let STALE = false;
 let DIFF_PATH = null;
 let DIFF_SIG = null;
 
@@ -367,6 +370,7 @@ function updatePollStatus() {
   else if (document.hidden) parts.push("poll paused (tab hidden)");
   else parts.push("polling " + fmtInterval(POLL_MS));
   if (LAST_UPDATED) parts.push("updated " + LAST_UPDATED);
+  if (STALE) parts.push("refreshing in background");
   $("polstatus").textContent = parts.join(" · ");
 }
 
@@ -385,6 +389,7 @@ async function loadList(opts) {
     if (j.error) throw new Error(j.error);
     POLL_FAILED = false;
     LAST_UPDATED = new Date().toTimeString().slice(0, 8);
+    STALE = !!j.stale;
     $("changesdir").textContent = j.changes_dir;
     const rows = j.rows || [];
     const changed = force || signature(rows) !== LAST_SIG;
@@ -556,7 +561,10 @@ async function loadDiff(path, isDel) {
     const r = await fetch("/api/diff?path=" + encodeURIComponent(path));
     const j = await r.json();
     if (j.error) { pane.innerHTML = `<div class="diffhead">${esc(path)}</div><div class="placeholder">${esc(j.error)}</div>`; return; }
-    pane.innerHTML = `<div class="diffhead">${esc(path)} <span style="color:var(--dim)">(real &rarr; staged)</span></div>` +
+    const counts = (j.added !== undefined)
+      ? ` <span style="color:#7ee2a8">+${j.added}</span>/<span style="color:#ffa198">-${j.removed}</span>`
+      : "";
+    pane.innerHTML = `<div class="diffhead">${esc(path)} <span style="color:var(--dim)">(real &rarr; staged)</span>${counts}</div>` +
       renderDiff(j.diff);
   } catch (e) {
     pane.innerHTML = `<div class="placeholder">diff failed: ${esc(e.message)}</div>`;
