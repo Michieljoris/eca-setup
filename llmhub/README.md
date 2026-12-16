@@ -33,9 +33,64 @@ The service runs `llmhub.py` against the default config; config edits need
 ## Configure backends
 
 Edit `~/.config/llmhub/config.toml`, one `[[backend]]` per server, then
-restart. Routing: request `model` matches a backend's `models` list or the
-models the backend reports on `/v1/models`; otherwise the first online
-backend wins (fine when one server runs at a time).
+restart. Backends themselves come from the ECA `config.json` providers (see
+`[eca] config`), so model lists are not duplicated.
+
+### Provider preference order
+
+Backends are kept in a preference order, local first and the paid internet
+provider last: `paiton`, `unsloth`, `strata`, `moonshot`, `openrouter`
+(`BACKEND_ORDER` in `llmhub.py`). Override it with `[routing] order = [...]`;
+names not listed keep their config order after the listed ones. The ECA
+config.json provider order is not a preference (openrouter sits first there),
+so without this the fallback would send every unqualified request to the
+internet provider while a local server idled.
+
+The order decides three things:
+
+1. Fallback. A request whose `model` matches no backend goes to the highest
+   preference **online** backend. An explicit `"backend"` field, a
+   `name/model` alias, or a model-name match still wins first, and those
+   steps also walk the backends in preference order, so a model declared on
+   two providers resolves to the preferred one.
+2. `/v1/models`. Only online backends are listed, in preference order. A
+   configured provider that stops answering its probe (strata down, a vllm box
+   rebooted) advertises nothing, so a client cannot pick a model the proxy
+   cannot serve and have it land somewhere else. When no backend is online the
+   list is empty.
+
+   Every id is numbered with its provider's rank: `01/paiton/qwen4`,
+   `05/openrouter/deepseek/deepseek-v4.1-flash-1214`. The rank comes from
+   `BACKEND_ORDER`, not from how many models a server happens to list, so it
+   never moves: paiton 01, unsloth 02, strata 03, moonshot 04, openrouter 05,
+   whatever those servers serve today or next week. A dead provider simply
+   leaves its block out of the answer. Sorting ids alphabetically keeps
+   provider blocks contiguous and in rank order, so a model selector shows
+   provider order whichever way it sorts; inside one block the order stays the
+   declared or served order. Each entry repeats the numbers as fields,
+   `provider_index` (rank) and `index` (position in this answer), for consumers
+   that would rather read them than parse the id.
+3. Dashboard. The backends strip and the footer list render in this order,
+   preferred first. Offline providers stay listed with their error line, so a
+   dead server is visible rather than missing.
+
+### Mirroring the rank in the ECA config
+
+The model keys declared under the `llmhub` provider in ECA's `config.json`
+carry the same rank prefix, which is how their per-model settings attach:
+`limit` (context and output), `extraPayload` and `variants` are keyed by the
+exact model id, so a declared `paiton/qwen4` sitting next to a fetched
+`01/paiton/qwen4` is a duplicate the settings never reach. Current keys:
+`01/paiton/qwen4` and the three `05/openrouter/...` deepseek entries, with
+`defaultModel: "llmhub/01/paiton/qwen4"`.
+
+Change `BACKEND_ORDER` or `[routing] order` and those keys go stale: renumber
+them to match, or the settings detach and the selector shows both forms.
+
+The number never decides routing. `strip_rank()` removes the `NN/` prefix and
+an `llmhub/` provider key, in either order, before matching, so `01/paiton/qwen4`,
+a stale rank, the bare `paiton/qwen4` and `llmhub/paiton/qwen4` all reach the
+same backend, and only the bare name is sent upstream.
 
 ## What it does
 

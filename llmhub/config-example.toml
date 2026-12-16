@@ -6,6 +6,15 @@
 port = 8377                # constant port agents connect to
 host = "0.0.0.0"
 
+[routing]
+# Provider preference order, local first and the paid internet fallback last.
+# It picks the backend for a request whose model matches nothing, breaks ties
+# when two providers declare the same model, and orders the dashboard rows and
+# the /v1/models listing (which only carries online providers). Names not
+# listed here keep their config order after these. Default when absent:
+# order = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
+# order = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
+
 [metrics]
 # sysfs card to read GPU stats from. "" = auto-detect the AMD card with VRAM.
 gpu_card = ""

@@ -44,7 +44,7 @@ Host-side deputies, weak inspection, and logging gaps remain after unmatched dir
 
 Current provider configuration does not match the forwarding policy.
 
-1. **Default model:** `llmhub/paiton/qwen4` selects llmhub at localhost port 8377, but the wrapper neither forwards nor allows that port (`eca-config/config.json:57-59`, `eca-config/config.json:84`).
+1. **Default model:** `llmhub/01/paiton/qwen4` selects llmhub at localhost port 8377, but the wrapper neither forwards nor allows that port (`eca-config/config.json:57-59`, `eca-config/config.json:84`).
 2. **Paiton:** Current configuration uses port 8000, while the wrapper forwards port 8042 (`eca-config/config.json:22-24`, `bin/eca-msb:58`).
 3. **Strata:** Port 8080 is configured but has no forwarding rule (`eca-config/config.json:14-16`).
 4. **Kimi:** `api.kimi.com` has neither an external allow rule nor protected-secret configuration (`eca-config/config.json:76`).

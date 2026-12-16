@@ -777,7 +777,10 @@ function renderSpeedTile(ref, d) {
     }
   }
 
-  ref.val.textContent = decode == null ? "--" : decode.toFixed(1);
+  // decode may be the "inf" sentinel: whole response arrived in one
+  // chunk, so there is no per-token interval to report
+  ref.val.textContent = decode == null ? "--"
+    : (decode === "inf" ? "\u221e" : decode.toFixed(1));
   ref.unit.textContent = streaming ? "tok/s \u00b7 live" : "tok/s";
   ref.unit.className = "unit" + (streaming ? " live" : "");
   statRow(ref, [
@@ -791,7 +794,9 @@ function renderSpeedTile(ref, d) {
   // long generation. The swatch follows the curve colour while streaming.
   const g = (ref.graphs || [])[0];
   if (g) {
-    const hist = done.map(r => r.decode).filter(v => v != null).reverse();
+    // numbers only: the "inf" sentinel has no plot point
+    const hist = done.map(r => r.decode)
+      .filter(v => typeof v === "number").reverse();
     if (streaming && decode != null) hist.push(decode);
     const color = streaming ? "#f2b04c" : (g.color || "#3fe0a5");
     if (g.sw) g.sw.style.background = color;
@@ -901,6 +906,11 @@ async function tick() {
   renderProcs("procs-ram", tp.ram, "ram");
 
   // backends
+  // d.backends arrives in provider preference order (llmhub's BACKEND_ORDER /
+  // [routing] order: paiton, unsloth, strata, moonshot, openrouter), and the
+  // loop below keeps it: the strip, and the footer backend list, read as
+  // "preferred first". Offline providers stay listed with their error line,
+  // so a dead GPU server is visible instead of silently missing.
   // rows are newest-first, so row 0 is the single last-used model overall:
   // it alone is highlighted, and switching provider unhighlights the rest.
   const lastReq = (d.requests||[])[0];
@@ -956,10 +966,11 @@ async function tick() {
   const tb = document.getElementById("reqs"); tb.textContent = "";
   for (const r of (d.requests||[])) {
     const tr = el("tr");
-    const st = r.status === "done" ? "Done" : (r.status.startsWith("error") ? "Error" : r.status);
+    const st = r.status === "done" ? "Done" : (r.status === "empty" ? "Empty"
+      : (r.status.startsWith("error") ? "Error" : r.status));
     tr.append(
       el("td", null, r.time),
-      el("td", "status" + (r.status==="done"?"":r.status.startsWith("error")?" err":" run"), st),
+      el("td", "status" + (r.status==="done"||r.status==="empty"?"":r.status.startsWith("error")?" err":" run"), st),
       el("td", null, r.backend),
       el("td", null, fmtK(r.prompt)),
       el("td", null, fmtK(r.reused)),
@@ -967,7 +978,8 @@ async function tick() {
       el("td", null, r.tok_s==null?"--":r.tok_s.toFixed(1)),
       el("td", null, r.ttft==null?"--":fmtDur(r.ttft)),
       el("td", null, r.prefill==null?"--":fmtTps(r.prefill)),
-      el("td", null, r.decode==null?"--":r.decode.toFixed(1)),
+      el("td", null, r.decode==null?"--"
+        : (r.decode==="inf"?"\u221e":r.decode.toFixed(1))),
       el("td", null, r.duration==null?"--":r.duration.toFixed(1)+" s"));
     tb.append(tr);
   }

@@ -31,6 +31,15 @@ from datetime import datetime
 HISTORY = 120  # samples kept per metric for sparklines
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# Provider preference order, local first and the paid internet fallback last.
+# It decides three things: which online backend an unqualified request lands
+# on, which backend wins when two declare the same model, and the order the
+# backends appear in on the dashboard and in the /v1/models listing. Backend
+# lists are derived from the ECA config.json, whose provider order is not a
+# preference (openrouter happens to sit first there), so the order lives here
+# instead. Override with [routing] order in the config; names not listed keep
+# their config order after these.
+BACKEND_ORDER = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
 # Default source of the service-status box: the repo's own health gate, one
 # directory up. Override with [services] script in the config.
 SERVICES_SCRIPT = os.path.normpath(
@@ -184,6 +193,8 @@ def load_config(path):
     services = cfg.get("services", {})
     disk_health = cfg.get("disk_health", {})
     io_alerts = cfg.get("io_alerts", {})
+    routing = cfg.get("routing", {})
+    order = [str(n).lower() for n in (routing.get("order") or BACKEND_ORDER)]
     backends = []
     eca_path = (cfg.get("eca") or {}).get("config", "")
     if eca_path:
@@ -212,6 +223,14 @@ def load_config(path):
             prev["models"] = list({*prev["models"], *entry["models"]})
             continue
         backends.append(entry)
+    # Preference order, not config order: the ECA config.json lists providers
+    # alphabetically-ish (openrouter first), which would send every
+    # unqualified request to the paid internet fallback while a local server
+    # sits idle. Sort by BACKEND_ORDER (or [routing] order); unlisted names,
+    # extra [[backend]] blocks for instance, keep their config order after the
+    # listed ones, since sort() is stable.
+    rank = {name: i for i, name in enumerate(order)}
+    backends.sort(key=lambda b: rank.get(b["name"].lower(), len(rank)))
     return {
         "host": proxy.get("host", "0.0.0.0"),
         "port": int(proxy.get("port", 8377)),
@@ -1031,7 +1050,10 @@ class RequestLog:
                    tok_s=round(tok_s, 1) if tok_s else tok_s,
                    ttft=round(ttft, 3) if ttft is not None else None,
                    prefill=round(prefill, 1) if prefill else None,
-                   decode=round(decode, 1) if decode else None,
+                   # decode may be the string sentinel "inf"; only
+                   # numeric rates are rounded
+                   decode=round(decode, 1)
+                   if isinstance(decode, (int, float)) else decode,
                    duration=round(time.time() - rec["t0"], 1))
         with self.lock:
             if rec in self.inflight:
@@ -1378,10 +1400,40 @@ def disk_health_loop(cfg, shared):
         time.sleep(interval)
 
 
+RANK_RE = re.compile(r"^(?:\d{1,3}/)+")
+
+
+def strip_rank(model):
+    """Client-side noise off a model string: build_models numbers every id with
+    its listing position ("02/paiton/qwen4"), and a client may also keep the
+    "llmhub" provider key ("llmhub/paiton/qwen4"). Both reduce to what routing
+    and the upstream backend actually need: "paiton/qwen4".
+
+    The number is decoration, so a stale one still routes: only the tail
+    decides the backend.
+    """
+    m = model or ""
+    prev = None
+    while m != prev:  # the two prefixes can arrive in either order
+        prev = m
+        m = RANK_RE.sub("", m)
+        if m.lower().startswith("llmhub/"):
+            m = m[len("llmhub/"):]
+    return m
+
+
 def pick_backend(cfg, model, backend_name=None):
     """Explicit backend name / 'name/model' alias first, then model match,
-    then any online backend."""
+    then the highest-preference online backend.
+
+    cfg["backends"] arrives in preference order (BACKEND_ORDER, or [routing]
+    order in the config), so every "any online backend" step below is a
+    fallback chain paiton -> unsloth -> strata -> moonshot -> openrouter: the
+    local GPU servers win, and the paid internet provider only takes a request
+    when no local server answered the probe.
+    """
     online = [b for b in cfg["backends"] if b["online"]]
+    model = strip_rank(model)  # numbered ids and the llmhub/ key are noise here
     if backend_name:
         for b in online:
             if b["name"] == backend_name:
@@ -1398,11 +1450,10 @@ def pick_backend(cfg, model, backend_name=None):
             if (model_l in [m.lower() for m in b["models"]]
                     or model_l in [s.lower() for s in b["served"]]):
                 return b
-    if len(online) == 1:
-        return online[0]
     if online:
-        return online[0]
-    # nothing online: fall back to first configured so the error names it
+        return online[0]  # highest-preference live provider
+    # nothing online: fall back to the highest-preference configured backend so
+    # the error message names the provider the client meant to reach
     return cfg["backends"][0] if cfg["backends"] else None
 
 
@@ -1419,7 +1470,12 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
         req = json.loads(body) if body else {}
     except json.JSONDecodeError:
         req = {}
-    model = req.get("model") or ""
+    # A client may send the numbered id the /v1/models listing hands out
+    # ("02/paiton/qwen4") or the bare "paiton/qwen4"; both reduce to the same
+    # string before routing, and the bare name is what the upstream backend
+    # knows, so the numbered form never travels past this proxy.
+    model = strip_rank(req.get("model") or "")
+    req["model"] = model
     backend_name = req.pop("backend", None)  # llmhub extension: pick backend
     backend = pick_backend(cfg, model, backend_name)
     if backend is None:
@@ -1507,10 +1563,21 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
                 writer.write(b"%x\r\n" % len(data) + data + b"\r\n")
                 await writer.drain()
 
+        sse_buf = b""  # incomplete SSE line carried across reads
+
         async def consume(data):
             nonlocal prompt_tokens, completion_tokens, reused, first_tok_t, \
-                last_tok_t, usage
-            for line in data.split(b"\n"):
+                last_tok_t, usage, sse_buf
+            # stamp the arrival of this whole read once: every token
+            # parsed from it shares one timestamp, so a response that
+            # lands in a single network read registers first == last
+            # and decode reports infinity deterministically, instead
+            # of depending on how fast the parse loop walks the lines
+            arrived = time.time()
+            # an SSE event can straddle two reads; keep the trailing
+            # fragment so split lines are not silently dropped
+            *lines, sse_buf = (sse_buf + data).split(b"\n")
+            for line in lines:
                 line = line.strip()
                 if not line.startswith(b"data:"):
                     continue
@@ -1523,16 +1590,25 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
                     continue
                 choices = obj.get("choices") or []
                 if choices:
-                    delta = choices[0].get("delta") or {}
+                    ch = choices[0]
+                    delta = ch.get("delta") or {}
                     content = delta.get("content")
-                    if content:
-                        now = time.time()
+                    # a token event is any streamed payload: chat
+                    # content, completion-style text, tool calls, or
+                    # reasoning. Without this a tool-call-only reply
+                    # reports usage tokens but never records a
+                    # first-token moment, so TTFT and decode stay
+                    # blank while tok/s (usage-based) shows.
+                    if (content or ch.get("text") or delta.get("tool_calls")
+                            or delta.get("reasoning")
+                            or delta.get("reasoning_content")):
                         if first_tok_t is None:
-                            first_tok_t = now
+                            first_tok_t = arrived
                             completion_tokens = 0
                         completion_tokens += 1  # fallback count
-                        last_tok_t = now
-                        chunks_out.append(content)
+                        last_tok_t = arrived
+                        if content or ch.get("text"):
+                            chunks_out.append(content or ch.get("text"))
                         with log.lock:
                             rec["first_tok"] = first_tok_t
                             rec["output"] = completion_tokens
@@ -1610,14 +1686,25 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
             p_out = completion_tokens
         dur = max(time.time() - rec["t0"], 1e-6)
         tok_s = p_out / dur if p_out else None
+        # A completed stream that yielded zero tokens is not "done":
+        # label it explicitly so the blank metrics read as an empty
+        # return value, not as missing instrumentation.
+        status = "done" if p_out else "empty"
         ttft = (first_tok_t - rec["t0"]) if (first_tok_t and p_out) else None
         prefill = None
         decode = None
         if ttft and ttft > 0 and prompt_tokens:
             prefill = prompt_tokens / ttft
-        if first_tok_t and last_tok_t and last_tok_t > first_tok_t and p_out > 1:
-            decode = (p_out - 1) / (last_tok_t - first_tok_t)
-        log.finish(rec, "done", prompt=prompt_tokens, reused=reused,
+        if first_tok_t and last_tok_t and p_out > 1:
+            if last_tok_t > first_tok_t:
+                decode = (p_out - 1) / (last_tok_t - first_tok_t)
+            else:
+                # every token arrived in one chunk: generation finished
+                # before the first observable arrival, so the per-token
+                # rate has a zero-length interval -> report infinity as
+                # the marker for whole-response-in-one-arrival
+                decode = "inf"
+        log.finish(rec, status, prompt=prompt_tokens, reused=reused,
                    output=p_out, tok_s=tok_s, ttft=ttft,
                    prefill=prefill, decode=decode)
         cw.close()
@@ -1680,12 +1767,41 @@ def dashboard_html():
 
 
 def build_models(cfg):
-    """OpenAI /v1/models: every backend's models with the backend name as
-    id prefix ("strata/qwen4-35b-a3b"), so each entry routes unambiguously
-    through the name/model alias."""
+    """OpenAI /v1/models: the live backends' models, each id prefixed with the
+    backend name ("strata/qwen4-35b-a3b"), so every entry routes unambiguously
+    through the name/model alias.
+
+    Offline backends are left out entirely: a configured provider that is not
+    answering its probe (strata stopped, a vllm box rebooted) advertises
+    nothing, so a client cannot pick a model the proxy cannot serve and
+    silently land it on another provider. Entries come out in preference order
+    (BACKEND_ORDER / [routing] order), local providers first.
+
+    Every id carries its provider's rank: "01/paiton/qwen4",
+    "05/openrouter/deepseek/deepseek-v4.1-flash-1214". The rank comes from
+    BACKEND_ORDER, not from how many models a backend happens to serve, so it
+    never moves: paiton 01, unsloth 02, strata 03, moonshot 04, openrouter 05,
+    whatever those servers list today or tomorrow. A client that sorts ids
+    alphabetically therefore shows provider order, and a client that keeps
+    array order sees the same thing. Entries also repeat the numbers as fields
+    (`provider_index` = rank, `index` = position in this answer) for consumers
+    that would rather read them than parse the id.
+
+    The rank is what the ECA config mirrors: the model keys declared under the
+    "llmhub" provider carry the same prefix, which is how their limit,
+    extraPayload and variants attach to a ranked id instead of sitting on a
+    duplicate bare entry.
+
+    The prefix is decoration for routing: strip_rank() removes it on the way
+    in, so a ranked id, a stale rank, the bare "paiton/qwen4" and the config's
+    "llmhub/paiton/qwen4" all route identically, and the upstream backend only
+    ever sees the bare name.
+    """
     seen, out = set(), []
     now = int(time.time())
-    for b in cfg["backends"]:
+    for rank, b in enumerate(cfg["backends"], start=1):
+        if not b["online"]:
+            continue
         for mid in (b["served"] or b["models"]):
             key = (b["name"], mid)
             if key in seen:
@@ -1694,8 +1810,9 @@ def build_models(cfg):
             mid_id = mid
             if not mid.lower().startswith(b["name"].lower() + "/"):
                 mid_id = b["name"] + "/" + mid
-            entry = {"id": mid_id, "object": "model", "created": now,
-                     "owned_by": b["name"]}
+            entry = {"id": f"{rank:02d}/{mid_id}", "object": "model",
+                     "created": now, "owned_by": b["name"],
+                     "index": len(out) + 1, "provider_index": rank}
             ctx = (b["ctx_window"] or {}).get(mid)
             if isinstance(ctx, dict):
                 ctx = next((ctx[k] for k in ("max_model_len",

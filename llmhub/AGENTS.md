@@ -34,8 +34,38 @@
    upstream, decodes chunked SSE, timestamps tokens, reassembles a JSON
    response for non-streaming clients, records a row in `RequestLog`.
 5. Routing (`pick_backend`): request `"backend"` field, then `name/model`
-   alias in the model string, then model-name match, then first online
-   backend. Backends are matched by name from config, not URL.
+   alias in the model string, then model-name match, then the highest
+   preference online backend. Backends are matched by name from config, not
+   URL.
+5a. Preference order: `BACKEND_ORDER` (`paiton`, `unsloth`, `strata`,
+   `moonshot`, `openrouter`), overridable with `[routing] order`. `load_config`
+   sorts `cfg["backends"]` by it once, unlisted names keeping their config
+   order after the listed ones (sort is stable), so every downstream walk of
+   that list (fallback pick, model match, `/v1/models`, `/api/stats`, the
+   dashboard strip) is already preference-ordered and must not re-sort. The
+   ECA config.json provider order is not a preference; openrouter is first
+   there, which would make the paid internet provider the default fallback.
+5b. `/v1/models` (`build_models`) lists online backends only: a provider whose
+   probe fails advertises no models, so a client cannot select a model the
+   proxy cannot serve. `/api/stats` keeps offline backends (the dashboard shows
+   their error line), which is the one place the full list is still wanted.
+5c. Model ids are numbered with the provider rank: `build_models` prefixes each
+   id (`01/paiton/qwen4`, `05/openrouter/...`). The rank is `BACKEND_ORDER`
+   position, deliberately not a listing index: an index moves whenever a server
+   serves a different number of models, and these ids are mirrored in the ECA
+   config. Sorting alphabetically keeps provider blocks in rank order, which is
+   what a model selector needs; inside a block the order stays declared/served.
+5d. The ECA `config.json` keys under the `llmhub` provider mirror that rank
+   (`01/paiton/qwen4`, the `05/openrouter/...` deepseek entries,
+   `defaultModel: "llmhub/01/paiton/qwen4"`), because ECA keys per-model
+   `limit`, `extraPayload` and `variants` off the exact model id. Reorder
+   `BACKEND_ORDER` or `[routing] order` and those keys must be renumbered with
+   it, or the settings detach and the selector shows ranked and bare duplicates.
+5e. The number is decoration, never a routing input: `strip_rank()` peels `NN/`
+   and a leading `llmhub/` (in either order) before matching, so ranked,
+   stale-ranked and bare model strings all route the same and only the bare
+   name goes upstream. Keep that invariant; if a change ever makes the number
+   load-bearing, the ECA config breaks with it.
 6. `check_services` — daemon thread running `../scripts/check-services.sh`
    via `subprocess.run` every `[services] interval` seconds (default 15,
    floored at 5). `parse_check_services` splits each line on the literal
@@ -161,7 +191,9 @@
    (lists of rows, like `top_procs`) are skipped by `Sampler.run` when it
    fills the history deques, so they stay out of `/api/stats` `hist`.
 4. Backend additions are config-only (`[[backend]]` blocks); avoid
-   hardcoding names other than in docs/tests.
+   hardcoding names other than in docs/tests and `BACKEND_ORDER`, which is the
+   one name list on purpose: it is a preference, not a backend definition, and
+   `[routing] order` overrides it without a code change.
 5. Periodic threads publish a whole payload dict in one assignment; never
    mutate the published structure in place, because `/api/stats` reads it
    from the event loop while the thread is filling it.

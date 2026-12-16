@@ -9,3 +9,7 @@ secrets.env
 node_modules/
 __pycache__/
 .DS_Store
+.claude/
+.kungfu/
+CLAUDE.md
+.mcp.json

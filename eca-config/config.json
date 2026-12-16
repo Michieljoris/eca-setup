@@ -157,7 +157,7 @@
         "version": "http-1.1"
       },
       "models": {
-        "openrouter/deepseek/deepseek-v4.1-flash-1214": {
+        "05/openrouter/deepseek/deepseek-v4.1-flash-1214": {
           "imageInput": true,
           "limit": {
             "context": 1048576
@@ -175,7 +175,7 @@
           }
         },
 
-        "openrouter/deepseek/deepseek-v4.1-flash-1017": {
+        "05/openrouter/deepseek/deepseek-v4.1-flash-1017": {
           "imageInput": true,
           "limit": {
             "context": 1048576
@@ -192,7 +192,7 @@
             }
           }
         },
-        "openrouter/~deepseek/deepseek-flash-latest": {
+        "05/openrouter/~deepseek/deepseek-flash-latest": {
           "imageInput": true,
           "limit": {
             "context": 1048576
@@ -209,7 +209,7 @@
             }
           }
         },
-        "paiton/qwen4": {
+        "01/paiton/qwen4": {
           "imageInput": true,
           "limit": {
             "output": 65536
@@ -252,7 +252,7 @@
       }
     }
   },
-  "defaultModel": "llmhub/paiton/qwen4",
+  "defaultModel": "llmhub/01/paiton/qwen4",
   "defaultAgent": "my-code",
   "mcpServers": {
     "kiwix": {
