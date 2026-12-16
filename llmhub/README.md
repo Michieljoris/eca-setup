@@ -47,7 +47,7 @@ backend wins (fine when one server runs at a time).
   (`stream_options.include_usage`), otherwise from chunk counting.
 - Samples at 1 Hz from sysfs: GPU busy %, VRAM used/total, temps, power W
   and cap, CPU % and temp, CPU package power (RAPL), system temperature
-  (acpitz, else Nuvoton NCT), disk MB/s, free space for /home, /root and the
+  (Nuvoton NCT6687 "System" sensor, else acpitz), disk MB/s, free space for /home, /root and the
   second disk (override the mount list with `metrics.disks = ["/home",
   "/root"]`), system RAM, network rx/tx MB/s plus cumulative totals
   (loopback excluded), uptime, OS name, codename nickname, kernel and

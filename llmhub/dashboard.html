@@ -35,6 +35,12 @@
   .tile .live { color: var(--orange); font-size: 11px; }
   .tile .live::before { content: "\25cf"; margin-right: 4px; }
   .tile .sub { color: var(--dim); margin: 2px 0 6px; font-size: 12px; }
+  /* Temp tile second line (SSDs): same size and colour as the headline row. */
+  .tile .sub.temp-line { color: var(--orange); font-size: 19px; font-weight: 700;
+                         line-height: 1.2; }
+  .tile .sub.temp-line .hot { color: var(--err); }
+  /* keep "SSDn 41 °" on one line; wrap only between entries */
+  .tile .sub.temp-line span { white-space: nowrap; }
   .tile .sub.promoted { color: var(--text); font-size: 19px; font-weight: 700; line-height: 1.2; }
   .tile .sub.promoted .over { color: var(--orange); }
   .tile .sub.promoted .crit { color: var(--err); }
@@ -54,6 +60,15 @@
   .tile .dbar > div { height: 100%; background: var(--accent); border-radius: 3px; }
   .tile .dbar > div.warn { background: var(--orange); }
   .tile canvas { width: 100%; height: 42px; margin-top: auto; }
+  /* Labelled graphs (Load tile): caption swatch + name above each canvas so
+     each curve is attributable to its sensor. */
+  .tile .graph { margin-top: auto; }
+  .tile .graph + .graph { margin-top: 4px; }
+  .tile .graph canvas { margin-top: 1px; }
+  .tile .gcap { color: var(--dim); font-size: 11px; display: flex;
+                align-items: center; gap: 5px; }
+  .tile .gcap .swatch { width: 8px; height: 8px; border-radius: 2px;
+                        display: inline-block; }
 
   .mid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 16px; margin-top: 16px; }
   @media (max-width: 1100px) { .mid { grid-template-columns: 1fr; } }
@@ -200,8 +215,11 @@ const TILES = [
   // .promoted) and is rendered by renderPowerSub, not by the generic loop.
   { key: "power",  label: "GPU Power (VRAM)", subonly: true },
   { key: "load",   label: "Load",
-    fmt: s => "GPU " + (s.gpu_pct==null?"--":s.gpu_pct) + " % / CPU " + (s.cpu_pct==null?"--":s.cpu_pct.toFixed(0)) + " %",
-    sub: s => s.cpu_threads ? (s.cpu_threads + " threads") : "" },
+    fmt: s => "CPU " + (s.cpu_pct==null?"--":s.cpu_pct.toFixed(0)) + " % / GPU " + (s.gpu_pct==null?"--":s.gpu_pct) + " %",
+    sub: s => s.cpu_threads ? (s.cpu_threads + " threads") : "",
+    // one labelled graph per sensor; GPU keeps the tile's original green curve
+    graphs: [{ histKey: "cpu_pct", label: "CPU", color: "#f2b04c" },
+             { histKey: "gpu_pct", label: "GPU", color: "#3fe0a5" }] },
   { key: "disk",   label: "Disk IO",    bars: true },
   { key: "net",    label: "Network",    bars: true },
   { key: "uptime", label: "Uptime / OS", nograph: true, fmt: s => s.uptime_s==null?"--":fmtUptime(s.uptime_s), sub: s => [s.os_pretty, s.os_nick?("nick: "+s.os_nick):null, s.kernel?("linux "+s.kernel):null, s.rocm?("rocm "+s.rocm):null].filter(Boolean).join("  ") || "" },
@@ -289,10 +307,19 @@ for (const t of TILES) {
   const lab = el("div", "label", t.label);
   const val = (t.bars || t.subonly) ? null
     : el("div", "value" + (t.temp ? " temp" : spd ? " big" : ""), "--");
-  const sub = (t.bars || spd) ? null : el("div", "sub" + (t.subonly ? " promoted" : ""), "");
+  const sub = (t.bars || spd) ? null
+    : el("div", "sub" + (t.subonly ? " promoted" : "") + (t.temp ? " temp-line" : ""), "");
   const bars = t.bars ? el("div", "dbars") : null;
-  const cv = t.nograph ? null : el("canvas");
+  const cv = (t.nograph || t.graphs) ? null : el("canvas");
   if (cv) { cv.width = 260; cv.height = 42; }
+  // multiple labelled graphs: one caption + canvas pair per series
+  const graphs = t.graphs ? t.graphs.map(g => {
+    const c = el("canvas"); c.width = 260; c.height = 42;
+    const sw = el("span", "swatch"); sw.style.background = g.color;
+    const cap = el("div", "gcap"); cap.append(sw, document.createTextNode(g.label));
+    const wrap = el("div", "graph"); wrap.append(cap, c);
+    return { wrap, cv: c, histKey: g.histKey, color: g.color };
+  }) : null;
   d.append(lab);
   let unit = null, stat = null;
   if (spd) {
@@ -307,9 +334,10 @@ for (const t of TILES) {
     d.append(sub);
   }
   if (bars) d.append(bars);
+  if (graphs) graphs.forEach(g => d.append(g.wrap));
   if (cv) d.append(cv);
   tilesDiv.append(d);
-  tileRefs[t.key] = { tile: d, val, sub, bars, cv, unit, stat };
+  tileRefs[t.key] = { tile: d, val, sub, bars, cv, graphs, unit, stat };
 }
 
 function sparkline(cv, data, color) {
@@ -599,14 +627,21 @@ async function tick() {
     else if (t.key === "uptime") cur = s;
     else if (t.key === "diskfree") cur = s;
     if (t.key === "temp") {
-      // Each sensor above 70 C renders red; the rest stay orange.
-      const parts = [["CPU", s.cpu_temp_c], ["GPU", s.temp_c], ["Sys", s.sys_temp_c]]
-        .concat((s.ssd_temp_c || []).map(v => ["SSD", v]));
+      // Headline line: Sys / CPU / GPU. SSD temps go on a second line, styled
+      // like the headline (see .sub.temp-line). Each sensor above 70 C renders
+      // red; the rest stay orange.
+      const parts = [["Sys", s.sys_temp_c], ["CPU", s.cpu_temp_c], ["GPU", s.temp_c]];
       ref.val.textContent = "";
       parts.forEach(([l, v], i) => {
         if (i) ref.val.append(document.createTextNode(" / "));
         ref.val.append(el("span", v != null && v > 70 ? "hot" : "",
           l + " " + (v==null?"--":v.toFixed(0)) + " \u00b0"));
+      });
+      ref.sub.textContent = "";
+      (s.ssd_temp_c || []).forEach((v, i) => {
+        if (i) ref.sub.append(document.createTextNode(" / "));
+        ref.sub.append(el("span", v != null && v > 70 ? "hot" : "",
+          "SSD" + (i + 1) + " " + (v==null?"--":v.toFixed(0)) + " \u00b0"));
       });
     } else if (t.subonly) {
       renderPowerSub(ref.sub, s);
@@ -614,12 +649,17 @@ async function tick() {
       ref.val.textContent = t.fmt(cur);
       ref.sub.textContent = t.sub(s);
     }
-    const histKey = {
-      load: "gpu_pct", temp: "temp_c", power: "power_w",
-    }[t.key];
-    const hist = (d.hist || {})[histKey] || [];
-    if (!t.nograph) {
-      sparkline(ref.cv, hist, t.temp ? "#f2b04c" : "#3fe0a5");
+    if (ref.graphs) {
+      const hd = d.hist || {};
+      for (const g of ref.graphs) sparkline(g.cv, hd[g.histKey] || [], g.color);
+    } else {
+      const histKey = {
+        temp: "temp_c", power: "power_w",
+      }[t.key];
+      const hist = histKey ? ((d.hist || {})[histKey] || []) : [];
+      if (!t.nograph) {
+        sparkline(ref.cv, hist, t.temp ? "#f2b04c" : "#3fe0a5");
+      }
     }
   }
 

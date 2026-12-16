@@ -227,18 +227,45 @@ def find_cpu_hwmon():
 
 
 def find_sys_hwmon():
-    """Locate a system/chassis temperature sensor (acpitz, else Nuvoton NCT)."""
+    """Locate a system/chassis temperature sensor (Nuvoton NCT, else acpitz)."""
     try:
         fallback = None
         for h in sorted(os.listdir("/sys/class/hwmon")):
             name = read_first_line(f"/sys/class/hwmon/{h}/name")
-            if name == "acpitz":
+            if name and name.startswith(("nct6", "nct7")):
                 return f"/sys/class/hwmon/{h}"
-            if fallback is None and name and name.startswith(("nct6",)):
+            if fallback is None and name == "acpitz":
                 fallback = f"/sys/class/hwmon/{h}"
         return fallback
     except OSError:
         return None
+
+
+def sys_temp_input(hwmon):
+    """temp*_input path of the system sensor inside a hwmon dir.
+
+    Nuvoton NCT6687 numbers its inputs by board header order and labels
+    temp1 "CPU" (80 C at idle here); the chassis reading is the input whose
+    label says "System". Fall back to the lowest-numbered input when no
+    label matches, so acpitz (single unlabelled input) keeps working.
+    """
+    if not hwmon:
+        return None
+    default = None
+    try:
+        names = sorted(os.listdir(hwmon))
+    except OSError:
+        return None
+    for f in names:
+        if not f.endswith("_input") or not f.startswith("temp"):
+            continue
+        path = os.path.join(hwmon, f)
+        label = (read_first_line(os.path.join(hwmon, f[:-6] + "_label")) or "").lower()
+        if label in ("system", "sys", "system 1", "sys temp"):
+            return path
+        if default is None:
+            default = path
+    return default
 
 
 def find_rapl_package():
@@ -326,7 +353,7 @@ class Sampler:
         self.dev = find_gpu_card(cfg["gpu_card"])
         self.hwmon = find_hwmon(self.dev) if self.dev else None
         self.cpu_hwmon = find_cpu_hwmon()
-        self.sys_hwmon = find_sys_hwmon()
+        self.sys_temp_input = sys_temp_input(find_sys_hwmon())
         self.ssd_hwmons = find_ssd_hwmons()
         self.rapl_pkg = find_rapl_package()
         self.gpu_name = None
@@ -562,8 +589,8 @@ class Sampler:
             v = read_first_line(f"{self.cpu_hwmon}/temp1_input")
             if v and v.isdigit():
                 s["cpu_temp_c"] = round(int(v) / 1000.0, 1)
-        if self.sys_hwmon:
-            v = read_first_line(f"{self.sys_hwmon}/temp1_input")
+        if self.sys_temp_input:
+            v = read_first_line(self.sys_temp_input)
             if v and v.isdigit():
                 s["sys_temp_c"] = round(int(v) / 1000.0, 1)
         ssd_temps = []

@@ -62,15 +62,21 @@
    fixed offsets (see `read_gpu_metrics_bin`). Offsets follow
    `rsmi_gpu_metrics_t` v1; the PCIe bandwidth fields are unpopulated on
    ROCm 10 — the PCIe tile was dropped because of this. System temp comes
-   from acpitz (Nuvoton NCT as fallback); CPU power comes from Intel RAPL
+   from the Nuvoton NCT chip (nct6687, `temp*_label` == "System"; acpitz as
+   fallback); CPU power comes from Intel RAPL
    `energy_uj` deltas (`find_rapl_package`, wrap handled via
    `max_energy_range_uj`; the kernel exposes it 0400 root-only, so
    `scripts/60-powercap.rules` must be installed to `/etc/udev/rules.d` and
    triggered once — without it `cpu_power_w` stays None and the Power tile
    degrades to GPU-only). Dashboard-wise, CPU temp and system temp share
-   the GPU temp tile (`Temp`), CPU power is added to the GPU power tile
+   the GPU temp tile (`Temp`: headline `Sys / CPU / GPU`, second line
+   `SSDn ...` in the headline font and color via class `.sub.temp-line`),
+   CPU power is added to the GPU power tile
    (`Power`, headline = total), and the GPU/CPU load tiles were merged into
-   one `Load` tile. VRAM was folded into the GPU power tile
+   one `Load` tile (headline `CPU / GPU`, plus one labelled graph per sensor:
+   `TILES[].graphs` = `[{histKey, label, color}]`, rendered as a `.graph`
+   caption + canvas pair each; GPU keeps the green curve, CPU is orange).
+   VRAM was folded into the GPU power tile
    (`GPU Power (VRAM)`); the VRAM tile and its sparkline were dropped. The
    tile is `subonly` (`TILES` flag): no total-watts headline, and the
    sub-line carries the headline font, color and placement via class
