@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ECA network topology: current vs proposed</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;
+--ok:#3fb950;--bad:#f85149;--warn:#d29922;--info:#58a6ff;--mute:#6e7681}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:18px 24px 10px}
+h1{margin:0 0 6px;font-size:20px}
+.sub{color:var(--dim);font-size:13px;max-width:1100px}
+.controls{display:flex;gap:8px;align-items:center;padding:10px 24px;flex-wrap:wrap}
+button{background:var(--panel);color:var(--fg);border:1px solid var(--line);
+border-radius:6px;padding:6px 14px;font:13px inherit;cursor:pointer}
+button.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-left:auto;font-size:12px;color:var(--dim)}
+.legend i{display:inline-block;width:22px;height:0;border-top:3px solid;vertical-align:middle;margin-right:5px}
+.wrap{padding:0 24px 24px;overflow-x:auto}
+svg{background:var(--panel);border:1px solid var(--line);border-radius:8px;display:block}
+table{border-collapse:collapse;width:100%;margin:8px 0 0;font-size:13px}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th{background:#21262d;color:var(--dim);font-weight:600}
+td.k{color:var(--dim);white-space:nowrap}
+h2{font-size:16px;margin:26px 0 4px}
+.note{color:var(--dim);font-size:12.5px;margin:4px 0 0}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
+section{padding:0 24px 8px}
+</style>
+</head>
+<body>
+<header>
+<h1>ECA network topology: traffic classes, proxying, and firewalling</h1>
+<p class="sub">Left to right: the jailed ECA tree, the netns firewall, the proxy listeners, host services, and the
+external internet. Every arrow is a measured flow. Red arrows are leaks or blocked paths that were verified from
+inside the jail. Toggle between the current wiring and the proposed lockdown.</p>
+</header>
+
+<div class="controls">
+<button id="b-cur" class="on">Current wiring</button>
+<button id="b-prop">Proposed lockdown</button>
+<div class="legend">
+<span><i style="border-color:#3fb950"></i>allowed</span>
+<span><i style="border-color:#f85149"></i>blocked or leak</span>
+<span><i style="border-color:#d29922"></i>shared or conditional</span>
+<span><i style="border-color:#6e7681"></i>masked by proposal</span>
+</div>
+</div>
+
+<div class="wrap"><svg id="svg" viewBox="0 0 1260 620" width="1260" height="620" role="img"
+aria-label="ECA network data flow diagram"></svg></div>
+
+<section>
+<h2>Traffic classes</h2>
+<p class="note">Counts come from <code>~/jai-net/audit.jsonl</code>, 25,467 records, 2026-12-04 to 2026-12-16,
+49 distinct hosts. Status column is what the agent gets today.</p>
+<table id="classes">
+<thead><tr><th>#</th><th>Class</th><th>Path today</th><th>Enforcement today</th><th>Status</th><th>Under proposal</th></tr></thead>
+<tbody></tbody>
+</table>
+</section>
+
+<section>
+<h2>Verified facts behind the red arrows</h2>
+<table id="facts">
+<thead><tr><th>#</th><th>Fact</th><th>Measurement</th></tr></thead>
+<tbody></tbody>
+</table>
+<p class="note">Research artifact. No service, proxy, or jail file was changed to produce this page.</p>
+</section>
+
+<script>
+"use strict";
+const ZONES = [
+ {x:16,  y:90, w:280, t:"JAIL  netns+mnt+pid+user, uid 0 to mj"},
+ {x:332, y:90, w:196, t:"JAILED NETNS  firewall"},
+ {x:564, y:90, w:196, t:"PROXY LISTENERS"},
+ {x:796, y:90, w:232, t:"HOST  uid mj"},
+ {x:1064,y:90, w:180, t:"EXTERNAL"}
+];
+const NODES = [
+ {x:36,  y:124,w:240,h:58,t:"ECA server (jailed)",s:["model API client, tool runner"]},
+ {x:36,  y:194,w:240,h:58,t:"Tool subprocesses",s:["shell, hooks, stdio MCP","inherit the same netns"]},
+ {x:36,  y:264,w:240,h:58,t:"Full capabilities",s:["CapEff 41 caps, NNP=0","Seccomp=0"]},
+ {x:36,  y:334,w:240,h:58,t:"AF_UNIX clients",s:["9 of 15 sockets connect"]},
+ {x:36,  y:404,w:240,h:48,t:"DNS resolution",s:["UDP off, getent fails"]},
+ {x:36,  y:464,w:240,h:60,t:"Boundary note",s:["namespaces set before exec,","so every child inherits them"]},
+
+ {x:350, y:124,w:160,h:86,t:"nft inet eca_egress",s:["output policy drop","allow lo:3128","allow lo:5555-5558","allow lo:24282-24292"]},
+ {x:350, y:222,w:160,h:56,t:"default drop",s:["counter + log 10/s","3389 timeout verified"]},
+ {x:350, y:290,w:160,h:70,t:"Ruleset writable today",s:["CAP_NET_ADMIN held","create + delete verified","proposal: drop caps"]},
+ {x:350, y:372,w:160,h:70,t:"Unix socket path",s:["cur: direct to /run","proposal: bind over","inaccessible/sock"]},
+
+ {x:582, y:124,w:160,h:76,t:"mitmproxy :3128",s:["jail listener","cur: open tunnel","prop: host allowlist"]},
+ {x:582, y:212,w:160,h:76,t:"mitmproxy :3129",s:["bridge listener","proposed only"]},
+ {x:582, y:300,w:160,h:76,t:"Kill switch addon",s:["proposed: host allowlist","deny returns 502"]},
+
+ {x:814, y:124,w:196,h:86,t:"MCP bridges (host)",s:["kagi 5555, kiwix 5556","distill 5557, fetch 5558","proxy: :3128 today, :3129 proposed"]},
+ {x:814, y:222,w:196,h:86,t:"Local inference + UI",s:["llmhub 8377, paiton 8000","unsloth 8888, eca-changes 8642","reached only through the proxy"]},
+ {x:814, y:320,w:196,h:76,t:"Host loopback services",s:["cups 631, ports 3000, 3389","mirrored into guest loopback"]},
+ {x:814, y:408,w:196,h:76,t:"/run unix sockets",s:["dbus, snapd, polkit","mullvad, cups, rpcbind"]},
+
+ {x:1074,y:124,w:160,h:200,t:"External internet",s:["openrouter.ai","api.kimi.com","models.dev","npmjs, pypi","github.com","eca.dev","arbitrary web"]},
+ {x:1074,y:344,w:160,h:60,t:"Any host:port",s:["current tunnel target","loopback deputies"]}
+];
+
+const C = {ok:"#3fb950", bad:"#f85149", warn:"#d29922", mute:"#6e7681"};
+/* m: both | cur | prop.  pts: polyline anchor list. */
+const EDGES = [
+ {m:"both", c:C.ok,   pts:[[156,124],[156,26],[912,26],[912,124]],
+  lab:"TCP lo:5555-5558 (nft allow): kagi, kiwix, distill, fetch", lx:534, ly:18},
+ {m:"both", c:C.ok,   pts:[[276,153],[350,153]], lab:"lo:3128", lx:313, ly:145},
+ {m:"both", c:C.ok,   pts:[[276,223],[330,223],[330,185],[350,185]], lab:"5555-5558", lx:344, ly:217, an:"start"},
+ {m:"both", c:C.ok,   pts:[[510,153],[582,153]], lab:"allow", lx:546, ly:145},
+ {m:"cur",  c:C.bad,  dash:"5 4", pts:[[276,293],[350,293]], lab:"rewrite ruleset", lx:313, ly:285},
+ {m:"cur",  c:C.bad,  pts:[[276,363],[350,363]], lab:"connect", lx:313, ly:355},
+ {m:"prop", c:C.mute, dash:"5 4", pts:[[276,363],[350,363]], lab:"masked", lx:313, ly:355},
+ {m:"prop", c:C.ok,   dash:"5 4", pts:[[814,150],[770,150],[770,250],[742,250]]},
+ {m:"cur",  c:C.warn, pts:[[814,138],[758,138],[758,168],[742,168]]},
+ {m:"both", c:C.ok,   pts:[[742,190],[782,190],[782,265],[814,265]]},
+ {m:"cur",  c:C.bad,  pts:[[742,196],[794,196],[794,358],[814,358]], lab:"deputy", lx:800, ly:312, an:"start"},
+ {m:"cur",  c:C.bad,  pts:[[430,442],[430,580],[912,580],[912,484]], lab:"AF_UNIX to /run sockets", lx:671, ly:572},
+ {m:"prop", c:C.mute, dash:"5 4", pts:[[430,442],[430,580],[912,580],[912,484]], lab:"masked, EACCES", lx:671, ly:572},
+ {m:"cur",  c:C.bad,  pts:[[650,124],[650,74],[1140,74],[1140,124]],
+  lab:"current: open CONNECT to any host:port (verified 200 to 127.0.0.1:631)", lx:895, ly:68},
+ {m:"prop", c:C.ok,   pts:[[674,124],[674,58],[1166,58],[1166,124]],
+  lab:"proposed: host allowlist, deny returns 502", lx:895, ly:50},
+ {m:"both", c:C.ok,   pts:[[1010,160],[1074,160]], lab:"web", lx:1042, ly:152},
+ {m:"both", c:C.bad,  dash:"3 3", pts:[[1154,324],[1154,344]]}
+];
+
+const CLASSES = [
+ ["1","Model providers","jail -> nft allow lo:3128 -> proxy -> openrouter.ai, api.kimi.com, models.dev",
+  "nft port allow plus proxy, no destination check","works, about 2270 records","allowlist keeps these three hosts"],
+ ["2","Package registries","same path -> registry.npmjs.org, pypi.org, files.pythonhosted.org",
+  "nft port allow plus proxy","works, about 1520 records","allowlist keeps the registries"],
+ ["3","Code and docs","same path -> github.com, api.github.com, raw.githubusercontent.com, eca.dev",
+  "nft port allow plus proxy","works, about 400 records","allowlist keeps github and eca.dev read-only"],
+ ["4","Local inference and UI","jail -> :3128 -> llmhub 8377, paiton 8000, unsloth 8888, eca-changes 8642",
+  "NO_PROXY=::1 forces loopback through the proxy; nft does not allow those ports","works, about 8800 records",
+  "keep the ports on the allowlist or add them to nft"],
+ ["5","Web search and fetch","jail -> nft allow lo:5555-5558 -> host bridges -> their own listener",
+  "nft port allowlist; bridge egress unrestricted","works, unaffected by jail policy","bridges move to :3129, jail cannot reach it"],
+ ["6","Proxy deputy to host loopback","proxy -> 127.0.0.1:631 and 127.0.0.1:8888","none",
+  "LEAK, CONNECT returned 200","denied by allowlist"],
+ ["7","Arbitrary host:port tunnel","proxy -> any host and port","none","LEAK, open tunnel","denied, 502"],
+ ["8","Unix sockets","jail -> /run dbus, snapd, polkit, mullvad, cups, rpcbind, uuidd, golim",
+  "none","LEAK, 9 of 15 connectable","masked with inaccessible/sock, EACCES"],
+ ["9","Firewall rewrite","jail -> nft, CAP_NET_ADMIN held","none",
+  "LEAK, table create and delete verified","caps dropped plus no_new_privs"],
+ ["10","Other loopback ports","jail -> 127.0.0.1:3389","nft output policy drop","blocked, timeout after 5006 ms","unchanged"],
+ ["11","Direct external IP","jail -> 1.1.1.1:443","no interface, no route","blocked, rc 1","unchanged"],
+ ["12","DNS","jail -> UDP 53","pasta --no-udp","blocked, getent rc 2","unchanged"],
+ ["13","git and binary downloads","jail -> proxy -> github, registries, arbitrary files","open proxy",
+  "works today","only if added to the allowlist deliberately"]
+];
+
+const FACTS = [
+ ["1","Non-allowlisted loopback port","connect to 127.0.0.1:3389 timed out after 5006 ms"],
+ ["2","Allowlisted ports","connect to 127.0.0.1:3128 took 6 ms, 127.0.0.1:5555 took 5 ms"],
+ ["3","Open tunnel","CONNECT to example.com:443, 127.0.0.1:631 and 127.0.0.1:8888 all returned HTTP/1.1 200"],
+ ["4","Metadata address","CONNECT to 169.254.169.254:80 returned 502, no route on the host"],
+ ["5","Unix sockets","9 of 15 probed sockets accepted an AF_UNIX connect"],
+ ["6","Capabilities","CapEff 000001ffffffffff, NoNewPrivs 0, Seccomp 0"],
+ ["7","Netfilter write","created and deleted table inet scratch_probe from inside the jail"],
+ ["8","Nested namespace","unshare --net yields loopback only and it stays DOWN; inner pasta fails on uid_map"],
+ ["9","nft matching","meta skuid supported; socket cgrouplevel and meta skbpath unsupported in nft 1.1.6"],
+ ["10","Traffic volume","25467 audit records, 49 distinct hosts, 2026-12-04 to 2026-12-16"]
+];
+
+/* ---------------------------------------------------------------- renderer */
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("svg");
+const el = (n, a) => { const e = document.createElementNS(NS, n);
+  for (const k in a) e.setAttribute(k, a[k]); return e; };
+
+function defs() {
+  const d = el("defs", {});
+  for (const [name, col] of [["ok", C.ok], ["bad", C.bad], ["warn", C.warn], ["mute", C.mute]]) {
+    const m = el("marker", {id: "a-" + name, viewBox: "0 0 10 10", refX: 9, refY: 5,
+      markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse"});
+    m.appendChild(el("path", {d: "M 0 0 L 10 5 L 0 10 z", fill: col}));
+    d.appendChild(m);
+  }
+  svg.appendChild(d);
+}
+function markerFor(col) {
+  if (col === C.ok) return "url(#a-ok)";
+  if (col === C.bad) return "url(#a-bad)";
+  if (col === C.warn) return "url(#a-warn)";
+  return "url(#a-mute)";
+}
+
+function drawZones() {
+  for (const z of ZONES) {
+    svg.appendChild(el("rect", {x: z.x, y: z.y, width: z.w, height: 450, rx: 8,
+      fill: "#0d1117", stroke: "#30363d"}));
+    const t = el("text", {x: z.x + 12, y: z.y + 20, fill: "#8b949e",
+      "font-size": 12, "letter-spacing": "0.4"});
+    t.textContent = z.t; svg.appendChild(t);
+  }
+}
+function drawNodes() {
+  for (const n of NODES) {
+    svg.appendChild(el("rect", {x: n.x, y: n.y, width: n.w, height: n.h, rx: 6,
+      fill: "#21262d", stroke: "#30363d"}));
+    const t = el("text", {x: n.x + 10, y: n.y + 20, fill: "#e6edf3",
+      "font-size": 12.5, "font-weight": 600});
+    t.textContent = n.t; svg.appendChild(t);
+    n.s.forEach((s, i) => {
+      const st = el("text", {x: n.x + 10, y: n.y + 36 + i * 14, fill: "#8b949e", "font-size": 11});
+      st.textContent = s; svg.appendChild(st);
+    });
+  }
+}
+
+let gEdges = null;
+function drawEdge(e) {
+  const pts = e.pts.map(p => p.join(",")).join(" ");
+  const pl = el("polyline", {points: pts, fill: "none", stroke: e.c, "stroke-width": 2,
+    "marker-end": markerFor(e.c)});
+  if (e.dash) pl.setAttribute("stroke-dasharray", e.dash);
+  gEdges.appendChild(pl);
+  if (!e.lab) return;
+  const w = e.lab.length * 5.9 + 10;
+  const anchor = e.an || "middle";
+  const x0 = anchor === "start" ? e.lx - 5 : anchor === "end" ? e.lx - w + 5 : e.lx - w / 2;
+  gEdges.appendChild(el("rect", {x: x0, y: e.ly - 11, width: w, height: 15, rx: 3,
+    fill: "#161b22", opacity: 0.92}));
+  const t = el("text", {x: e.lx, y: e.ly, fill: e.c, "font-size": 10.5, "text-anchor": anchor});
+  t.textContent = e.lab; gEdges.appendChild(t);
+}
+
+function render(mode) {
+  if (gEdges) gEdges.remove();
+  gEdges = el("g", {}); svg.appendChild(gEdges);
+  for (const e of EDGES) if (e.m === "both" || e.m === mode) drawEdge(e);
+}
+
+function fillTable(id, rows, colourCol) {
+  const body = document.querySelector("#" + id + " tbody");
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    r.forEach((cell, i) => {
+      const td = document.createElement("td");
+      td.textContent = cell;
+      if (i === 0) td.className = "k";
+      if (colourCol && i === colourCol && /^LEAK/.test(cell)) td.className = "bad";
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  }
+}
+
+defs(); drawZones(); drawNodes(); render("cur");
+fillTable("classes", CLASSES, 4);
+fillTable("facts", FACTS, 0);
+
+const bCur = document.getElementById("b-cur"), bProp = document.getElementById("b-prop");
+function set(mode) {
+  render(mode);
+  bCur.classList.toggle("on", mode === "cur");
+  bProp.classList.toggle("on", mode === "prop");
+}
+bCur.onclick = () => set("cur");
+bProp.onclick = () => set("prop");
+if (location.hash === "#prop") set("prop");
+</script>
+</body>
+</html>
