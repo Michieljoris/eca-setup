@@ -38,11 +38,13 @@ HERE = Path(__file__).resolve().parent
 ECA = shutil.which("eca-changes") or str(HOME / ".local" / "bin" / "eca-changes")
 CHANGES_DIR = None  # detected from eca-changes output
 
-# /api/list response cache: [monotonic_ts, body]
-_list_cache = [0.0, None]
-LIST_TTL = 120.0  # seconds; the UI polls every 5s and a full walk takes
-# ~20-30s, so a short TTL would keep a walk permanently in flight. POST
-# handlers invalidate explicitly after jail<->host copies.
+# /api/list response cache: {no_prune: (monotonic_ts, body)}. The pruning
+# walk and the full (-P) walk produce different bodies, so each variant
+# gets its own entry. LIST_TTL is generous because the UI polls every 5s
+# and a full walk can take a while; POST handlers invalidate explicitly
+# after jail<->host copies.
+_list_cache = {}
+LIST_TTL = 120.0
 
 STATUSES = {"DEL", "ADD", "MOD", "OPAQUE", "META", "NOOP"}
 
@@ -109,6 +111,32 @@ def parse_list(stdout):
     return rows
 
 
+def parse_summary(stdout):
+    """Pull eca-changes' tally lines into a dict:
+
+    relevant: N  (deleted d, added a, modified m, opaque o)
+    hidden:   N ignored, M pruned subtrees, X metadata-only, Y no-op whiteouts
+
+    The "pruned subtrees" field only exists in the pruning version of
+    eca-changes, so its presence doubles as a version marker for the UI.
+    Older output simply leaves the field out.
+    """
+    summary = {}
+    for line in stdout.splitlines():
+        m = re.match(r"^relevant:\s+(\d+)", line)
+        if m:
+            summary["relevant"] = int(m.group(1))
+        m = re.match(
+            r"^hidden:\s+(\d+) ignored,\s+(\d+) pruned subtrees,"
+            r"\s+(\d+) metadata-only,\s+(\d+) no-op whiteouts", line)
+        if m:
+            summary["ignored"] = int(m.group(1))
+            summary["pruned"] = int(m.group(2))
+            summary["meta"] = int(m.group(3))
+            summary["noop"] = int(m.group(4))
+    return summary
+
+
 def read_noise_defaults():
     """Read jai's masked-path defaults (~/.jai/.defaults) for the UI's
     noise filter. Accepts a JSON array of globs or one pattern per line
@@ -135,21 +163,25 @@ def read_noise_defaults():
     return pats
 
 
-def handle_list():
+def handle_list(no_prune=False):
     # The UI polls this on a timer and a full walk takes ~20-30s over a
     # large overlay; cache the body briefly so concurrent/rapid polls do
-    # not stack duplicate eca-changes processes.
+    # not stack duplicate eca-changes processes. no_prune=True passes -P
+    # so eca-changes walks ignored subtrees instead of pruning them.
     now = time.monotonic()
-    if CHANGES_DIR and _list_cache[1] is not None and now - _list_cache[0] < LIST_TTL:
-        return 200, _list_cache[1]
+    hit = _list_cache.get(bool(no_prune))
+    if CHANGES_DIR and hit is not None and now - hit[0] < LIST_TTL:
+        return 200, hit[1]
     changes = detect_changes_dir()
-    proc = run_eca(["-a", "-m"])
+    args = ["-a", "-m"] + (["-P"] if no_prune else [])
+    proc = run_eca(args)
     rows = parse_list(proc.stdout)
     body = {"changes_dir": str(changes), "rows": rows,
             "noise": read_noise_defaults(),
+            "summary": parse_summary(proc.stdout),
+            "no_prune": bool(no_prune),
             "exit_code": proc.returncode}
-    _list_cache[0] = now
-    _list_cache[1] = body
+    _list_cache[bool(no_prune)] = (now, body)
     return 200, body
 
 
@@ -272,7 +304,7 @@ def handle_jail_to_host(payload):
         except Exception as e:  # noqa: BLE001
             results.append({"path": rel, "ok": False, "msg": str(e)})
     ok = all(r["ok"] for r in results) and results
-    _list_cache[0] = 0.0  # invalidate: overlay state just changed
+    _list_cache.clear()  # invalidate: overlay state just changed
     return (200 if ok else 500), {"results": results}
 
 
@@ -319,7 +351,7 @@ def handle_host_to_jail(payload):
         except Exception as e:  # noqa: BLE001
             results.append({"path": rel, "ok": False, "msg": str(e)})
     ok = all(r["ok"] for r in results) and results
-    _list_cache[0] = 0.0  # invalidate: overlay state just changed
+    _list_cache.clear()  # invalidate: overlay state just changed
     return (200 if ok else 500), {"results": results}
 
 
@@ -347,7 +379,8 @@ class Handler(BaseHTTPRequestHandler):
                 html = (HERE / "index.html").read_bytes()
                 self._send(200, html, "text/html")
             elif url.path == "/api/list":
-                code, body = handle_list()
+                q = parse_qs(url.query)
+                code, body = handle_list("1" in q.get("no_prune", []))
                 self._send(code, body)
             elif url.path == "/api/diff":
                 code, body = handle_diff(parse_qs(url.query))

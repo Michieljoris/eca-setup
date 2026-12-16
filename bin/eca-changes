@@ -8,6 +8,8 @@
 #   -m, --meta     show metadata-only copy-ups and no-op whiteouts
 #   -s, --since    only entries newer than SINCE (find -newermt syntax)
 #   -x, --ignore   extra ignore glob, relative to $HOME (repeatable)
+#   -P, --no-prune walk ignored subtrees too (undoes directory pruning;
+#                  ignored files come back as META stubs under -a)
 #   --diff REL     unified diff of one staged file against the real one
 #
 # Exit: 0 nothing relevant, 1 relevant changes present, 2 error.
@@ -16,7 +18,7 @@ export LC_ALL=C
 
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
 
-show_all=0 show_meta=0 since="" diff_rel="" changes=""
+show_all=0 show_meta=0 since="" diff_rel="" changes="" no_prune=0
 extra_ignore=()
 while (($#)); do
 	case $1 in
@@ -30,6 +32,7 @@ while (($#)); do
 		extra_ignore+=("${2:?--ignore needs a pattern}")
 		shift
 		;;
+	-P | --no-prune) no_prune=1 ;;
 	--diff)
 		diff_rel=${2:?--diff needs a path}
 		shift
@@ -90,6 +93,23 @@ ignore=(
 	[[ -z $l || $l == \#* ]] || ignore+=("$l")
 done <"$HOME/.jai/changes.ignore"
 ignore+=("${extra_ignore[@]+"${extra_ignore[@]}"}")
+
+# Ignore globs of the form "DIR/*" cover every file under DIR (bash * spans
+# "/"), so the whole subtree can be pruned inside find instead of being
+# walked and filtered one path at a time in bash. An npm or pip install
+# drops 100k+ files under node_modules/, __pycache__/, .cache/ and friends;
+# pruning cuts the walk to O(relevant) paths. Patterns that do not end in
+# "/*" (single-file globs like *.log) still go through the per-path loop.
+prune_dirs=()
+if ((!no_prune)); then
+	for p in "${ignore[@]}"; do
+		[[ $p == *'/*' ]] || continue
+		dir=${p%'*'} # strip trailing "*" (quoted star is literal in a pattern)
+		dir=${dir%/} # strip trailing "/"
+		[[ -n $dir ]] || continue
+		prune_dirs+=("$dir")
+	done
+fi
 
 ignored() {
 	local p
@@ -153,11 +173,18 @@ fi
 # ---- walk ----------------------------------------------------------------
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-declare -A n=([DEL]=0 [ADD]=0 [MOD]=0 [OPAQUE]=0 [META]=0 [NOOP]=0 [IGN]=0)
+declare -A n=([DEL]=0 [ADD]=0 [MOD]=0 [OPAQUE]=0 [META]=0 [NOOP]=0 [IGN]=0 [PRN]=0)
 
 emit() { printf '%d\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" >>"$tmp"; }
 
+# Each "DIR/*" ignore glob becomes a find term that prunes DIR and prints it
+# once (the loop below turns it into a single META row / count instead of
+# walking the subtree). GNU find -path lets "*" span "/", matching the bash
+# glob semantics used by ignored() and the loop check below.
 find_args=("$changes" -mindepth 1 -name .work -prune -o)
+for d in "${prune_dirs[@]+"${prune_dirs[@]}"}"; do
+	find_args+=(-path "$changes/$d" -prune -print0 -o)
+done
 [[ -n $since ]] && find_args+=(-newermt "$since")
 find_args+=(-print0)
 
@@ -167,6 +194,19 @@ while IFS= read -r -d '' p; do
 	rel=${p#"$changes"/}
 	base=${rel##*/}
 	[[ $rel == .work/* ]] && continue
+
+	# Paths printed by a find -prune term above are whole noise subtrees
+	# (node_modules, .cache, __pycache__, ...). One row per subtree replaces
+	# the 100k+ per-file rows the walk used to filter; contents stay hidden.
+	pruned=0
+	for d in "${prune_dirs[@]+"${prune_dirs[@]}"}"; do
+		[[ $rel == $d ]] && pruned=1 && break
+	done
+	if ((pruned)); then
+		((n[PRN]++))
+		((show_all)) && emit 5 META - - "$rel"
+		continue
+	fi
 
 	# Filter noise FIRST: the per-file work below (stat, getfattr, cmp,
 	# diffstat, numfmt) spawns several subprocesses per path; 100k+ ignored
@@ -272,8 +312,8 @@ done
 rel_total=$((n[DEL] + n[ADD] + n[MOD] + n[OPAQUE]))
 printf '\nrelevant: %d  (deleted %d, added %d, modified %d, opaque %d)\n' \
 	"$rel_total" "${n[DEL]}" "${n[ADD]}" "${n[MOD]}" "${n[OPAQUE]}"
-printf 'hidden:   %d ignored, %d metadata-only, %d no-op whiteouts\n' \
-	"${n[IGN]}" "${n[META]}" "${n[NOOP]}"
+printf 'hidden:   %d ignored, %d pruned subtrees, %d metadata-only, %d no-op whiteouts\n' \
+	"${n[IGN]}" "${n[PRN]}" "${n[META]}" "${n[NOOP]}"
 
 if ((rel_total > 0)); then
 	printf '\nInspect:  eca-changes --diff RELPATH %s\n' "$changes"

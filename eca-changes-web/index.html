@@ -186,6 +186,8 @@
     </div>
   </details>
   <label><input type="checkbox" id="selectall"> select all visible</label>
+  <label title="re-run the listing without directory pruning: ignored subtrees (.cache, node_modules, __pycache__, ...) come back as per-file rows. Slower on overlays with big caches.">
+    <input type="checkbox" id="noprunefull"> show pruned contents</label>
   <span class="meta" id="count"></span>
   <span style="flex:1"></span>
   <select id="poll" title="auto-refresh the overlay listing (the listing is re-run via eca-changes on every tick)">
@@ -241,6 +243,14 @@
 <script>
 "use strict";
 let ROWS = [];
+// Tally lines from eca-changes (relevant/ignored/pruned counts). Present
+// only with the pruning version of the script; drives the footer badge.
+let SUMMARY = null;
+// "show pruned contents" toggle: asks the server to run eca-changes -P,
+// which walks ignored subtrees instead of pruning them. Remembered in
+// localStorage like the poll interval.
+let NO_PRUNE = false;
+const NO_PRUNE_KEY = "eca-changes-web.noprune";
 const SEL = new Set();
 let SORT = { col: null, dir: 1 };
 
@@ -369,7 +379,8 @@ async function loadList(opts) {
   const scrollTop0 = pane.scrollTop;
   if (!quiet) $("loading").style.display = "block";
   try {
-    const r = await fetch("/api/list", { cache: "no-store" });
+    const r = await fetch(NO_PRUNE ? "/api/list?no_prune=1" : "/api/list",
+                          { cache: "no-store" });
     const j = await r.json();
     if (j.error) throw new Error(j.error);
     POLL_FAILED = false;
@@ -380,6 +391,7 @@ async function loadList(opts) {
     if (!changed) { updatePollStatus(); return; }
     LAST_SIG = signature(rows);
     ROWS = rows;
+    SUMMARY = j.summary || null;
     rebuildNoise(j.noise || []);
     for (const p of [...SEL]) if (!ROWS.some(r => r.path === p)) SEL.delete(p);
     render();
@@ -493,7 +505,10 @@ function render() {
      (isNoise(r.path) || (st === "" && (r.status === "META" || r.status === "NOOP"))))).length;
   $("count").textContent = `${SEL.size} selected / ${rows.length} shown` +
     (rows.length !== ROWS.length ? ` (of ${ROWS.length})` : "") +
-    (hiddenCount ? `, ${hiddenCount} hidden` : "");
+    (hiddenCount ? `, ${hiddenCount} hidden` : "") +
+    (SUMMARY && SUMMARY.pruned !== undefined
+      ? ` | pruned ${SUMMARY.pruned} subtrees, ${SUMMARY.ignored} ignored files`
+      : "");
   for (const th of document.querySelectorAll("thead th[data-col]")) {
     th.querySelector(".arr").textContent =
       th.dataset.col === SORT.col ? (SORT.dir > 0 ? "\u25B2" : "\u25BC") : "";
@@ -701,6 +716,11 @@ document.addEventListener("visibilitychange", () => {
 });
 
 $("refresh").addEventListener("click", () => loadList({ force: true }));
+$("noprunefull").addEventListener("change", () => {
+  NO_PRUNE = $("noprunefull").checked;
+  try { localStorage.setItem(NO_PRUNE_KEY, NO_PRUNE ? "1" : "0"); } catch (e) { /* private mode */ }
+  loadList({ force: true }); // bypasses the unchanged-signature short-circuit
+});
 $("search").addEventListener("input", render);
 $("statusfilter").addEventListener("change", render);
 $("noiseshow").addEventListener("click", () => {
@@ -739,9 +759,16 @@ $("selectall").addEventListener("change", () => {
   render();
 });
 
-// Restore the remembered poll interval, but only if it is one of the
-// offered options (a stale value would blank the select).
+// Restore the remembered "show pruned contents" choice, then the poll
+// interval (validated against the offered options so a stale value cannot
+// blank the select).
 (function initPoll() {
+  try {
+    if (localStorage.getItem(NO_PRUNE_KEY) === "1") {
+      NO_PRUNE = true;
+      $("noprunefull").checked = true;
+    }
+  } catch (e) { /* private mode */ }
   let saved = null;
   try { saved = parseInt(localStorage.getItem(POLL_KEY), 10); } catch (e) { saved = null; }
   if (saved !== null && !isNaN(saved) &&
