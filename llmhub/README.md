@@ -51,15 +51,38 @@ backend wins (fine when one server runs at a time).
   second disk (override the mount list with `metrics.disks = ["/home",
   "/root"]`), system RAM, network rx/tx MB/s plus cumulative totals
   (loopback excluded), uptime, OS name, codename nickname, kernel and
-  installed ROCm version. The GPU card is auto-detected (largest
+  installed ROCm version, plus the top 10 processes by CPU and by resident
+  memory. The GPU card is auto-detected (largest
   VRAM); override with `metrics.gpu_card`.
+- Process CPU reads `/proc/<pid>/stat` utime+stime deltas between samples and
+  divides by the thread count, so a column sums to about the system CPU %
+  rather than to nproc x 100 %; resident memory is statm pages.
+- Threshold colors are one palette everywhere: white while normal, orange at
+  the warn mark, red at the critical mark. The marks are percent of capacity
+  70/90 (CPU load, RAM, context fill), storage used 85/95 (disk space bars and
+  the SMART USED column), and sensor temperature 70/85 C. The I/O tile keeps
+  its server-side EWMA flags, which use the same orange/red pair against 0.6x
+  and 1x of its own thresholds; the power tile uses the idle draw and the cap.
 - The Speed tile leads with decode speed (pure generation tok/s), live while a
   request streams, and lists prefill, end-to-end tok/s and TTFT underneath;
   TTFT reads in milliseconds below a second and in seconds from a second up.
-  The sparkline traces the decode speed of completed requests. The requests
-  table carries the same figures per request, prefill before decode.
+  Its labelled graph traces the decode speed of completed requests. The
+  requests table carries the same figures per request, prefill before decode.
+- Every metric tile except Disk space carries labelled graphs (swatch plus
+  sensor name above each curve): Speed traces decode tok/s, GPU Power traces
+  watts, Temp traces the GPU sensor (orange) and the CPU sensor (white), Load
+  traces CPU and GPU percent, I/O traces the disk and net read/write pairs.
 - Probes backends every 5 s on `/v1/models` and scrapes vllm
-  `/metrics` for KV-cache usage, shown as the Context fill bar.
+  `/metrics` for KV-cache usage, shown as the Context fill readout at the top
+  right of the Speed tile. Each provider box lists its models with the max
+  context the backend reports: the `/v1/models` card fields first
+  (`max_model_len`, `context_length`, `max_context_length`), vllm's
+  `cache_config` label as the fallback, both folded into one card per model.
+- A two-panel row sits under the Disks box: a CPU load slider over the top 10
+  processes by CPU, and a System RAM slider over the top 10 processes by
+  memory. The CPU slider shows the mean of the last 30 s of samples
+  (`[metrics] cpu_window`), named "CPU load (30 s avg)" the way the I/O tile
+  names its averaging window; the Load tile keeps the instantaneous percent.
 - The Disks box reads SMART wear counters per physical disk (power-on
   hours, TB written, percentage used, available spare, media errors,
   temp) via `sudo -n smartctl -j -a` on an interval (default 300 s,
@@ -72,7 +95,10 @@ backend wins (fine when one server runs at a time).
   is active and enabled and its probe answers 2xx/3xx, orange when the enabled
   state is wrong or the port answers 4xx/5xx, red when the unit is not active
   or the probe never answered, grey when the systemd state is unreadable and
-  only the probe verdict carries information. Configure with
+  only the probe verdict carries information. The panel border and title turn
+  red while at least one unit is down and return to normal on the next run
+  that reports none. It sits beside the provider boxes, above the requests
+  table, which is the last block on the page. Configure with
   `[services] script` and `[services] interval`.
 - The `jai-net` probe goes through the proxy (`http://healthcheck.jai-net/ via
   http://127.0.0.1:3128`), because an origin-form GET to a forward-proxy port

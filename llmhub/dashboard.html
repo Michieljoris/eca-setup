@@ -28,23 +28,37 @@
   }
   .tile .label { color: var(--dim); margin-bottom: 2px; }
   .tile .value { font-size: 19px; font-weight: 700; line-height: 1.2; }
-  .tile .value.temp { color: var(--orange); }
-  .tile .value.temp .hot { color: var(--err); }
+  /* Threshold tiers, one palette for the whole dashboard: white while the
+     value is normal, orange at the warn mark, red at the critical mark.
+     tier() in the script picks the class; the load/store/temp tables hold
+     the marks. Text readouts carry the color, fills carry it as background
+     (see .bar and .dbar below), which keeps the language identical across
+     the temp, power, I/O and load readouts. */
+  .t-warn { color: var(--orange); }
+  .t-crit { color: var(--err); }
+  /* Temp reads white while cool; the tier classes do the coloring. */
+  .tile .value.temp { color: var(--text); }
   .tile .value.big { font-size: 25px; letter-spacing: -0.5px; }
   .tile .unit { color: var(--dim); font-size: 12px; font-weight: normal; }
   .tile .live { color: var(--orange); font-size: 11px; }
   .tile .live::before { content: "\25cf"; margin-right: 4px; }
   .tile .sub { color: var(--dim); margin: 2px 0 6px; font-size: 12px; }
   /* Temp tile second line (SSDs): same size and colour as the headline row. */
-  .tile .sub.temp-line { color: var(--orange); font-size: 19px; font-weight: 700;
+  .tile .sub.temp-line { color: var(--text); font-size: 19px; font-weight: 700;
                          line-height: 1.2; }
-  .tile .sub.temp-line .hot { color: var(--err); }
   /* keep "SSDn 41 °" on one line; wrap only between entries */
   .tile .sub.temp-line span { white-space: nowrap; }
   .tile .sub.promoted { color: var(--text); font-size: 19px; font-weight: 700; line-height: 1.2; }
   .tile .sub.promoted .over { color: var(--orange); }
   .tile .sub.promoted .crit { color: var(--err); }
   .tile .sub.promoted .sm { font-size: 13px; font-weight: normal; }
+  /* I/O tile: one percent-of-capacity row per stream, coloured by the
+     server-side EWMA hot flag: orange over 0.6x the threshold, red over
+     the threshold itself, same colour language as the power tile. */
+  .tile .ioline { line-height: 1.35; }
+  .tile .ioline .iometa { color: var(--dim); font-weight: normal; }
+  .tile .ioline .over { color: var(--orange); }
+  .tile .ioline .crit { color: var(--err); }
   .statrow { display: flex; flex-wrap: wrap; gap: 2px 10px;
              margin: 3px 0 6px; font-size: 12px; }
   .statrow span { white-space: nowrap; }
@@ -58,7 +72,8 @@
   .tile .dbar { height: 5px; background: #232323; border-radius: 3px;
                 overflow: hidden; margin-bottom: 5px; }
   .tile .dbar > div { height: 100%; background: var(--accent); border-radius: 3px; }
-  .tile .dbar > div.warn { background: var(--orange); }
+  .tile .dbar > div.t-warn { background: var(--orange); }
+  .tile .dbar > div.t-crit { background: var(--err); }
   .tile canvas { width: 100%; height: 42px; margin-top: auto; }
   /* Labelled graphs (Load tile): caption swatch + name above each canvas so
      each curve is attributable to its sensor. */
@@ -69,22 +84,54 @@
                 align-items: center; gap: 5px; }
   .tile .gcap .swatch { width: 8px; height: 8px; border-radius: 2px;
                         display: inline-block; }
+  /* Speed tile header: tile label left, context fill right (moved here from
+     the old meter in the mid column). */
+  .tile .tilehead { display: flex; justify-content: space-between;
+                    align-items: flex-start; gap: 10px; }
+  .tile .ctxfill { flex: none; text-align: right; font-size: 11px;
+                   color: var(--dim); min-width: 140px; }
+  .tile .ctxfill .ctop { display: flex; justify-content: flex-end; gap: 5px; }
+  .tile .ctxfill .cv { color: var(--accent); font-weight: 700; font-size: 13px; }
+  .tile .ctxfill .ctok { white-space: nowrap; margin-top: 1px; }
+  .tile .ctxfill .cbar { height: 4px; background: #232323; border-radius: 2px;
+                         overflow: hidden; margin-top: 3px; }
+  .tile .ctxfill .cbar > div { height: 100%; background: var(--accent);
+                               border-radius: 2px; transition: width .5s; }
+
+  /* Row between the Disks box and the providers/services row: a CPU load
+     slider over the top 10 CPU consumers, a RAM slider over the top 10
+     memory consumers. */
+  .procrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+             margin-top: 16px; }
+  @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
+  .pbox { background: var(--panel); border: 1px solid var(--border);
+          border-radius: 8px; padding: 10px 12px; }
+  .pbox .meter { margin-bottom: 8px; }
+  .pbox caption { color: var(--dim); font-weight: normal; font-size: 12px; }
+  .pbox th.pname, .pbox td.pname { text-align: left; }
+  .pbox td.pname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 
   .mid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 16px; margin-top: 16px; }
   @media (max-width: 1100px) { .mid { grid-template-columns: 1fr; } }
+  .mid .backends { margin-top: 0; }
+  .mid .svcp { margin-top: 0; }
+  /* Services panel turns red while any unit is down (see renderServices). */
+  .svcp.down { border-color: var(--err);
+               box-shadow: 0 0 0 1px var(--err) inset, 0 0 10px #e05f5f33; }
+  .svcp.down .cap .title { color: var(--err); }
 
   .meter { margin-bottom: 14px; }
   .meter .mrow { display: flex; justify-content: space-between; margin-bottom: 4px; }
   .meter .mrow .name { font-weight: 700; }
-  .meter .mrow .name.ctx { color: var(--accent); }
-  .meter .mrow .name.exp { color: var(--accent); }
+  .meter .mrow .name.cpu { color: var(--accent); }
   .meter .mrow .name.ram { color: var(--accent); }
   .meter .mrow .vals { color: var(--text); }
   .meter .mrow .vals .pct { color: var(--dim); margin-left: 8px; }
   .bar { height: 18px; background: #232323; border-radius: 4px; overflow: hidden; }
   .bar > div { height: 100%; background: var(--accent); border-radius: 4px;
                transition: width .5s; min-width: 0; }
-  .bar > div.orange { background: var(--orange); }
+  .bar > div.t-warn { background: var(--orange); }
+  .bar > div.t-crit { background: var(--err); }
 
   table { border-collapse: collapse; width: 100%; }
   caption { text-align: left; color: var(--accent); font-weight: 700;
@@ -112,6 +159,8 @@
   .backend .bname { font-weight: 700; }
   .backend .bmeta { color: var(--dim); font-size: 12px; }
   .backend .bmeta .hot { color: var(--accent); font-weight: 700; }
+  /* reported context window, dim so it reads as metadata next to the name */
+  .backend .bmeta .bwin { color: var(--dim); }
   .backend .berr { color: var(--err); font-size: 12px; }
 
   .svcp {
@@ -121,7 +170,9 @@
   .svcp .cap { display: flex; justify-content: space-between; gap: 12px; }
   .svcp .cap .title { color: var(--accent); font-weight: 700; }
   .svcp .cap .meta { color: var(--dim); font-size: 12px; text-align: right; }
-  .svcgrid { display: grid; grid-template-columns: repeat(4, 1fr);
+  /* Services now share the mid row with the providers, so the unit columns
+     fit the panel width instead of assuming four across. */
+  .svcgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
              gap: 6px 14px; margin-top: 8px; }
   @media (max-width: 1100px) { .svcgrid { grid-template-columns: repeat(2, 1fr); } }
   .svc { display: flex; align-items: center; gap: 8px; font-size: 12px; }
@@ -134,7 +185,7 @@
 </style>
 </head>
 <body>
-<h1><b>llmhub</b> &nbsp;local LLM router + dashboard &nbsp;<span id="clock"></span></h1>
+<h1><b>llmhub</b> &nbsp;local LLM router + dashboard &nbsp;<span id="osinfo"></span></h1>
 
 <div class="tiles" id="tiles"></div>
 
@@ -153,17 +204,26 @@
   <div class="svcnote" id="dh-note"></div>
 </div>
 
-<div class="mid">
-  <div>
+<div class="procrow">
+  <div class="pbox">
     <div class="meter">
       <div class="mrow">
-        <span class="name ctx">Context fill</span>
-        <span class="vals"><span id="ctx-tok">--</span>
-          <span id="ctx-win"></span>
-          <span class="pct" id="ctx-pct"></span></span>
+        <span class="name cpu" id="cpu-name">CPU load</span>
+        <span class="vals"><span id="cpu-val">--</span>
+          <span class="pct" id="cpu-threads"></span></span>
       </div>
-      <div class="bar"><div id="ctx-bar" style="width:0%"></div></div>
+      <div class="bar"><div id="cpu-bar" style="width:0%"></div></div>
     </div>
+    <table>
+      <caption>Top 10 by CPU</caption>
+      <thead><tr>
+        <th>PID</th><th class="pname">PROCESS</th><th>% CPU</th>
+      </tr></thead>
+      <tbody id="procs-cpu"></tbody>
+    </table>
+  </div>
+
+  <div class="pbox">
     <div class="meter">
       <div class="mrow">
         <span class="name ram">System RAM</span>
@@ -172,29 +232,27 @@
       </div>
       <div class="bar"><div id="ram-bar" style="width:0%"></div></div>
     </div>
-    <div class="backends" id="backends"></div>
-  </div>
-
-  <div>
     <table>
-      <caption>Recent requests</caption>
+      <caption>Top 10 by memory</caption>
       <thead><tr>
-        <th>TIME</th><th>STATUS</th><th>BACKEND</th><th>PROMPT</th>
-        <th>REUSED</th><th>OUTPUT</th><th>TOK/S</th><th>TTFT</th>
-        <th>PREFILL</th><th>DECODE</th><th>DURATION</th>
+        <th>PID</th><th class="pname">PROCESS</th><th>MEM</th>
       </tr></thead>
-      <tbody id="reqs"></tbody>
+      <tbody id="procs-ram"></tbody>
     </table>
   </div>
 </div>
 
-<div class="svcp">
-  <div class="cap">
-    <span class="title">Services</span>
-    <span class="meta" id="svc-meta">loading...</span>
+<div class="mid">
+  <div class="backends" id="backends"></div>
+
+  <div class="svcp">
+    <div class="cap">
+      <span class="title">Services</span>
+      <span class="meta" id="svc-meta">loading...</span>
+    </div>
+    <div class="svcgrid" id="svcs"></div>
+    <div class="svcnote" id="svc-note"></div>
   </div>
-  <div class="svcgrid" id="svcs"></div>
-  <div class="svcnote" id="svc-note"></div>
 </div>
 
 <div class="footer">
@@ -203,37 +261,61 @@
   &nbsp;backends: <code id="backendlist"></code>
 </div>
 
+<div class="svcp">
+  <table>
+    <caption>Recent requests</caption>
+    <thead><tr>
+      <th>TIME</th><th>STATUS</th><th>BACKEND</th><th>PROMPT</th>
+      <th>REUSED</th><th>OUTPUT</th><th>TOK/S</th><th>TTFT</th>
+      <th>PREFILL</th><th>DECODE</th><th>DURATION</th>
+    </tr></thead>
+    <tbody id="reqs"></tbody>
+  </table>
+</div>
+
 <script>
 "use strict";
+// Row 1: speed, power, diskfree. Row 2: temp, load, io.
 const TILES = [
   // speed has its own renderer (renderSpeedTile): decode headline, unit and
-  // figure row built at tile-creation time.
-  { key: "speed",  label: "Speed" },
-  // temp has its own renderer (per-sensor spans, >70 C in red): no fmt/sub.
-  { key: "temp",   label: "Temp",       temp: true },
+  // figure row built at tile-creation time. Its graph is drawn by that
+  // renderer (the decode series comes from the request log, not from hist).
+  { key: "speed",  label: "Speed",
+    graphs: [{ label: "decode (tok/s)", color: "#3fe0a5" }] },
   // subonly: no headline value; the sub-line carries value styling (see
   // .promoted) and is rendered by renderPowerSub, not by the generic loop.
-  { key: "power",  label: "GPU Power (VRAM)", subonly: true },
+  { key: "power",  label: "GPU Power (VRAM)", subonly: true,
+    graphs: [{ histKey: "power_w", label: "power (W)", color: "#3fe0a5" }] },
+  { key: "diskfree", label: "Disk space", nograph: true, bars: true },
+  // temp has its own renderer (per-sensor spans, threshold tiers): no fmt/sub.
+  // temp_c is the GPU sensor, so the graphs name their sensor: GPU in orange,
+  // CPU in white (no third hue in the palette to spend).
+  { key: "temp",   label: "Temp",       temp: true,
+    graphs: [{ histKey: "temp_c", label: "GPU (C)", color: "#f2b04c" },
+             { histKey: "cpu_temp_c", label: "CPU (C)", color: "#e8e8e8" }] },
   { key: "load",   label: "Load",
     fmt: s => "CPU " + (s.cpu_pct==null?"--":s.cpu_pct.toFixed(0)) + " % / GPU " + (s.gpu_pct==null?"--":s.gpu_pct) + " %",
     sub: s => s.cpu_threads ? (s.cpu_threads + " threads") : "",
     // one labelled graph per sensor; GPU keeps the tile's original green curve
     graphs: [{ histKey: "cpu_pct", label: "CPU", color: "#f2b04c" },
              { histKey: "gpu_pct", label: "GPU", color: "#3fe0a5" }] },
-  { key: "disk",   label: "Disk IO",    bars: true },
-  { key: "net",    label: "Network",    bars: true },
-  { key: "uptime", label: "Uptime / OS", nograph: true, fmt: s => s.uptime_s==null?"--":fmtUptime(s.uptime_s), sub: s => [s.os_pretty, s.os_nick?("nick: "+s.os_nick):null, s.kernel?("linux "+s.kernel):null, s.rocm?("rocm "+s.rocm):null].filter(Boolean).join("  ") || "" },
-  { key: "diskfree", label: "Disk space", nograph: true, bars: true },
+  // io has its own renderer (renderIoTile): window-averaged percent-of-
+  // capacity per stream, coloured by the server-side EWMA hot flag, with
+  // the read/write and rx/tx graphs underneath (the old Disk IO and
+  // Network boxes were removed in favour of this tile).
+  { key: "io",     label: "I/O", graphs: [
+      { label: "disk", dual: ["disk_read_mbs", "disk_write_mbs"] },
+      { label: "net",  dual: ["net_rx_mbs", "net_tx_mbs"] }] },
 ];
 
-function renderBars(ref, rows) {
+function renderBars(ref, rows, kind) {
   const box = ref.bars;
   box.textContent = "";
   for (const r of rows) {
     const m = el("div", "dm");
     m.append(el("span", "dl", r.label), el("span", "dv", r.text));
     const bar = el("div", "dbar");
-    const fill = el("div", r.orange ? "warn" : "");
+    const fill = el("div", tier(kind, r.pct).trim());
     fill.style.width = Math.min(r.pct, 100).toFixed(1) + "%";
     bar.append(fill);
     box.append(m, bar);
@@ -245,38 +327,35 @@ function renderDiskTile(ref, disks) {
     const pct = d.total_gb ? 100 * (1 - d.free_gb / d.total_gb) : 0;
     return { label: d.label,
              text: "Size: " + d.total_gb + " GB Free: " + d.free_gb + " GB",
-             pct: pct, orange: pct >= 90 };
-  }));
-}
-
-function renderDiskIoTile(ref, s, hist) {
-  const rows = [];
-  for (const [label, v, hk, orange] of [
-      ["read",  s.disk_read_mbs,  "disk_read_mbs",  false],
-      ["write", s.disk_write_mbs, "disk_write_mbs", true]]) {
-    const vals = (hist[hk] || []).filter(x => x != null);
-    const max = vals.length ? Math.max(...vals, 1e-9) : 1e-9;
-    rows.push({ label: label, text: v == null ? "--" : fmtRate(v),
-                pct: v == null ? 0 : 100 * v / max, orange: orange });
-  }
-  renderBars(ref, rows);
-}
-
-function renderNetTile(ref, s, hist) {
-  const rows = [];
-  for (const [label, v, tot, hk, orange] of [
-      ["down", s.net_rx_mbs, s.net_rx_total, "net_rx_mbs", false],
-      ["up",   s.net_tx_mbs, s.net_tx_total, "net_tx_mbs", true]]) {
-    const vals = (hist[hk] || []).filter(x => x != null);
-    const max = vals.length ? Math.max(...vals, 1e-9) : 1e-9;
-    rows.push({ label: label,
-                text: fmtRate(v) + (tot != null ? "  " + fmtBytes(tot) + " total" : ""),
-                pct: v == null ? 0 : 100 * v / max, orange: orange });
-  }
-  renderBars(ref, rows);
+             pct: pct };
+  }), "store");
 }
 
 function el(t, cls, txt) { const e = document.createElement(t); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+
+// One threshold language for the whole dashboard: white while normal, orange
+// at warn, red at crit (see .t-warn / .t-crit). The three tables hold the
+// marks per family; the I/O tile keeps its server-side hot flags, which are
+// already the same orange/red pair against 0.6x and 1x of its own thresholds.
+const TIERS = {
+  load:  { warn: 70, crit: 90 },   // percent of capacity: cpu, ram, ctx fill
+  store: { warn: 85, crit: 95 },   // percent of storage used
+  temp:  { warn: 70, crit: 85 },   // sensor degrees C
+};
+function tier(kind, v) {
+  if (v == null) return "";
+  const t = TIERS[kind];
+  return v >= t.crit ? " t-crit" : v >= t.warn ? " t-warn" : "";
+}
+
+// Meter fill for a percentage of capacity: width plus the tier background,
+// so the load sliders and the context fill change color on the same marks.
+function setBar(id, pct) {
+  const bar = document.getElementById(id);
+  if (!bar) return;
+  bar.style.width = Math.min(Math.max(pct, 0), 100) + "%";
+  bar.className = tier("load", pct).trim();
+}
 
 // Power / VRAM sub-line: GPU watts (orange above idle draw plus margin, red
 // over the power cap, same color as the Temp box hot sensor), CPU watts,
@@ -299,6 +378,51 @@ function renderPowerSub(box, s) {
     box.append(el("span", "sm", " (" + s.vram_used_gb + " / " + s.vram_total_gb + " GB)"));
 }
 
+// I/O tile: the title carries the averaging window ("I/O (30s avg)"). Line
+// one: Disk <window-avg % of capacity> <that percent expressed in MB/s>,
+// line two: Net the same. The speed is derived (percent x nominal capacity:
+// io_disk_max_mbs, io_net_max_mbs), so both numbers on a line always agree
+// and neither jumps with the instantaneous rate. The percent follows the
+// server EWMA hot flag (orange above 0.6x the threshold, red above it, with
+// hysteresis). No third line: the read/write and rx/tx graphs moved over
+// from the Disk IO and Network boxes sit below, labelled top-left like the
+// Load box's graphs.
+function renderIoTile(ref, s, hd) {
+  const pct = v => v == null ? "--" : v.toFixed(0) + " %";
+  const arrow = { up: "\u2191", down: "\u2193", flat: "\u2192" };
+  if (s.io_window_s != null)
+    ref.lab.textContent = "I/O (" + s.io_window_s + "s avg)";
+  ref.val.textContent = "";
+  // disk capacity: the identified disk's spec speed, else the configured
+  // nominal (io_disk_max_mbs); net capacity is the configured internet speed
+  const diskCap = s.io_disk_capacity_mbs != null
+    ? s.io_disk_capacity_mbs : s.io_disk_max_mbs;
+  for (const [name, avg, cap, hot, trend] of [
+      ["Disk", s.io_disk_avg, diskCap, s.io_disk_hot, s.io_disk_trend],
+      ["Net",  s.io_net_avg,  s.io_net_max_mbs,  s.io_net_hot,  s.io_net_trend]]) {
+    // speed from the ROUNDED percent, so the line only changes when the
+    // displayed percent changes (never jitters between integer steps)
+    const shown = avg == null ? null : Math.round(avg);
+    const derived = shown == null || cap == null ? null : shown / 100 * cap;
+    // "speed / max": each value in its own unit (KB/s below 1 MB/s), the
+    // max being the capacity the speed derives from (speed / pct x 100 =
+    // cap): disk = io_disk_max_mbs, net = configured internet speed
+    const rateUnit = v => v >= 1
+      ? (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "") + " MB/s"
+      : Math.round(v * 1000) + " KB/s";
+    const rate = derived == null ? "--"
+      : rateUnit(derived) + " / " + rateUnit(cap);
+    const line = el("div", "ioline");
+    line.append(el("span", hot || "", name + " " + pct(avg) +
+                   (trend ? " " + arrow[trend] : "")),
+                el("span", "iometa", "  " + rate));
+    ref.val.append(line);
+  }
+  ref.sub.textContent = "";
+  for (const g of ref.graphs || [])
+    if (g.dual) dualSpark(g.cv, hd, g.dual[0], g.dual[1]);
+}
+
 const tilesDiv = document.getElementById("tiles");
 const tileRefs = {};
 for (const t of TILES) {
@@ -315,29 +439,44 @@ for (const t of TILES) {
   // multiple labelled graphs: one caption + canvas pair per series
   const graphs = t.graphs ? t.graphs.map(g => {
     const c = el("canvas"); c.width = 260; c.height = 42;
-    const sw = el("span", "swatch"); sw.style.background = g.color;
+    const sw = el("span", "swatch"); sw.style.background = g.color || "#3fe0a5";
     const cap = el("div", "gcap"); cap.append(sw, document.createTextNode(g.label));
     const wrap = el("div", "graph"); wrap.append(cap, c);
-    return { wrap, cv: c, histKey: g.histKey, color: g.color };
+    return { wrap, cv: c, histKey: g.histKey, color: g.color, dual: g.dual, sw: sw };
   }) : null;
-  d.append(lab);
   let unit = null, stat = null;
   if (spd) {
+    // header row: tile label on the left, context fill on the right (the
+    // meter that lived in the mid column moved up here)
+    const head = el("div", "tilehead");
+    const ctx = el("div", "ctxfill");
+    const cPct = el("span", "cv", "--"); cPct.id = "ctx-pct";
+    const ctop = el("div", "ctop");
+    ctop.append(el("span", null, "ctx"), cPct);
+    const cTok = el("span"); cTok.id = "ctx-tok";
+    const cWin = el("span"); cWin.id = "ctx-win";
+    const ctok = el("div", "ctok");
+    ctok.append(cTok, cWin);
+    const cFill = el("div"); cFill.id = "ctx-bar"; cFill.style.width = "0%";
+    const cbar = el("div", "cbar");
+    cbar.append(cFill);
+    ctx.append(ctop, ctok, cbar);
+    head.append(lab, ctx);
     const line = el("div", "spd");
     unit = el("span", "unit", "tok/s");
     line.append(val, unit);
     stat = el("div", "statrow");
-    d.append(line, stat);
-  } else if (val) {
-    d.append(val, sub);
-  } else if (sub) {
-    d.append(sub);
+    d.append(head, line, stat);
+  } else {
+    d.append(lab);
+    if (val) d.append(val, sub);
+    else if (sub) d.append(sub);
   }
   if (bars) d.append(bars);
   if (graphs) graphs.forEach(g => d.append(g.wrap));
   if (cv) d.append(cv);
   tilesDiv.append(d);
-  tileRefs[t.key] = { tile: d, val, sub, bars, cv, graphs, unit, stat };
+  tileRefs[t.key] = { tile: d, val, sub, bars, cv, graphs, unit, stat, lab };
 }
 
 function sparkline(cv, data, color) {
@@ -391,26 +530,7 @@ function fmtK(n) {
   return String(n);
 }
 
-function fmtRate(mbs) {
-  if (mbs == null) return "--";
-  if (mbs >= 1) return mbs.toFixed(1)+" MB/s";
-  return Math.round(mbs*1000)+" KB/s";
-}
 
-function fmtBytes(b) {
-  if (b == null) return "--";
-  if (b >= 1e9) return (b/1e9).toFixed(1)+" GB";
-  if (b >= 1e6) return (b/1e6).toFixed(1)+" MB";
-  return Math.round(b/1e3)+" KB";
-}
-
-function fmtUptime(s) {
-  if (s == null) return "--";
-  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
-  if (d) return d+"d "+h+"h";
-  if (h) return h+"h "+m+"m";
-  return m+"m";
-}
 
 const SVC_STATES = new Set(["active", "activating", "deactivating", "inactive",
   "failed", "reloading", "enabled", "disabled", "masked", "linked", "static",
@@ -420,13 +540,54 @@ function svcState(v) {
   return SVC_STATES.has(v) ? v : "n/a";
 }
 
+// Resident memory reads in MiB below a gibibyte and in GB above it.
+function fmtMem(mib) {
+  if (mib == null) return "--";
+  if (mib >= 1024) return (mib / 1024).toFixed(1) + " GB";
+  return Math.round(mib) + " MiB";
+}
+
+// Top-10 tables under the CPU and RAM sliders. cpu_pct is the process share of
+// total cpu capacity (the server divides by the thread count), so a busy
+// multi-threaded process never shows a number above 100 %.
+function renderProcs(id, rows, kind) {
+  const tb = document.getElementById(id);
+  if (!tb) return;
+  tb.textContent = "";
+  const list = rows || [];
+  if (!list.length) {
+    const td = el("td", null, "--");
+    td.colSpan = 3;
+    td.style.textAlign = "left";
+    const tr = el("tr");
+    tr.append(td);
+    tb.append(tr);
+    return;
+  }
+  for (const r of list) {
+    const name = el("td", "pname", r.name);
+    name.title = r.name;
+    const tr = el("tr");
+    tr.append(el("td", null, String(r.pid)), name,
+      el("td", null, kind === "cpu"
+        ? (r.cpu_pct == null ? "--" : r.cpu_pct.toFixed(1) + " %")
+        : fmtMem(r.rss_mib)));
+    tb.append(tr);
+  }
+}
+
 let lastSvcSig = null;
 function renderServices(svc) {
   const box = document.getElementById("svcs");
   const meta = document.getElementById("svc-meta");
   const note = document.getElementById("svc-note");
+  const panel = box.closest(".svcp");
+  // the panel border and title go red while at least one unit is down, and
+  // back to normal as soon as the next collector run reports none
+  const flag = on => { if (panel) panel.classList.toggle("down", !!on); };
   if (!svc) {
     box.textContent = ""; meta.textContent = "no data"; note.textContent = "";
+    flag(false);
     return;
   }
   const rows = svc.units || [];
@@ -434,10 +595,12 @@ function renderServices(svc) {
     box.textContent = ""; lastSvcSig = null;
     meta.textContent = "no units";
     note.textContent = svc.error || "no service data yet";
+    flag(false);
     return;
   }
   const bad = rows.filter(r => r.status === "bad").length;
   const warn = rows.filter(r => r.status === "warn").length;
+  flag(bad > 0);
   const unk = rows.filter(r => r.status === "unknown").length;
   const age = svc.at ? Math.max(0, Math.round(Date.now()/1000 - svc.at)) : null;
   meta.textContent = rows.length + " units \u00b7 " + bad + " down \u00b7 " +
@@ -505,8 +668,10 @@ function renderDiskHealth(dh) {
   }
   for (const r of rows) {
     const tr = el("tr");
+    // storage tier marks, so the wear table and the disk space bars agree
     const usedCls = r.pct_used == null ? "" :
-      r.pct_used >= 100 ? " bad" : r.pct_used >= 80 ? " warn" : "";
+      r.pct_used >= TIERS.store.crit ? " bad"
+        : r.pct_used >= TIERS.store.warn ? " warn" : "";
     const errCls = r.media_errors ? " bad" : "";
     const spareCls = r.spare != null && r.spare <= 10 ? " warn" : "";
     tr.append(
@@ -537,6 +702,30 @@ function fmtTps(v) {
   if (v >= 1e6) return (v / 1e6).toFixed(2) + "M";
   if (v >= 1e3) return Math.round(v / 1e3) + "K";
   return v.toFixed(0);
+}
+
+// Max context tokens a backend reports for one model, or null when neither
+// source answers. The server keys cards by the model id it saw, so the lookup
+// falls back to a case-insensitive match on the displayed name.
+// Context windows are powers of two, so they read in binary kilotokens:
+// 32768 -> "32K", not the decimal rounding fmtK would give.
+function fmtWin(v) {
+  if (v == null) return null;
+  if (v >= 1024) return Math.round(v / 1024) + "K";
+  return String(v);
+}
+
+function ctxWindow(b, model) {
+  const cards = b.ctx_window || {};
+  let card = cards[model];
+  if (!card) {
+    const key = Object.keys(cards)
+      .find(k => k.toLowerCase() === String(model).toLowerCase());
+    card = key ? cards[key] : null;
+  }
+  if (!card) return null;
+  const v = card.max_model_len || card.context_length || card.max_context_length;
+  return v == null ? null : v;
 }
 
 function statRow(ref, pairs) {
@@ -581,11 +770,17 @@ function renderSpeedTile(ref, d) {
     ["ttft", fmtDur(ttft), false],
   ]);
 
-  // Sparkline of the decode speed of completed requests, oldest first; the
-  // live estimate is appended so the trace moves during a long generation.
-  const hist = done.map(r => r.decode).filter(v => v != null).reverse();
-  if (streaming && decode != null) hist.push(decode);
-  sparkline(ref.cv, hist, streaming ? "#f2b04c" : "#3fe0a5");
+  // Labelled graph (Load box style): decode speed of completed requests,
+  // oldest first; the live estimate is appended so the trace moves during a
+  // long generation. The swatch follows the curve colour while streaming.
+  const g = (ref.graphs || [])[0];
+  if (g) {
+    const hist = done.map(r => r.decode).filter(v => v != null).reverse();
+    if (streaming && decode != null) hist.push(decode);
+    const color = streaming ? "#f2b04c" : (g.color || "#3fe0a5");
+    if (g.sw) g.sw.style.background = color;
+    sparkline(g.cv, hist, color);
+  }
 }
 
 async function tick() {
@@ -608,39 +803,31 @@ async function tick() {
   for (const t of TILES) {
     const ref = tileRefs[t.key];
     if (t.key === "speed") { renderSpeedTile(ref, d); continue; }
+    if (t.key === "io") { renderIoTile(ref, s, d.hist || {}); continue; }
     if (t.bars) {
-      if (t.key === "disk") {
-        renderDiskIoTile(ref, s, d.hist || {});
-        dualSpark(ref.cv, d.hist || {}, "disk_read_mbs", "disk_write_mbs");
-      } else if (t.key === "net") {
-        renderNetTile(ref, s, d.hist || {});
-        dualSpark(ref.cv, d.hist || {}, "net_rx_mbs", "net_tx_mbs");
-      } else {
-        renderDiskTile(ref, s.disks || []);
-      }
+      renderDiskTile(ref, s.disks || []);   // Disk space only; IO moved to the I/O tile
       continue;
     }
     let cur;
     if (t.key === "temp") cur = s;
     else if (t.key === "power") cur = s;
     else if (t.key === "load") cur = s;
-    else if (t.key === "uptime") cur = s;
-    else if (t.key === "diskfree") cur = s;
     if (t.key === "temp") {
-      // Headline line: Sys / CPU / GPU. SSD temps go on a second line, styled
-      // like the headline (see .sub.temp-line). Each sensor above 70 C renders
-      // red; the rest stay orange.
+      // Headline line names each sensor: Sys / CPU / GPU. SSD temps go on a
+      // second line, styled like the headline (see .sub.temp-line). Every
+      // reading carries the shared threshold tier: white while cool, orange
+      // over TIERS.temp.warn, red over TIERS.temp.crit.
       const parts = [["Sys", s.sys_temp_c], ["CPU", s.cpu_temp_c], ["GPU", s.temp_c]];
       ref.val.textContent = "";
       parts.forEach(([l, v], i) => {
         if (i) ref.val.append(document.createTextNode(" / "));
-        ref.val.append(el("span", v != null && v > 70 ? "hot" : "",
+        ref.val.append(el("span", tier("temp", v).trim(),
           l + " " + (v==null?"--":v.toFixed(0)) + " \u00b0"));
       });
       ref.sub.textContent = "";
       (s.ssd_temp_c || []).forEach((v, i) => {
         if (i) ref.sub.append(document.createTextNode(" / "));
-        ref.sub.append(el("span", v != null && v > 70 ? "hot" : "",
+        ref.sub.append(el("span", tier("temp", v).trim(),
           "SSD" + (i + 1) + " " + (v==null?"--":v.toFixed(0)) + " \u00b0"));
       });
     } else if (t.subonly) {
@@ -649,18 +836,10 @@ async function tick() {
       ref.val.textContent = t.fmt(cur);
       ref.sub.textContent = t.sub(s);
     }
-    if (ref.graphs) {
-      const hd = d.hist || {};
-      for (const g of ref.graphs) sparkline(g.cv, hd[g.histKey] || [], g.color);
-    } else {
-      const histKey = {
-        temp: "temp_c", power: "power_w",
-      }[t.key];
-      const hist = histKey ? ((d.hist || {})[histKey] || []) : [];
-      if (!t.nograph) {
-        sparkline(ref.cv, hist, t.temp ? "#f2b04c" : "#3fe0a5");
-      }
-    }
+    // every remaining tile carries labelled graphs (speed and io are handled
+    // above by their own renderers)
+    const hd = d.hist || {};
+    for (const g of ref.graphs) sparkline(g.cv, hd[g.histKey] || [], g.color);
   }
 
   // context fill: prompt tokens in flight, or kv-cache percentage
@@ -674,15 +853,36 @@ async function tick() {
   if (ctx.kv_usage != null) pct = ctx.kv_usage <= 1 ? ctx.kv_usage*100 : ctx.kv_usage;
   else if (ctx.prompt_tokens && win) pct = 100*ctx.prompt_tokens/win;
   document.getElementById("ctx-pct").textContent = pct!=null ? pct.toFixed(0)+"%" : "";
-  document.getElementById("ctx-bar").style.width = (pct!=null?Math.min(pct,100):0)+"%";
+  document.getElementById("ctx-pct").className = "cv" + tier("load", pct);
+  setBar("ctx-bar", pct != null ? pct : 0);
 
-  // system ram
+  // system ram slider (right half of the process row)
   if (s.ram_total_gb != null) {
     const p = 100*s.ram_used_gb/s.ram_total_gb;
     document.getElementById("ram-val").textContent = s.ram_used_gb.toFixed(1)+" / "+s.ram_total_gb.toFixed(1)+" GB";
     document.getElementById("ram-pct").textContent = p.toFixed(0)+"%";
-    document.getElementById("ram-bar").style.width = Math.min(p,100)+"%";
+    setBar("ram-bar", p);
   }
+
+  // cpu load slider (left half of the process row). The bar and the number are
+  // the server's mean over cpu_window seconds (default 30 s), so one busy
+  // second cannot spike it; the instantaneous value stays on the Load tile.
+  // The dim slot carries the thread count, the percent being the headline.
+  const cpuAvg = s.cpu_pct_avg != null ? s.cpu_pct_avg : s.cpu_pct;
+  // window in the title, the way the I/O tile names its averaging window
+  document.getElementById("cpu-name").textContent =
+    "CPU load" + (s.cpu_window_s ? " (" + s.cpu_window_s + " s avg)" : "");
+  if (cpuAvg != null) {
+    document.getElementById("cpu-val").textContent = cpuAvg.toFixed(0)+" %";
+    document.getElementById("cpu-threads").textContent =
+      s.cpu_threads ? s.cpu_threads+" threads" : "";
+    setBar("cpu-bar", cpuAvg);
+  }
+
+  // top 10 process tables under the two sliders
+  const tp = s.top_procs || {};
+  renderProcs("procs-cpu", tp.cpu, "cpu");
+  renderProcs("procs-ram", tp.ram, "ram");
 
   // backends
   // rows are newest-first, so row 0 is the single last-used model overall:
@@ -700,6 +900,11 @@ async function tick() {
       const hot = !!lastReq && lastReq.backend === b.name && lastReq.model != null &&
         m.toLowerCase() === String(lastReq.model).toLowerCase();
       meta.append(el("span", hot ? "hot" : null, m));
+      // context window when the backend reports one: /v1/models card fields
+      // first, vllm's cache_config max_model_len as the fallback the server
+      // folds into the same card
+      const win = ctxWindow(b, m);
+      if (win) meta.append(el("span", "bwin", " " + fmtWin(win)));
     }
     if (b.online && b.latency_ms!=null) meta.append(document.createTextNode("  "+b.latency_ms+"ms"));
     col.append(meta);
@@ -738,7 +943,10 @@ async function tick() {
   document.getElementById("backendlist").textContent =
     (d.backends||[]).map(b => b.name + (b.online?" \u25cf":" \u25cb")).join("  ");
 
-  document.getElementById("clock").textContent = new Date().toLocaleTimeString();
+  // OS line in the header (moved here from the removed Uptime / OS tile)
+  document.getElementById("osinfo").textContent =
+    [s.os_pretty, s.kernel ? ("linux " + s.kernel) : null,
+     s.rocm ? ("rocm " + s.rocm) : null].filter(Boolean).join("  ");
 }
 
 document.getElementById("port").textContent = location.port || "8377";

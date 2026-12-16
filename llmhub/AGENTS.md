@@ -70,7 +70,8 @@
    triggered once — without it `cpu_power_w` stays None and the Power tile
    degrades to GPU-only). Dashboard-wise, CPU temp and system temp share
    the GPU temp tile (`Temp`: headline `Sys / CPU / GPU`, second line
-   `SSDn ...` in the headline font and color via class `.sub.temp-line`),
+   `SSDn ...` in the headline font via class `.sub.temp-line`, one labelled
+   graph per sensor — `temp_c` is the GPU, `cpu_temp_c` the CPU),
    CPU power is added to the GPU power tile
    (`Power`, headline = total), and the GPU/CPU load tiles were merged into
    one `Load` tile (headline `CPU / GPU`, plus one labelled graph per sensor:
@@ -83,20 +84,35 @@
    `.sub.promoted`. The sub-line is built by `renderPowerSub` (not the
    generic loop): GPU watts turn orange (`.over`) when over the power cap,
    VRAM used/total follows in parens at title size (`.sm`, 13 px), no
-   per-item GPU/VRAM words since the title carries them. The tile keeps the
-   power sparkline.
+   per-item GPU/VRAM words since the title carries them. The tile keeps its
+   power curve, now a labelled graph (`power (W)`) built the same way as the
+   Load tile's.
 2. tok/s in the table is output/total-duration (end-to-end). DECODE is
    (output-1)/(last-first token); PREFILL is prompt/TTFT and is only
    meaningful on multi-K prompts.
 3. The Speed tile is rendered by `renderSpeedTile`, not by the generic tile
-   loop: `TILES` carries only its key and label, and the tile is built at
-   startup with a headline value, a unit span, and a `.statrow` figure row
-   (`tileRefs.speed` exposes `unit` and `stat`). Its sparkline traces the
+   loop: `TILES` carries its key, label and one `graphs` entry, and the tile
+   is built at startup with a `.tilehead` header row (tile label left, the
+   Context fill readout right: `ctx` percent, prompt tokens over the window,
+   and a 4 px bar), a headline value, a unit span, and a `.statrow` figure
+   row (`tileRefs.speed` exposes `unit` and `stat`). Its graph traces the
    decode speed of completed requests taken from `/api/stats` `requests`
-   (newest-first, so reverse it), with the live estimate appended; the server
-   stores no speed history in the sampler. Live rows carry `output`, `ttft`,
+   (newest-first, so reverse it), with the live estimate appended, and the
+   swatch follows the curve colour while streaming; the server stores no
+   speed history in the sampler. Live rows carry `output`, `ttft`,
    and `since_first_tok`, which is what makes the live decode estimate
    `(output - 1) / since_first_tok` possible.
+4. Two smoothed/sourced numbers are easy to re-break:
+   - The CPU load slider shows `cpu_pct_avg`, a wall-clock mean over
+     `[metrics] cpu_window` (default 30 s) kept in `Sampler._cpu_ring` with
+     timestamps and pruned on read; `cpu_pct` itself stays instantaneous for
+     the Load tile and its graph.
+   - Provider context windows come from `b["ctx_window"]`, keyed by model id:
+     `/v1/models` card fields first, then `backend_metrics()` reading
+     `max_model_len` out of vllm's `cache_config` labels in the same single
+     `/metrics` fetch that yields `kv_usage` (`kv_cache_usage` is now a thin
+     wrapper over it). `ctxWindow()` in `dashboard.html` does a
+     case-insensitive fallback lookup and `fmtWin()` prints binary K.
 
 ## Testing
 
@@ -115,15 +131,30 @@
    meaning; on the host the same code yields `ok`/`warn`/`bad`. Render check
    without a browser session:
    `google-chrome --headless=new --no-sandbox --window-size=1400,1200 --screenshot=/tmp/dash.png --virtual-time-budget=8000 http://localhost:8378/`.
+   Snap-wrapped browsers and Chrome crash inside the ECA jail
+   (`generateSystemKey: cannot parse mountinfo`), so a JS-level render check
+   is the fallback: load `dashboard.html` in jsdom with `beforeParse`
+   stubbing `window.fetch` (a synthetic `/api/stats` payload),
+   `HTMLCanvasElement.prototype.getContext` and `setInterval`, then assert on
+   the built DOM.
 
 ## Conventions
 
 1. Keep the single-file, stdlib-only design.
 2. Dashboard styling: dark `#0b0b0b` bg, teal `#3fe0a5` accent, orange
    `#f2b04c` for temperature/tx overlays, ui-monospace font.
+2a. Threshold highlighting is one palette: white normal, orange warn, red
+   crit, chosen by `tier(kind, v)` against the `TIERS` table (load 70/90,
+   store 85/95, temp 70/85 C) and applied as `.t-warn` / `.t-crit` on text and
+   as background classes on `.bar` / `.dbar` fills via `setBar(id, pct)`.
+   New percentage or temperature readouts MUST go through those helpers rather
+   than inventing a threshold; the I/O tile's server EWMA flags and the power
+   tile's idle/cap marks are the exceptions, already the same two colors.
 3. New sampler fields: add to `Sampler.sample()` only; history keys flow
-   into `/api/stats` automatically, but the dashboard's `histKey` map in
-   `dashboard.html` needs a matching entry for sparklines.
+   into `/api/stats` automatically, and a tile shows one through its
+   `TILES[].graphs` entry (`{histKey, label, color}`). Structured fields
+   (lists of rows, like `top_procs`) are skipped by `Sampler.run` when it
+   fills the history deques, so they stay out of `/api/stats` `hist`.
 4. Backend additions are config-only (`[[backend]]` blocks); avoid
    hardcoding names other than in docs/tests.
 5. Periodic threads publish a whole payload dict in one assignment; never

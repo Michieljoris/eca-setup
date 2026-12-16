@@ -11,8 +11,34 @@ host = "0.0.0.0"
 gpu_card = ""
 # seconds between dashboard samples
 interval = 1.0
+# seconds of cpu_pct samples averaged into the CPU load slider, so one busy
+# second cannot spike the bar; the Load tile keeps the instantaneous value.
+# cpu_window = 30
 # mounts shown in the Disk space tile (plus the auto-detected second disk).
 # disks = ["/home", "/root"]
+
+# The I/O tile shows one percent-of-capacity number per stream: disk = busy
+# time of the most-loaded whole disk (diskstats io-ms, partitions excluded),
+# network = share of the link speed in the busiest direction ("--" when no
+# active interface reports a link speed). Red/orange highlights follow an
+# exponentially weighted moving average of those utils with hysteresis, so
+# brief spikes neither flicker the tile red nor latch it on: "over" above
+# 0.6x the threshold, "crit" once the threshold is held 3 samples in a row,
+# clearing below 0.9x. Live MB/s rides along dimmed for context.
+[io_alerts]
+# effective averaging window of the EWMA, in seconds
+# window_s = 30
+# percent thresholds for the red highlight (orange at 0.6x of each)
+# disk_threshold_pct = 80
+# net_threshold_pct = 80
+# internet speed ceiling (Mb/s): each interface's link speed is capped at
+# this before computing the network percent, so traffic beyond the internet
+# pipe still reads as at/over capacity.
+# net_link_mbps = 100
+# nominal disk capacity (MB/s): the tile's Disk speed line is the windowed
+# percent expressed against this (percent x capacity), so percent and speed
+# on the same line always agree.
+# disk_max_mbs = 500
 
 # The Services box shells out to a health-check script and shows one row per
 # unit. Default script: ../scripts/check-services.sh relative to llmhub.py.

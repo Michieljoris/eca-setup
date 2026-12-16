@@ -37,6 +37,70 @@ SERVICES_SCRIPT = os.path.normpath(
     os.path.join(_HERE, "..", "scripts", "check-services.sh"))
 SERVICES_INTERVAL = 15.0  # seconds between check-services.sh runs
 SMART_INTERVAL = 300.0  # seconds between smartctl SMART health reads
+# I/O tile thresholds ([io_alerts] in the config): EWMA of the 1 Hz
+# percent-of-capacity utils (disk busy time, network share of link speed);
+# "over" above 0.6x the threshold, "crit" once the threshold is held
+# IO_HOT_K samples in a row, clearing below 0.9x.
+IO_WINDOW_S = 30.0
+# Smoothing window for the CPU load slider ([metrics] cpu_window): a plain
+# mean of the 1 Hz cpu_pct samples whose timestamps fall inside the window,
+# so a single busy second cannot spike the bar.
+CPU_WINDOW_S = 30.0
+IO_DISK_THRESHOLD_PCT = 80.0
+IO_NET_THRESHOLD_PCT = 80.0
+IO_HOT_K = 3
+# Trend arrows on the I/O tile: "up"/"down" when the windowed EWMA moved
+# more than this many percentage points since the window started, "flat"
+# otherwise; no arrow until the window is full.
+IO_TREND_STEP_PP = 1.0
+# Internet speed ceiling (Mb/s) for the network utilization: the link speed
+# is capped at this, so local traffic past the internet pipe still reads as
+# "over capacity" (config: [io_alerts] net_link_mbps).
+IO_NET_LINK_MBPS = 100.0
+# Nominal disk capacity (MB/s) for the tile's derived speed line: the disk
+# percent is busy time, so the speed shown is percent x this capacity
+# (config: [io_alerts] disk_max_mbs). Used only when the disk's model is
+# not in DISK_SPEED_MBS below.
+IO_DISK_MAX_MBS = 500.0
+# Reference sequential READ speeds (MB/s) by disk model substring, so the
+# I/O tile's disk speed line uses the identified disk's spec instead of a
+# single nominal constant. Matched case-insensitively against the model
+# string from /sys/block/<dev>/device/model; extend as new disks appear.
+DISK_SPEED_MBS = {
+    "snv2s": 3500,          # Kingston NV2 (SNV2S1000G: 3500/2100 spec)
+    "970 evo plus": 3500,
+    "980 pro": 7000,
+    "990 pro": 7450,
+    "sn850x": 7300,
+}
+_MODEL_CACHE = {}
+
+
+def disk_model(dev):
+    """Model string for a block device ("" when unavailable), cached."""
+    if dev in _MODEL_CACHE:
+        return _MODEL_CACHE[dev]
+    model = ""
+    base = "/sys/block/" + dev
+    for path in (base + "/device/model", base + "/model"):
+        try:
+            with open(path) as f:
+                model = f.read().strip()
+            if model:
+                break
+        except OSError:
+            continue
+    _MODEL_CACHE[dev] = model
+    return model
+
+
+def disk_capacity_mbs(dev):
+    """Spec read speed (MB/s) for a block device's model, None unknown."""
+    model = disk_model(dev).lower()
+    for key, speed in DISK_SPEED_MBS.items():
+        if key in model:
+            return speed
+    return None
 
 
 # ---------------------------------------------------------------- config ----
@@ -119,6 +183,7 @@ def load_config(path):
     metrics = cfg.get("metrics", {})
     services = cfg.get("services", {})
     disk_health = cfg.get("disk_health", {})
+    io_alerts = cfg.get("io_alerts", {})
     backends = []
     eca_path = (cfg.get("eca") or {}).get("config", "")
     if eca_path:
@@ -151,12 +216,21 @@ def load_config(path):
         "host": proxy.get("host", "0.0.0.0"),
         "port": int(proxy.get("port", 8377)),
         "interval": float(metrics.get("interval", 1.0)),
+        "cpu_window": float(metrics.get("cpu_window", CPU_WINDOW_S)),
         "gpu_card": metrics.get("gpu_card", ""),
         "disks": list(metrics.get("disks", ["/home", "/root"])),
         "svc_script": services.get("script") or SERVICES_SCRIPT,
         "svc_interval": float(services.get("interval", SERVICES_INTERVAL)),
         "dh_interval": float(disk_health.get("interval", SMART_INTERVAL)),
         "dh_smartctl": disk_health.get("smartctl", "smartctl"),
+        "io_window": float(io_alerts.get("window_s", IO_WINDOW_S)),
+        "io_disk_threshold_pct": float(
+            io_alerts.get("disk_threshold_pct", IO_DISK_THRESHOLD_PCT)),
+        "io_net_threshold_pct": float(
+            io_alerts.get("net_threshold_pct", IO_NET_THRESHOLD_PCT)),
+        "io_net_link_mbps": float(
+            io_alerts.get("net_link_mbps", IO_NET_LINK_MBPS)),
+        "io_disk_max_mbs": float(io_alerts.get("disk_max_mbs", IO_DISK_MAX_MBS)),
         "backends": backends,
         "config_path": path,
     }
@@ -365,10 +439,26 @@ class Sampler:
         self.lock = asyncio.Lock()  # replaced in main; placeholder
         self.state = {}
         self._prev_cpu = None
+        self._cpu_ring = collections.deque()   # [(time, cpu_pct)] for cpu_pct_avg
         self._prev_rapl = None
         self._prev_disk = None
         self._prev_net = None
+        self._prev_proc = None       # ({pid: (name, ticks, rss)}, time) for %CPU
+        try:
+            self._clk_tck = os.sysconf("SC_CLK_TCK")     # user ticks per second
+            self._page_size = os.sysconf("SC_PAGE_SIZE")  # bytes per page
+        except (ValueError, OSError, AttributeError):
+            self._clk_tck, self._page_size = 100, 4096
         self._prev_gpu_bin = None
+        self._prev_disk_util = None   # ({device: io_ms}, time) for util deltas
+        self._prev_net_util = None    # ({iface: (rx, tx)}, time) for util deltas
+        self._io_ewma = {"disk": None, "net": None}  # smoothed utils, percent
+        self._io_mbs_ewma = {"disk": None, "net": None}  # smoothed MB/s sums
+        self._io_hot = {"disk": None, "net": None}   # None / "over" / "crit"
+        self._io_run = {"disk": 0, "net": 0}         # consecutive over-threshold
+        self._io_trend_ring = {                      # EWMA history for trends
+            "disk": collections.deque(maxlen=int(self.cfg["io_window"]) + 1),
+            "net": collections.deque(maxlen=int(self.cfg["io_window"]) + 1)}
         self._os_info = None
         self._rocm_checked = False
         self._rocm = None
@@ -394,6 +484,25 @@ class Sampler:
             return 0.0 if dt <= 0 else round(100.0 * (dt - di) / dt, 1)
         self._prev_cpu = (total, idle)
         return None
+
+    def cpu_pct_avg(self, pct):
+        """Plain mean of cpu_pct over the last cpu_window seconds.
+
+        Samples are kept with their timestamps and pruned on read, so the
+        window stays wall-clock wide whatever the sampling interval is. The
+        first samples average whatever has arrived, which keeps the slider
+        moving instead of blank until the window fills.
+        """
+        now = time.time()
+        ring = self._cpu_ring
+        if pct is not None:
+            ring.append((now, pct))
+        while ring and now - ring[0][0] > self.cfg["cpu_window"]:
+            ring.popleft()
+        vals = [v for _, v in ring if v is not None]
+        if not vals:
+            return None
+        return round(sum(vals) / len(vals), 1)
 
     def nproc(self):
         try:
@@ -465,6 +574,65 @@ class Sampler:
         except OSError:
             return None
 
+    def proc_snapshot(self):
+        """{pid: (name, cpu_ticks, rss_bytes)} for every readable process.
+
+        /proc/<pid>/stat fields start at index 3 after the ')' that closes
+        comm, so utime/stime are fields[11]/[12] and the resident page count
+        comes from statm's second field.
+        """
+        out = {}
+        try:
+            pids = os.listdir("/proc")
+        except OSError:
+            return out
+        for pid in pids:
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    stat = f.read()
+            except OSError:
+                continue          # exited, or hidden by a restrictive proc mount
+            lp, rp = stat.find("("), stat.rfind(")")
+            if lp < 0 or rp <= lp:
+                continue
+            fields = stat[rp + 2:].split()
+            if len(fields) < 22:
+                continue
+            try:
+                ticks = int(fields[11]) + int(fields[12])
+                rss = int(fields[21]) * self._page_size
+            except ValueError:
+                continue
+            out[pid] = (stat[lp + 1:rp], ticks, rss)
+        return out
+
+    def top_procs(self, limit=10):
+        """Two ranked lists over the process table: cpu_pct is each process's
+        share of TOTAL cpu capacity (so the column sums to about s["cpu_pct"]
+        rather than to nproc x 100 %), rss_mib is resident memory. The first
+        sample after start has no previous tick counts, so cpu_pct is None."""
+        cur = self.proc_snapshot()
+        prev, prev_at = self._prev_proc or ({}, None)
+        at = time.time()
+        dt = None if prev_at is None else at - prev_at
+        self._prev_proc = (cur, at)
+        n = self.nproc() or 1
+        rows = []
+        for pid, (name, ticks, rss) in cur.items():
+            pct = None
+            if dt and dt > 0 and pid in prev:
+                pct = max(0.0, 100.0 * ((ticks - prev[pid][1]) / self._clk_tck)
+                          / dt / n)
+                pct = round(pct, 1)
+            rows.append({"pid": int(pid), "name": name,
+                         "cpu_pct": pct, "rss_mib": round(rss / 1048576.0, 1)})
+        by_cpu = sorted((r for r in rows if r["cpu_pct"] is not None),
+                        key=lambda r: -r["cpu_pct"])[:limit]
+        by_ram = sorted(rows, key=lambda r: -r["rss_mib"])[:limit]
+        return {"cpu": by_cpu, "ram": by_ram, "procs": len(rows)}
+
     def rocm_version(self):
         """Installed ROCm version, from the core package's version file."""
         for p in ("/opt/rocm/.info/version", "/opt/rocm/core/.info/version"):
@@ -526,6 +694,154 @@ class Sampler:
         self._prev_net = key
         return None, None, rx, tx
 
+    def disk_util(self):
+        """(util, device): busy time of the most-loaded whole disk, delta of
+        the io-ms counter (diskstats field 12) over the real elapsed time,
+        capped at 100, plus that disk's name. Partitions are excluded (their
+        io-ms double-counts the parent); max over devices answers "any disk
+        under excessive load". One disk only: a second disk's load is
+        invisible until it overtakes the first."""
+        try:
+            with open("/proc/diskstats") as f:
+                rows = [l.split() for l in f]
+        except OSError:
+            return None
+        now = time.time()
+        cur = {}
+        for p in rows:
+            if len(p) <= 12:
+                continue
+            name = p[2]
+            if not re.fullmatch(r"(nvme\d+n\d+|sd[a-z]+|vd[a-z]+)", name):
+                continue
+            try:
+                cur[name] = int(p[12])
+            except ValueError:
+                continue
+        prev = self._prev_disk_util
+        self._prev_disk_util = (cur, now)
+        if prev is None:
+            return None, None
+        pcs, pt = prev
+        dt = (now - pt) * 1000.0
+        if dt <= 0:
+            return None, None
+        utils = [(100.0 * (io_ms - pcs.get(n, io_ms)) / dt, n)
+                 for n, io_ms in cur.items()]
+        if not utils:
+            return None, None
+        util, dev = max(utils)
+        return min(100.0, util), dev
+
+    def net_util(self):
+        """Percent-of-capacity network number: the busiest direction of the
+        active interfaces with a known link speed, bytes delta * 8 over
+        (speed Mb/s * elapsed s), capped at 100 (full duplex: rx and tx are
+        separate lanes, so max not sum). Each link speed is capped at
+        io_net_link_mbps (the internet pipe, default 100 Mb/s). None when no
+        interface reports a usable speed (down, virtual, or -1)."""
+        try:
+            with open("/proc/net/dev") as f:
+                lines = f.readlines()[2:]
+        except OSError:
+            return None
+        now = time.time()
+        cur = {}
+        for l in lines:
+            name, _, rest = l.partition(":")
+            name = name.strip()
+            if name == "lo":
+                continue
+            d = "/sys/class/net/" + name
+            try:
+                with open(d + "/operstate") as f:
+                    if f.read().strip() != "up":
+                        continue
+                with open(d + "/speed") as f:
+                    speed = int(f.read())
+            except (OSError, ValueError):
+                continue
+            if speed <= 0:
+                continue
+            speed = min(speed, self.cfg["io_net_link_mbps"])
+            fields = rest.split()
+            if len(fields) >= 16:
+                try:
+                    cur[name] = (int(fields[0]), int(fields[8]), speed)
+                except ValueError:
+                    continue
+        prev = self._prev_net_util
+        self._prev_net_util = (cur, now)
+        if prev is None:
+            return None
+        pcur, pt = prev
+        dt = now - pt
+        if dt <= 0:
+            return None
+        best = 0.0
+        for name, (rx, tx, speed) in cur.items():
+            prx, ptx = pcur.get(name, (rx, tx, speed))[:2]
+            best = max(best,
+                       100.0 * (rx - prx) * 8 / 1e6 / speed / dt,
+                       100.0 * (tx - ptx) * 8 / 1e6 / speed / dt)
+        return min(100.0, best)
+
+    def io_watch(self, disk_now, net_now, disk_mbs=None, net_mbs=None):
+        """EWMA of the percent-of-capacity utils and the MB/s sums over the
+        io window, with hysteresis hot flags for the I/O tile. Returns
+                    ((disk_avg, disk_hot, disk_mbs_avg, disk_trend),
+                (net_avg, net_hot, net_mbs_avg, net_trend)); hot is "over" above
+                0.6x the threshold, "crit" once the threshold is held IO_HOT_K
+                samples in a row, and clears below 0.9x so a single spike neither
+                flickers red nor latches it on. trend is "up"/"down" when the EWMA
+                moved more than IO_TREND_STEP_PP points since the window started,
+                "flat" otherwise, None until the window is full. None inputs (first
+                sample, unreadable source, unknown link speed) leave the
+                corresponding state untouched."""
+        alpha = 2.0 / (self.cfg["io_window"] + 1.0)
+        out = []
+        for key, now, thr, mbs in (
+                ("disk", disk_now, self.cfg["io_disk_threshold_pct"], disk_mbs),
+                ("net", net_now, self.cfg["io_net_threshold_pct"], net_mbs)):
+            if mbs is not None:
+                m_ewma = self._io_mbs_ewma[key]
+                m_ewma = mbs if m_ewma is None else m_ewma + alpha * (mbs - m_ewma)
+                self._io_mbs_ewma[key] = m_ewma
+            else:
+                m_ewma = self._io_mbs_ewma[key]
+            if now is None:
+                out.append((None, None, m_ewma, None))
+                continue
+            ewma = self._io_ewma[key]
+            ewma = now if ewma is None else ewma + alpha * (now - ewma)
+            self._io_ewma[key] = ewma
+            if ewma > thr:
+                self._io_run[key] += 1
+            else:
+                self._io_run[key] = 0
+            hot = self._io_hot[key]
+            if hot == "crit":
+                hot = "crit" if ewma >= 0.9 * thr else (
+                    "over" if ewma > 0.6 * thr else None)
+            elif hot == "over" and ewma <= 0.6 * thr:
+                hot = None
+            if hot != "crit" and self._io_run[key] >= IO_HOT_K:
+                hot = "crit"
+                self._io_run[key] = 0
+            elif hot != "crit" and ewma > 0.6 * thr:
+                hot = "over"
+            self._io_hot[key] = hot
+            ring = self._io_trend_ring[key]
+            ring.append(ewma)
+            if len(ring) >= ring.maxlen:
+                delta = ewma - ring[0]
+                trend = ("up" if delta > IO_TREND_STEP_PP else
+                         "down" if delta < -IO_TREND_STEP_PP else "flat")
+            else:
+                trend = None
+            out.append((ewma, hot, m_ewma, trend))
+        return out[0], out[1]
+
     def disk_space(self):
         """Tracked mounts: config `disks` (default /home, /root) plus the
         second disk, the first real mount on a device other than /."""
@@ -584,6 +900,10 @@ class Sampler:
                 if cap:
                     s["power_cap_w"] = round(int(cap) / 1e6, 1)
         s["cpu_pct"] = self.cpu_pct()
+        # smoothed twin of cpu_pct: the load slider shows this one, the Load
+        # tile keeps the instantaneous value
+        s["cpu_pct_avg"] = self.cpu_pct_avg(s["cpu_pct"])
+        s["cpu_window_s"] = int(self.cfg["cpu_window"])
         s["cpu_threads"] = self.nproc()
         if self.cpu_hwmon:
             v = read_first_line(f"{self.cpu_hwmon}/temp1_input")
@@ -608,6 +928,9 @@ class Sampler:
         if mi:
             s["ram_total_gb"] = round(mi[0], 1)
             s["ram_used_gb"] = round(mi[1], 1)
+        # ranked process tables for the CPU / RAM row; not a sparkline series,
+        # so run() leaves it out of the history deques
+        s["top_procs"] = self.top_procs()
         up = self.uptime()
         if up is not None:
             s["uptime_s"] = round(up)
@@ -627,6 +950,39 @@ class Sampler:
         s["net_tx_mbs"] = round(txb, 2) if txb is not None else None
         s["net_rx_total"] = rxt
         s["net_tx_total"] = txt
+        # I/O tile: percent-of-capacity numbers (disk busy time, share of
+        # link speed) plus the smoothed EWMA and its hysteresis hot flags.
+        # The MB/s sums ride along as dim context in the tile's sub-line.
+        d_util, d_dev = self.disk_util()
+        n_util = self.net_util()
+        disk_now = None if r is None else r + w
+        net_now = None if rxb is None else rxb + txb
+        (d_avg, d_hot, d_mbs_avg, d_trend), (n_avg, n_hot, n_mbs_avg,
+        n_trend) = self.io_watch(d_util, n_util, disk_now, net_now)
+        s["io_disk_util"] = round(d_util, 1) if d_util is not None else None
+        s["io_net_util"] = round(n_util, 1) if n_util is not None else None
+        s["io_disk_mbs"] = round(disk_now, 1) if disk_now is not None else None
+        s["io_net_mbs"] = round(net_now, 2) if net_now is not None else None
+        s["io_disk_avg"] = round(d_avg, 1) if d_avg is not None else None
+        s["io_net_avg"] = round(n_avg, 1) if n_avg is not None else None
+        s["io_disk_mbs_avg"] = (round(d_mbs_avg, 1)
+                                if d_mbs_avg is not None else None)
+        s["io_net_mbs_avg"] = (round(n_mbs_avg, 2)
+                               if n_mbs_avg is not None else None)
+        s["io_disk_hot"] = d_hot
+        s["io_net_hot"] = n_hot
+        s["io_disk_trend"] = d_trend
+        s["io_net_trend"] = n_trend
+        s["io_window_s"] = int(self.cfg["io_window"])
+        s["io_disk_threshold_pct"] = self.cfg["io_disk_threshold_pct"]
+        s["io_net_threshold_pct"] = self.cfg["io_net_threshold_pct"]
+        # capacities the tile's speed lines are derived from: the disk's is
+        # its model's spec read speed (DISK_SPEED_MBS) when identified,
+        # otherwise the configured nominal constant
+        s["io_disk_max_mbs"] = round(self.cfg["io_disk_max_mbs"], 1)
+        s["io_disk_capacity_mbs"] = (
+            disk_capacity_mbs(d_dev) if d_dev else None)
+        s["io_net_max_mbs"] = round(self.cfg["io_net_link_mbps"] / 8.0, 2)
         s["disks"] = self.disk_space()
         return s
 
@@ -634,6 +990,8 @@ class Sampler:
         while not self._stop:
             s = self.sample()
             for k, v in s.items():
+                if k == "top_procs":
+                    continue        # structured rows, not a per-metric series
                 shared["hist"][k].append(v)
                 if len(shared["hist"][k]) > HISTORY:
                     shared["hist"][k].popleft()
@@ -707,15 +1065,23 @@ def http_json(url, timeout=3.0, api_key=""):
         return json.loads(resp.read().decode())
 
 
-def kv_cache_usage(url, timeout=1.5):
-    """Scrape vllm kv-cache usage (fraction) from the prometheus /metrics."""
+# vllm reports the context window in the cache_config gauge labels:
+# vllm:cache_config{name="...",max_model_len="32768",block_size="16"} 1.0
+CACHE_MAX_LEN = re.compile(r'max_model_len="(\d+)"')
+
+
+def backend_metrics(url, timeout=1.5):
+    """Scrape vllm's prometheus /metrics once for both backend facts the
+    dashboard shows: kv-cache usage (fraction) and the context window from
+    the cache_config labels. One fetch, so an extra metric costs no extra
+    request per probe cycle."""
     try:
         req = urllib.request.Request(url)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             txt = resp.read().decode(errors="replace")
     except Exception:
-        return None
-    best = None
+        return {"kv_usage": None, "max_model_len": None}
+    usage, max_len = None, None
     for line in txt.splitlines():
         if line.startswith("#"):
             continue
@@ -725,8 +1091,17 @@ def kv_cache_usage(url, timeout=1.5):
                 v = float(parts[-1])
             except (ValueError, IndexError):
                 continue
-            best = v if best is None else max(best, v)
-    return best
+            usage = v if usage is None else max(usage, v)
+        if max_len is None:
+            m = CACHE_MAX_LEN.search(line)
+            if m:
+                max_len = int(m.group(1))
+    return {"kv_usage": usage, "max_model_len": max_len}
+
+
+def kv_cache_usage(url, timeout=1.5):
+    """kv-cache usage fraction alone; kept for callers that only need it."""
+    return backend_metrics(url, timeout=timeout)["kv_usage"]
 
 
 def probe_backends(cfg, shared, log):
@@ -763,8 +1138,18 @@ def probe_backends(cfg, shared, log):
                 b["online"] = False
                 b["error"] = str(e)[:120]
                 b["latency_ms"] = None
-            b["kv_usage"] = kv_cache_usage(f"{b['url']}/metrics") \
-                if b["online"] else None
+            if b["online"]:
+                met = backend_metrics(f"{b['url']}/metrics")
+                b["kv_usage"] = met["kv_usage"]
+                # context window fallback: /v1/models cards usually carry it,
+                # vllm's cache_config labels do too, and either source fills
+                # the card for models that reported nothing
+                if met["max_model_len"] is not None:
+                    for mid in (b["served"] or b["models"]):
+                        card = b["ctx_window"].setdefault(mid, {})
+                        card.setdefault("max_model_len", met["max_model_len"])
+            else:
+                b["kv_usage"] = None
         time.sleep(max(5.0, interval * 5))
 
 
@@ -1279,7 +1664,19 @@ async def send_raw(writer, code, payload, ctype):
 
 # --------------------------------------------------------------- server ----
 
-DASHBOARD_HTML = None  # filled by embed or file
+DASHBOARD_HTML = None  # startup copy; dashboard_html() re-reads per request
+DASHBOARD_PATH = None  # dashboard source file, set by main()
+
+
+def dashboard_html():
+    """Current dashboard html, re-read on every request so dashboard edits
+    land without a service restart; falls back to the startup copy if the
+    file becomes unreadable."""
+    try:
+        with open(DASHBOARD_PATH) as f:
+            return f.read()
+    except OSError:
+        return DASHBOARD_HTML
 
 
 def build_models(cfg):
@@ -1348,7 +1745,8 @@ async def handle_client(cfg, log, shared, reader, writer):
             body += c
 
         if path == "/" or path == "/index.html":
-            await send_raw(writer, 200, DASHBOARD_HTML.encode(), "text/html")
+            await send_raw(writer, 200, dashboard_html().encode(),
+                           "text/html")
         elif path == "/api/stats":
             await send_json(writer, 200, build_stats(cfg, log, shared))
         elif path == "/v1/models":
@@ -1417,14 +1815,14 @@ def main():
     ap.add_argument("--html", default=None, help="dashboard html file (default: embedded)")
     args = ap.parse_args()
 
-    global DASHBOARD_HTML
+    global DASHBOARD_HTML, DASHBOARD_PATH
     if args.html:
-        with open(args.html) as f:
-            DASHBOARD_HTML = f.read()
+        DASHBOARD_PATH = args.html
     else:
         here = os.path.dirname(os.path.abspath(__file__))
-        with open(os.path.join(here, "dashboard.html")) as f:
-            DASHBOARD_HTML = f.read()
+        DASHBOARD_PATH = os.path.join(here, "dashboard.html")
+    with open(DASHBOARD_PATH) as f:
+        DASHBOARD_HTML = f.read()
 
     cfg = load_config(args.config)
     sampler = Sampler(cfg)
