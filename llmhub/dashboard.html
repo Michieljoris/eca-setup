@@ -37,6 +37,7 @@
   .tile .sub { color: var(--dim); margin: 2px 0 6px; font-size: 12px; }
   .tile .sub.promoted { color: var(--text); font-size: 19px; font-weight: 700; line-height: 1.2; }
   .tile .sub.promoted .over { color: var(--orange); }
+  .tile .sub.promoted .crit { color: var(--err); }
   .tile .sub.promoted .sm { font-size: 13px; font-weight: normal; }
   .statrow { display: flex; flex-wrap: wrap; gap: 2px 10px;
              margin: 3px 0 6px; font-size: 12px; }
@@ -259,13 +260,17 @@ function renderNetTile(ref, s, hist) {
 
 function el(t, cls, txt) { const e = document.createElement(t); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 
-// Power / VRAM sub-line: GPU watts (orange when over the power cap), CPU
-// watts, cap, then VRAM used/total in parens at title size (see .sm).
+// Power / VRAM sub-line: GPU watts (orange above idle draw plus margin, red
+// over the power cap, same color as the Temp box hot sensor), CPU watts,
+// cap, then VRAM used/total in parens at title size (see .sm).
+const GPU_IDLE_W = 30; // idle draw of the R9700, set above true idle to avoid flicker
 function renderPowerSub(box, s) {
   box.textContent = "";
   if (s.power_w != null) {
-    const over = s.power_cap_w != null && s.power_w > s.power_cap_w;
-    box.append(el("span", over ? "over" : "", s.power_w.toFixed(0) + " W"));
+    const crit = s.power_cap_w != null && s.power_w > s.power_cap_w;
+    const over = s.power_w > GPU_IDLE_W;
+    const cls = crit ? "crit" : over ? "over" : "";
+    box.append(el("span", cls, s.power_w.toFixed(0) + " W"));
   }
   if (s.cpu_power_w != null)
     box.append(document.createTextNode((s.power_w != null ? " + " : "") +
