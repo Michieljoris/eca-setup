@@ -144,7 +144,13 @@
      `max_model_len` out of vllm's `cache_config` labels in the same single
      `/metrics` fetch that yields `kv_usage` (`kv_cache_usage` is now a thin
      wrapper over it). `ctxWindow()` in `dashboard.html` does a
-     case-insensitive fallback lookup and `fmtWin()` prints binary K. The
+     case-insensitive fallback lookup, and the figure prints through
+     `fmtK()`, the dashboard's single decimal-K formatter. Decimal K is a
+     compatibility requirement, not a style choice: a binary-K formatter here
+     read vllm's 499712-token window as "488K" while ECA read the same window
+     as "500K", so two screens disagreed about one backend. `fmtK(499712)`
+     is "500K", which matches the client. The hover title carries the exact
+     token count so the rounding stays auditable. The
      number sits after the provider name and follows the last-used model
      (single-model providers fall back to that model), because the window is a
      property of the model actually being served, not of the provider.

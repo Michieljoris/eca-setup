@@ -274,7 +274,7 @@
     <caption>Recent requests</caption>
     <thead><tr>
       <th>TIME</th><th>STATUS</th><th>BACKEND</th><th>PROMPT</th>
-      <th>REUSED</th><th>OUTPUT</th><th>TOK/S</th><th>TTFT</th>
+      <th>REUSED</th><th>OUTPUT</th><th>E2E</th><th>TTFT</th>
       <th>PREFILL</th><th>DECODE</th><th>DURATION</th>
     </tr></thead>
     <tbody id="reqs"></tbody>
@@ -723,14 +723,10 @@ function fmtTps(v) {
 // Max context tokens a backend reports for one model, or null when neither
 // source answers. The server keys cards by the model id it saw, so the lookup
 // falls back to a case-insensitive match on the displayed name.
-// Context windows are powers of two, so they read in binary kilotokens:
-// 32768 -> "32K", not the decimal rounding fmtK would give.
-function fmtWin(v) {
-  if (v == null) return null;
-  if (v >= 1024) return Math.round(v / 1024) + "K";
-  return String(v);
-}
-
+// The figure prints through fmtK, the dashboard's one decimal-K formatter: a
+// binary-K variant here once read 499712 as "488K" while the client (ECA)
+// read the same window as "500K", so the two screens disagreed about the same
+// backend. Decimal K everywhere keeps the dashboard and the client in step.
 function ctxWindow(b, model) {
   const cards = b.ctx_window || {};
   let card = cards[model];
@@ -931,8 +927,9 @@ async function tick() {
     const nameLine = el("div", "bname");
     nameLine.append(document.createTextNode(b.name));
     if (win) {
-      const w = el("span", "bwin", "  context limit: " + fmtWin(win));
-      w.title = "context limit of " + winModel + ", the model last used here";
+      const w = el("span", "bwin", "  context limit: " + fmtK(win));
+      w.title = "context limit of " + winModel + ", the model last used here"
+        + " (" + win.toLocaleString("en-US") + " tokens exactly)";
       nameLine.append(w);
     }
     if (b.online && b.latency_ms!=null) {
@@ -975,11 +972,11 @@ async function tick() {
       el("td", null, fmtK(r.prompt)),
       el("td", null, fmtK(r.reused)),
       el("td", null, r.output==null?"--":fmtK(r.output)),
-      el("td", null, r.tok_s==null?"--":r.tok_s.toFixed(1)),
+      el("td", null, r.tok_s==null?"--":r.tok_s.toFixed(1)+" t/s"),
       el("td", null, r.ttft==null?"--":fmtDur(r.ttft)),
-      el("td", null, r.prefill==null?"--":fmtTps(r.prefill)),
+      el("td", null, r.prefill==null?"--":fmtTps(r.prefill)+" t/s"),
       el("td", null, r.decode==null?"--"
-        : (r.decode==="inf"?"\u221e":r.decode.toFixed(1))),
+        : (r.decode==="inf"?"\u221e":r.decode.toFixed(1))+" t/s"),
       el("td", null, r.duration==null?"--":r.duration.toFixed(1)+" s"));
     tb.append(tr);
   }

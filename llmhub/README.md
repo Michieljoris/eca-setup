@@ -136,8 +136,11 @@ same backend, and only the bare name is sent upstream.
   serving several models with no recorded use shows none. Sources are the
   `/v1/models` card fields (`max_model_len`, `context_length`,
   `max_context_length`) with vllm's `cache_config` label as fallback, folded
-  into one card per model. The name line reads `local  context limit: 32K
-  probe round trip: 12ms`; the probe figure is the time llmhub's own
+  into one card per model. The figure uses the same decimal-K rounding as the
+  rest of the dashboard, so it agrees with the limit a client reports for that
+  backend (vllm's 499712-token window reads "500K" here and in ECA); hovering
+  the label gives the exact token count. The name line reads
+  `local  context limit: 500K  probe round trip: 12ms`; the probe figure is the time llmhub's own
   `/v1/models` request to that backend took, not a generation speed. The model
   line carries the url and the model names only.
 - A two-panel row sits under the Disks box: a CPU load slider over the top 10
