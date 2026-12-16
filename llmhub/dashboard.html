@@ -236,7 +236,7 @@ function renderDiskTile(ref, disks) {
   renderBars(ref, disks.map(d => {
     const pct = d.total_gb ? 100 * (1 - d.free_gb / d.total_gb) : 0;
     return { label: d.label,
-             text: fmtBytes(d.free_gb*1e9) + " free / " + fmtBytes(d.total_gb*1e9),
+             text: "Size: " + d.total_gb + " GB Free: " + d.free_gb + " GB",
              pct: pct, orange: pct >= 90 };
   }));
 }
