@@ -276,9 +276,6 @@
      "codebase-memory-mcp": {
       "command": "/home/mj/.local/bin/codebase-memory-mcp"
     },
-    "jcodemunch": {
-      "command": "jcodemunch-mcp"
-    },
     "context-mode": {
       "command": "/home/mj/.local/share/mise/installs/node/25/bin/node",
       "args": [
@@ -293,7 +290,9 @@
     }
   },
   "disabledTools": [
-    "kagi__extract"
+    "kagi__extract",
+    "eca__git",
+    "eca__ask_user"
   ],
   "mcpToolSearch": {
     "deferAllWhenTotalTokensExceedPercentOfContext": 3
