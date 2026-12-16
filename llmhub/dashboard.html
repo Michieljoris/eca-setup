@@ -16,8 +16,14 @@
     margin: 0; background: var(--bg); color: var(--text);
     font-family: var(--mono); font-size: 13px; padding: 10px;
   }
-  h1 { font-size: 13px; color: var(--dim); margin: 0 0 10px; font-weight: normal; }
+  /* header: title left, sys info absolutely centered in the header, uptime
+     right; absolute positioning keeps the h1 a single 15px line (a grid
+     doubled its height) and centers regardless of the side texts' widths */
+  h1 { font-size: 13px; color: var(--dim); margin: 0 0 10px; font-weight: normal;
+       position: relative; white-space: nowrap; }
   h1 b { color: var(--text); }
+  h1 #osinfo { position: absolute; left: 50%; transform: translateX(-50%); }
+  h1 #uptime { position: absolute; right: 0; top: 0; }
 
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
   @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
@@ -187,7 +193,7 @@
 </style>
 </head>
 <body>
-<h1><b>llmhub</b> &nbsp;local LLM router + dashboard &nbsp;<span id="osinfo"></span></h1>
+<h1><b>llmhub</b><span id="osinfo"></span><span id="uptime"></span></h1>
 
 <div class="tiles" id="tiles"></div>
 
@@ -533,6 +539,14 @@ function fmtK(n) {
 }
 
 
+
+function fmtUptime(s) {
+  if (s == null) return "--";
+  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  if (d) return d+"d "+h+"h";
+  if (h) return h+"h "+m+"m";
+  return m+"m";
+}
 
 const SVC_STATES = new Set(["active", "activating", "deactivating", "inactive",
   "failed", "reloading", "enabled", "disabled", "masked", "linked", "static",
@@ -963,10 +977,13 @@ async function tick() {
   document.getElementById("backendlist").textContent =
     (d.backends||[]).map(b => b.name + (b.online?" \u25cf":" \u25cb")).join("  ");
 
-  // OS line in the header (moved here from the removed Uptime / OS tile)
+  // OS line in the header (moved here from the removed Uptime / OS tile),
+  // uptime right-aligned in its own header slot
   document.getElementById("osinfo").textContent =
     [s.os_pretty, s.kernel ? ("linux " + s.kernel) : null,
      s.rocm ? ("rocm " + s.rocm) : null].filter(Boolean).join("  ");
+  document.getElementById("uptime").textContent =
+    s.uptime_s == null ? "" : "up " + fmtUptime(s.uptime_s);
 }
 
 document.getElementById("port").textContent = location.port || "8377";

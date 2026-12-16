@@ -1654,9 +1654,9 @@ async def send_json(writer, code, obj):
     writer.close()
 
 
-async def send_raw(writer, code, payload, ctype):
-    writer.write(b"HTTP/1.1 %d X\r\nContent-Type: %s\r\n"
-                 b"Content-Length: %d\r\n\r\n" % (code, ctype.encode(), len(payload))
+async def send_raw(writer, code, payload, ctype, cache=b""):
+    writer.write((b"HTTP/1.1 %d X\r\nContent-Type: %s\r\n" % (code, ctype.encode())
+                  + cache + b"Content-Length: %d\r\n\r\n" % len(payload))
                  + payload)
     await writer.drain()
     writer.close()
@@ -1745,8 +1745,10 @@ async def handle_client(cfg, log, shared, reader, writer):
             body += c
 
         if path == "/" or path == "/index.html":
+            # no-store: the dashboard is re-read per request, so a browser
+            # cache would mix stale CSS with fresh markup
             await send_raw(writer, 200, dashboard_html().encode(),
-                           "text/html")
+                           "text/html", cache=b"Cache-Control: no-store\r\n")
         elif path == "/api/stats":
             await send_json(writer, 200, build_stats(cfg, log, shared))
         elif path == "/v1/models":
