@@ -159,9 +159,10 @@
   .backend .bname { font-weight: 700; }
   .backend .bmeta { color: var(--dim); font-size: 12px; }
   .backend .bmeta .hot { color: var(--accent); font-weight: 700; }
-  /* reported context window of the provider's last-used model: dim and normal
-     weight so the bold provider name stays the headline of the box */
-  .backend .bname .bwin { color: var(--dim); font-weight: normal; font-size: 12px; }
+  /* name-line metadata (context limit of the last-used model, probe round
+     trip): dim and normal weight so the bold provider name stays the headline */
+  .backend .bname .bwin, .backend .bname .blat { color: var(--dim);
+     font-weight: normal; font-size: 12px; }
   .backend .berr { color: var(--err); font-size: 12px; }
 
   .svcp {
@@ -906,9 +907,17 @@ async function tick() {
     const nameLine = el("div", "bname");
     nameLine.append(document.createTextNode(b.name));
     if (win) {
-      const w = el("span", "bwin", " " + fmtWin(win));
-      w.title = "context window of " + winModel + " (last used model)";
+      const w = el("span", "bwin", "  context limit: " + fmtWin(win));
+      w.title = "context limit of " + winModel + ", the model last used here";
       nameLine.append(w);
+    }
+    if (b.online && b.latency_ms!=null) {
+      // Probe round trip, not generation speed: llmhub GETs /v1/models of this
+      // backend every probe cycle and times the whole request. It rides on the
+      // name line with the context limit, so the model line stays models only.
+      const lat = el("span", "blat", "  probe round trip: " + b.latency_ms + "ms");
+      lat.title = "llmhub -> " + b.url + "/v1/models, last probe cycle";
+      nameLine.append(lat);
     }
     col.append(nameLine);
     const meta = el("div", "bmeta", b.url);
@@ -917,13 +926,6 @@ async function tick() {
       const hot = !!lastReq && lastReq.backend === b.name && lastReq.model != null &&
         m.toLowerCase() === String(lastReq.model).toLowerCase();
       meta.append(el("span", hot ? "hot" : null, m));
-    }
-    if (b.online && b.latency_ms!=null) {
-      // probe round trip, not generation speed: llmhub GETs /v1/models of this
-      // backend every probe cycle and times the whole request
-      const lat = el("span", "blat", "  " + b.latency_ms + "ms");
-      lat.title = "llmhub -> " + b.url + "/v1/models round trip of the last probe";
-      meta.append(lat);
     }
     col.append(meta);
     if (!b.online && b.error) col.append(el("div", "berr", b.error));
