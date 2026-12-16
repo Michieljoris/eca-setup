@@ -660,7 +660,10 @@ $("copyup").addEventListener("click", async () => {
   if (!paths.length) return;
   const yes = await askConfirm({
     title: "Copy up: host → jail?",
-    body: `Write <b>${paths.length}</b> real home file(s) over the staged jail copies. ` +
+    body: `<div style="color: var(--del); font-weight: 700; margin-bottom: 8px;">` +
+          `⚠ The overlay must be unmounted first before copying up can safely happen. ` +
+          `Copy down (jail → host) works without unmounting; copy up does not.</div>` +
+          `Write <b>${paths.length}</b> real home file(s) over the staged jail copies. ` +
           `Any jail-side edits to them are <b>discarded</b>.`,
     paths: paths,
     okLabel: `copy ${paths.length} up`
