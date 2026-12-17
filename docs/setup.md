@@ -38,8 +38,10 @@ repo, so this file describes what is actually running.
   expands on click and expands by itself when a step failed. The `grouped`
   button or the `g` key switches the table back to one row per record;
   `AUDIT_VIEW_GROUPED=0` serves that flat view as the default.
-- `systemd/` — the four bridge units (`kagi`, `kiwix`, `distill`, `fetch`),
-  exposing streamable HTTP on 127.0.0.1:5555/5556/5557/5558. The first three
+- `systemd/` — the three bridge units (`kagi`, `kiwix`, `fetch`), exposing
+  streamable HTTP on 127.0.0.1:5555/5556/5558, plus the two proxies
+  (`jai-net` on 3128 for the jail, `jai-net-mcp` on 3129 for the bridges). The
+  first two bridges
   bridge stdio servers through supergateway; `fetch` runs the pinned native
   HTTP `mcp-fetch-server@2.0.1` and trusts the jai-net CA through
   `NODE_EXTRA_CA_CERTS`, plus `eca-changes-web` (jail overlay review UI on
@@ -58,7 +60,7 @@ repo, so this file describes what is actually running.
   line loads and its `command` hook invokes to wrap only the ECA command in a
   `pasta --splice-only` namespace with a default-drop `nft` egress chain that
   allows the jai-net proxy on 127.0.0.1:3128 and the loopback MCP bridges on
-  ports 5555-5558). Denied output is counted and
+  ports 5555, 5556 and 5558). Denied output is counted and
   rate-limited into the host kernel journal with the `eca-netns-deny` prefix;
   inspect it on the host with `journalctl -k -g 'eca-netns-deny'`. These records
   are packet metadata, not payloads, and do not appear in `audit-view`.
@@ -186,8 +188,20 @@ inside the guest on first run.
 `pasta --splice-only` and an inside-namespace `nft` firewall. The jail has no
 external network route and can make outbound TCP connections only to the host
 `jai-net` proxy at `127.0.0.1:3128` and the loopback MCP bridges on ports
-5555-5558. Direct access to other host-loopback ports, IPv6, UDP, and ICMP is
-denied. This is independent of the `eca-msb` network policy.
+5555, 5556 and 5558. Direct access to other host-loopback ports, IPv6, UDP, and
+ICMP is denied. This is independent of the `eca-msb` network policy.
+
+Two proxies carry outbound traffic, and neither one is a policy on its own.
+`jai-net` on 3128 serves the jail and runs `bin/jai-net-allow.py`, which reads
+`bin/jai-net-allowlist.txt` and answers 403 for any host that is not listed:
+model providers, package registries, and the local model proxy on port 8377.
+Without that addon the proxy is an open forward proxy, so anything in the jail
+could fetch any host and the `nft` chain would guard nothing. `jai-net-mcp` on
+3129 serves the host MCP bridges, has no allowlist because the fetch bridge must
+reach arbitrary URLs, and writes `~/jai-net/audit-mcp.jsonl`. `audit-view` reads
+both logs and labels every row with its source. Loopback is never allowlisted
+without a port, because the proxies run on the host and a bare `localhost` rule
+would reach every host loopback service.
 
 The proxy addon records HTTP response statuses, CONNECT outcomes, and bounded
 SSH or native-Git protocol metadata without storing protocol payloads.

@@ -49,10 +49,17 @@ eca_netns_guest_main() {
 	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
 		oif lo ip daddr 127.0.0.1 tcp dport 3128 accept
 
-	# Host-side MCP bridges bind loopback only and are part of the ECA session.
-	# Keep the exception to their exact contiguous range.
+	# Host-side MCP bridges bind loopback only and are part of the ECA session:
+	# 5555 kagi, 5556 kiwix, 5558 fetch. Port 5557 (distill) went with its unit.
+	# These rules are required, not a convenience: the ECA MCP client connects
+	# directly and ignores HTTP_PROXY, so removing them makes every HTTP MCP
+	# server fail at startup with "Unexpected error initializing MCP server
+	# <name>: HTTP connect timed out" after a 10 s timeout each. Keep the
+	# exception to the exact ports, not to a range.
 	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
-		oif lo ip daddr 127.0.0.1 tcp dport 5555-5558 accept
+		oif lo ip daddr 127.0.0.1 tcp dport 5555-5556 accept
+	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
+		oif lo ip daddr 127.0.0.1 tcp dport 5558 accept
 
 	# Log packet metadata, not payloads. Rate-limit journal noise, but count and
 	# drop every denied packet with the final rule.

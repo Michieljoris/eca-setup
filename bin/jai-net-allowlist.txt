@@ -1,0 +1,53 @@
+# Destination allowlist for the jail-facing jai-net proxy (127.0.0.1:3128).
+#
+# Read by bin/jai-net-allow.py, which loads it into systemd/jai-net.service.
+# Default is deny: a host that is not listed here gets a 403 from the proxy and
+# a "deny" record in the audit log. The host MCP bridges (kagi, kiwix, fetch)
+# use the second proxy on 3129, which has no allowlist, so web fetching does
+# not belong in this file.
+#
+# Format, one rule per line, "#" starts a comment:
+#   host                 any port of that exact host
+#   .suffix              that host and every subdomain
+#   host:port            only that port of that host
+#
+# Loopback is deliberately NOT allowed as a whole. The proxy runs on the host,
+# so a bare "localhost" rule would let anything inside the jail reach every
+# host loopback service, which is exactly what the nft chain in
+# jai/eca-netns.sh prevents. Allow a loopback port only with an explicit port.
+#
+# Observed but deliberately not allowed:
+#   169.254.169.254   cloud metadata endpoint
+#   1.1.1.1, dns.google   DNS over HTTPS, which would bypass DNS policy
+
+# --- model providers -------------------------------------------------------
+openrouter.ai
+api.kimi.com
+models.dev
+openaipublic.blob.core.windows.net
+# api.anthropic.com
+# api.openai.com
+
+# --- local model proxy (llmhub) --------------------------------------------
+localhost:8377
+127.0.0.1:8377
+
+# --- package registries ----------------------------------------------------
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+index.crates.io
+static.crates.io
+repo1.maven.org
+repo.maven.apache.org
+repo.clojars.org
+repo.scala-sbt.org
+
+# --- tooling downloads -----------------------------------------------------
+# Install scripts and release tarballs live here. Removing these breaks
+# babashka, mise and plugin installs inside the jail.
+github.com
+api.github.com
+raw.githubusercontent.com
+codeload.github.com
+objects.githubusercontent.com

@@ -127,14 +127,17 @@ link "$HOME/.local/bin/jai-watch"                      "$REPO/bin/jai-watch"    
 link "$HOME/.local/bin/jai-watch-view"                 "$REPO/bin/jai-watch-view"       || true
 link "$HOME/.local/bin/audit-view"                     "$REPO/bin/audit-view"           || true
 link "$HOME/.config/jai-net/log.py"                    "$REPO/bin/jai-net-log.py"       || true
+# The jail proxy's destination allowlist and the addon that enforces it.
+link "$HOME/.config/jai-net/allow.py"                  "$REPO/bin/jai-net-allow.py"      || true
+link "$HOME/.config/jai-net/allowlist.txt"             "$REPO/bin/jai-net-allowlist.txt" || true
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
-link "$HOME/.config/systemd/user/distill-mcp.service"  "$REPO/systemd/distill-mcp.service"  || true
 link "$HOME/.config/systemd/user/fetch-mcp.service"    "$REPO/systemd/fetch-mcp.service"    || true
 
 link "$HOME/.config/systemd/user/eca-changes-web.service" "$REPO/systemd/eca-changes-web.service" || true
 link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-monitoring.service" || true
 link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
+link "$HOME/.config/systemd/user/jai-net-mcp.service"  "$REPO/systemd/jai-net-mcp.service"  || true
 link "$HOME/.config/systemd/user/llmhub.service"       "$REPO/systemd/llmhub.service"       || true
 
 # RAPL: llmhub's user unit reads CPU package power from
@@ -176,7 +179,7 @@ fi
 
 # --- 3. units -----------------------------------------------------------
 echo "==> systemd units"
-UNITS="kagi-mcp.service kiwix-mcp.service distill-mcp.service fetch-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service llmhub.service"
+UNITS="kagi-mcp.service kiwix-mcp.service fetch-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service jai-net-mcp.service llmhub.service"
 if [ "$DRY" = 1 ]; then
 	for u in $UNITS; do
 		info "$u: $(systemctl --user is-active "$u" 2>/dev/null || echo unknown)"

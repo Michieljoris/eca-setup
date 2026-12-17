@@ -30,7 +30,6 @@ probe_url() {
 	case "$1" in
 		kagi-mcp)         echo "http|http://127.0.0.1:5555/healthz" ;;
 		kiwix-mcp)        echo "http|http://127.0.0.1:5556/healthz" ;;
-		distill-mcp)      echo "http|http://127.0.0.1:5557/healthz" ;;
 		fetch-mcp)        echo "mcp|http://127.0.0.1:5558/mcp" ;;
 		eca-changes-web)  echo "http|http://127.0.0.1:8642/" ;;
 		llmhub)           echo "http|http://127.0.0.1:8377/" ;;
@@ -38,6 +37,10 @@ probe_url() {
 		# lookup or an upstream hop, and writes no audit record, so 000 here
 		# means "proxy down" and nothing else.
 		jai-net)          echo "proxy|http://127.0.0.1:3128|http://healthcheck.jai-net/" ;;
+		# Same PROBE_HOST trick, but through the MCP proxy, whose addon is
+		# bin/jai-net-log.py only: no allowlist, so the probe is answered and
+		# logged in ~/jai-net/audit-mcp.jsonl.
+		jai-net-mcp)      echo "proxy|http://127.0.0.1:3129|http://healthcheck.jai-net/" ;;
 		jai-monitoring)   echo "http|http://127.0.0.1:8737/" ;;  # jai-watch-view child; audit-view is 8741
 		*)                echo "" ;;
 	esac

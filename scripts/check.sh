@@ -43,11 +43,11 @@ verify_rc=0
 verify_log="$(systemd-analyze verify \
 	"$REPO/systemd/kagi-mcp.service" \
 	"$REPO/systemd/kiwix-mcp.service" \
-	"$REPO/systemd/distill-mcp.service" \
 	"$REPO/systemd/fetch-mcp.service" \
 	"$REPO/systemd/eca-changes-web.service" \
 	"$REPO/systemd/jai-monitoring.service" \
 	"$REPO/systemd/jai-net.service" \
+	"$REPO/systemd/jai-net-mcp.service" \
 	"$REPO/systemd/llmhub.service" 2>&1)" || verify_rc=$?
 printf '%s\n' "$verify_log" | grep -v 'legacy directory /var/run/' || true
 if [ "$verify_rc" -ne 0 ]; then
@@ -67,8 +67,48 @@ if ! grep -Fq 'http://localhost:5558/mcp' "$REPO/eca-config/config.json"; then
 	echo "check: config.json does not expose the fetch MCP endpoint" >&2
 	exit 1
 fi
-if ! grep -Fq 'HOST_PORTS="8005 8042 5555 5556 5557 5558"' "$REPO/bin/eca-msb"; then
-	echo "check: eca-msb does not forward the fetch MCP port" >&2
+if ! grep -Fq 'HOST_PORTS="8005 8042 5555 5556 5558"' "$REPO/bin/eca-msb"; then
+	echo "check: eca-msb does not forward the fetch MCP port, or still forwards distill" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "==> jai-net proxies"
+# 3128 carries jail traffic behind a destination allowlist; 3129 carries host
+# MCP bridge traffic with no allowlist and its own audit log. Both must stay
+# wired, or the jail proxy becomes an open forward proxy again and the bridges
+# lose their logging.
+if ! grep -Fq -- '-s %h/.config/jai-net/allow.py' "$REPO/systemd/jai-net.service" ||
+	! grep -Fq -- '--listen-port 3128' "$REPO/systemd/jai-net.service"; then
+	echo "check: jai-net.service is not the allowlisted jail proxy on 3128" >&2
+	exit 1
+fi
+if ! grep -Fq -- '--listen-port 3129' "$REPO/systemd/jai-net-mcp.service" ||
+	! grep -Fq 'JAI_NET_AUDIT_LOG=/home/mj/jai-net/audit-mcp.jsonl' "$REPO/systemd/jai-net-mcp.service"; then
+	echo "check: jai-net-mcp.service is not the MCP proxy on 3129 with its own log" >&2
+	exit 1
+fi
+for unit in kagi-mcp fetch-mcp; do
+	if ! grep -Fq 'http://127.0.0.1:3129' "$REPO/systemd/$unit.service"; then
+		echo "check: $unit.service does not send its outbound calls to the MCP proxy" >&2
+		exit 1
+	fi
+	if grep -Fq '127.0.0.1:3128' "$REPO/systemd/$unit.service"; then
+		echo "check: $unit.service still points at the jail proxy on 3128" >&2
+		exit 1
+	fi
+done
+for entry in openrouter.ai registry.npmjs.org repo1.maven.org 'localhost:8377'; do
+	if ! grep -Fxq "$entry" "$REPO/bin/jai-net-allowlist.txt"; then
+		echo "check: jai-net-allowlist.txt is missing $entry" >&2
+		exit 1
+	fi
+done
+# Loopback must never be allowed wholesale: the proxy runs on the host, so a
+# bare localhost rule would reach every host loopback service and bypass the
+# nft chain in jai/eca-netns.sh.
+if grep -Eqx 'localhost|127\.0\.0\.1' "$REPO/bin/jai-net-allowlist.txt"; then
+	echo "check: jai-net-allowlist.txt allows loopback without a port" >&2
 	exit 1
 fi
 echo "  ok"
@@ -126,14 +166,19 @@ if ! grep -Fq 'eca-netns-deny' "$REPO/jai/eca-netns.sh"; then
 	echo "check: eca-netns.sh is missing denial logging" >&2
 	exit 1
 fi
-if ! grep -Fq 'tcp dport 5555-5558 accept' "$REPO/jai/eca-netns.sh"; then
+if ! grep -Fq 'tcp dport 5555-5556 accept' "$REPO/jai/eca-netns.sh" ||
+	! grep -Fq 'tcp dport 5558 accept' "$REPO/jai/eca-netns.sh"; then
 	echo "check: eca-netns.sh does not admit the loopback MCP bridge ports" >&2
+	exit 1
+fi
+if grep -Fq 'dport 5557' "$REPO/jai/eca-netns.sh"; then
+	echo "check: eca-netns.sh still admits the removed distill port 5557" >&2
 	exit 1
 fi
 echo "  ok"
 
 echo "==> python scripts compile"
-for f in "$REPO/bin/jai-watch-view" "$REPO/bin/audit-view" "$REPO/bin/jai-net-log.py" "$REPO/llmhub/llmhub.py" "$REPO/llmhub/fake-backend.py" "$REPO/eca-changes-web/server.py"; do
+for f in "$REPO/bin/jai-watch-view" "$REPO/bin/audit-view" "$REPO/bin/jai-net-log.py" "$REPO/bin/jai-net-allow.py" "$REPO/llmhub/llmhub.py" "$REPO/llmhub/fake-backend.py" "$REPO/eca-changes-web/server.py"; do
 	python3 -m py_compile "$f"
 done
 # __pycache__ never lives under .git, and pruning it also keeps find away from
@@ -159,13 +204,15 @@ for l in \
 	"$HOME/.local/bin/jai-watch-view" \
 	"$HOME/.local/bin/audit-view" \
 	"$HOME/.config/jai-net/log.py" \
+	"$HOME/.config/jai-net/allow.py" \
+	"$HOME/.config/jai-net/allowlist.txt" \
 	"$HOME/.config/systemd/user/kagi-mcp.service" \
 	"$HOME/.config/systemd/user/kiwix-mcp.service" \
-	"$HOME/.config/systemd/user/distill-mcp.service" \
 	"$HOME/.config/systemd/user/fetch-mcp.service" \
 	"$HOME/.config/systemd/user/eca-changes-web.service" \
 	"$HOME/.config/systemd/user/jai-monitoring.service" \
 	"$HOME/.config/systemd/user/jai-net.service" \
+	"$HOME/.config/systemd/user/jai-net-mcp.service" \
 	"$HOME/.config/systemd/user/llmhub.service" \
 	"$HOME/.local/share/eca-images/eca-sandbox-overrides.json"; do
 	if [ ! -e "$l" ]; then

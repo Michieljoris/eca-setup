@@ -89,16 +89,16 @@ const NODES = [
  {x:36,  y:404,w:240,h:48,t:"DNS resolution",s:["UDP off, getent fails"]},
  {x:36,  y:464,w:240,h:60,t:"Boundary note",s:["namespaces set before exec,","so every child inherits them"]},
 
- {x:350, y:124,w:160,h:86,t:"nft inet eca_egress",s:["output policy drop","allow lo:3128","allow lo:5555-5558"]},
+ {x:350, y:124,w:160,h:86,t:"nft inet eca_egress",s:["output policy drop","allow lo:3128","allow lo:5555-5556,5558"]},
  {x:350, y:222,w:160,h:56,t:"default drop",s:["counter + log 10/s","3389 timeout verified"]},
  {x:350, y:290,w:160,h:70,t:"Ruleset writable today",s:["CAP_NET_ADMIN held","create + delete verified","proposal: drop caps"]},
  {x:350, y:372,w:160,h:70,t:"Unix socket path",s:["cur: direct to /run","proposal: bind over","inaccessible/sock"]},
 
- {x:582, y:124,w:160,h:76,t:"mitmproxy :3128",s:["jail listener","cur: open tunnel","prop: host allowlist"]},
- {x:582, y:212,w:160,h:76,t:"mitmproxy :3129",s:["bridge listener","proposed only"]},
- {x:582, y:300,w:160,h:76,t:"Kill switch addon",s:["proposed: host allowlist","deny returns 502"]},
+ {x:582, y:124,w:160,h:76,t:"mitmproxy :3128",s:["jail listener","allow.py allowlist","deny returns 403"]},
+ {x:582, y:212,w:160,h:76,t:"mitmproxy :3129",s:["bridge listener","no allowlist","log: audit-mcp.jsonl"]},
+ {x:582, y:300,w:160,h:76,t:"Allowlist addon",s:["bin/jai-net-allow.py","403 + deny record"]},
 
- {x:814, y:124,w:196,h:86,t:"MCP bridges (host)",s:["kagi 5555, kiwix 5556","distill 5557, fetch 5558","proxy: :3128 today, :3129 proposed"]},
+ {x:814, y:124,w:196,h:86,t:"MCP bridges (host)",s:["kagi 5555, kiwix 5556","fetch 5558 (distill removed)","proxy: :3129"]},
  {x:814, y:222,w:196,h:86,t:"Local inference + UI",s:["llmhub 8377, paiton 8000","unsloth 8888, eca-changes 8642","reached only through the proxy"]},
  {x:814, y:320,w:196,h:76,t:"Host loopback services",s:["cups 631, ports 3000, 3389","mirrored into guest loopback"]},
  {x:814, y:408,w:196,h:76,t:"/run unix sockets",s:["dbus, snapd, polkit","mullvad, cups, rpcbind"]},
@@ -111,9 +111,9 @@ const C = {ok:"#3fb950", bad:"#f85149", warn:"#d29922", mute:"#6e7681"};
 /* m: both | cur | prop.  pts: polyline anchor list. */
 const EDGES = [
  {m:"both", c:C.ok,   pts:[[156,124],[156,26],[912,26],[912,124]],
-  lab:"TCP lo:5555-5558 (nft allow): kagi, kiwix, distill, fetch", lx:534, ly:18},
+  lab:"TCP lo:5555,5556,5558 (nft allow): kagi, kiwix, fetch", lx:534, ly:18},
  {m:"both", c:C.ok,   pts:[[276,153],[350,153]], lab:"lo:3128", lx:313, ly:145},
- {m:"both", c:C.ok,   pts:[[276,223],[330,223],[330,185],[350,185]], lab:"5555-5558", lx:344, ly:217, an:"start"},
+   {m:"both", c:C.ok,   pts:[[276,223],[330,223],[330,185],[350,185]], lab:"5555,5556,5558", lx:344, ly:217, an:"start"},
  {m:"both", c:C.ok,   pts:[[510,153],[582,153]], lab:"allow", lx:546, ly:145},
  {m:"cur",  c:C.bad,  dash:"5 4", pts:[[276,293],[350,293]], lab:"rewrite ruleset", lx:313, ly:285},
  {m:"cur",  c:C.bad,  pts:[[276,363],[350,363]], lab:"connect", lx:313, ly:355},
@@ -127,7 +127,7 @@ const EDGES = [
  {m:"cur",  c:C.bad,  pts:[[650,124],[650,74],[1140,74],[1140,124]],
   lab:"current: open CONNECT to any host:port (verified 200 to 127.0.0.1:631)", lx:895, ly:68},
  {m:"prop", c:C.ok,   pts:[[674,124],[674,58],[1166,58],[1166,124]],
-  lab:"proposed: host allowlist, deny returns 502", lx:895, ly:50},
+  lab:"allow.py: host allowlist, deny returns 403", lx:895, ly:50},
  {m:"both", c:C.ok,   pts:[[1010,160],[1074,160]], lab:"web", lx:1042, ly:152},
  {m:"both", c:C.bad,  dash:"3 3", pts:[[1154,324],[1154,344]]}
 ];

@@ -1,8 +1,11 @@
-import json, time
+import json, os, time
 from mitmproxy import http, tcp
 from mitmproxy.proxy import server_hooks  # type only
 
-LOG = "/home/mj/jai-net/audit.jsonl"
+# systemd/jai-net.service logs the jail proxy here by default; the second proxy
+# for the host MCP bridges (systemd/jai-net-mcp.service) sets JAI_NET_AUDIT_LOG
+# so the two logs stay separate and audit-view can label each row's source.
+LOG = os.environ.get("JAI_NET_AUDIT_LOG", "/home/mj/jai-net/audit.jsonl")
 
 # scripts/check-services.sh health-checks the proxy through this host, and the
 # llmhub dashboard runs that script every 15 s. The proxy answers the host

@@ -5,7 +5,13 @@ Serves a single self-contained HTML page at / and the parsed log at
 /api/events (JSON). No dependencies beyond the Python 3 stdlib.
 
 Env:
-  AUDIT_VIEW_LOG       log file to read (default ~/jai-net/audit.jsonl)
+  AUDIT_VIEW_LOG       comma-separated list of log files to read, in the order
+                       given; "~" is expanded and empty entries are ignored.
+                       Defaults: ~/jai-net/audit.jsonl then
+                       ~/jai-net/audit-mcp.jsonl. Every row is labelled with
+                       the stem of the file it came from, so a second
+                       mitmproxy's log can be read alongside the first one. A
+                       path that cannot be read is skipped, not fatal.
   AUDIT_VIEW_CONFIG    JSON filter config (default ~/.config/jai-net/audit-view.json)
   AUDIT_VIEW_PORT      port to bind (default 8741); falls back to an
                        OS-assigned port if the port is busy
@@ -24,6 +30,10 @@ The file's lists ADD to the built-in baseline in DEFAULT_CONFIG below; they do
 not replace it. The baseline carries noise this setup produces itself, so a
 stale config file cannot turn the filtering back off by omission.
 
+Records with "src": "deny" are written by the allowlist addon for destinations
+the jail rules block. They carry no path, method or status, so every filter and
+grouping step has to tolerate their absence.
+
 The page renders ONE row per connection: the steps of an outbound hop
 (connect, connect_result, http, response, tunnel) collapse into a single
 summary line, and a group expands when a step went wrong. Grouping is a view
@@ -39,10 +49,29 @@ from pathlib import Path
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8741
-LOG_PATH = Path(os.environ.get(
-    "AUDIT_VIEW_LOG",
-    Path.home() / "jai-net" / "audit.jsonl",
-))
+def log_paths():
+    """AUDIT_VIEW_LOG as an ordered list of Paths, expanded and de-duplicated.
+
+    The variable keeps its name for compatibility; only its shape changed from a
+    single file to an ordered list, because a second mitmproxy writes a second
+    log and both belong on the page.
+    """
+    paths = []
+    for part in (os.environ.get("AUDIT_VIEW_LOG") or "").split(","):
+        text = part.strip()
+        if not text:
+            continue
+        path = Path(os.path.expanduser(text))
+        if path not in paths:
+            paths.append(path)
+    if not paths:
+        home = Path.home()
+        paths = [home / "jai-net" / "audit.jsonl",
+                 home / "jai-net" / "audit-mcp.jsonl"]
+    return paths
+
+
+LOG_PATHS = log_paths()
 CONFIG_PATH = Path(os.environ.get(
     "AUDIT_VIEW_CONFIG",
     Path.home() / ".config" / "jai-net" / "audit-view.json",
@@ -129,7 +158,9 @@ def passes_filter(rec, cfg):
         else:
             if host == p:
                 return False
-    # Apply path noise filters before the query string to requests and responses.
+    # Path noise filters apply to requests and responses only. A deny record
+    # (and any other line the addon has not filled in) has no "path", "method"
+    # or "status", so this branch is the only place that reads them.
     if src in ("http", "response"):
         path = (rec.get("path") or "").split("?", 1)[0].lower()
         for suffix in cfg["path_suffixes"]:
@@ -145,26 +176,43 @@ def human_time(ts):
         return "--:--:--"
 
 
-def parse_log(path, cfg):
+def parse_log(paths, cfg):
+    """Every record of every path, each tagged with the file it came from.
+
+    Returns (events, total, read). events holds the records that survive
+    passes_filter, tagged with a "source" key holding the stem of their file
+    (the defaults are "audit" and "audit-mcp"); total counts every parseable
+    record across all readable paths, filtered out or not, so the page can
+    report "shown of total" without reading any file a second time. read lists
+    the paths that could actually be opened. A missing file is skipped
+    silently: it simply contributes nothing, and the caller still reports it.
+    """
     events = []
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return events, False
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
+    total = 0
+    read = []
+    for path in paths:
         try:
-            rec = json.loads(line)
-        except Exception:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
             continue
-        if not isinstance(rec, dict):
-            continue
-        if not passes_filter(rec, cfg):
-            continue
-        events.append(rec)
-    return events, True
+        read.append(path)
+        source = path.stem or str(path)
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            total += 1
+            if not passes_filter(rec, cfg):
+                continue
+            rec["source"] = source
+            events.append(rec)
+    return events, total, read
 
 
 PAGE = """<!doctype html>
@@ -199,12 +247,17 @@ tbody tr { border-bottom: 1px solid #1e232c; }
 tbody tr:nth-child(odd) { background: rgba(255,255,255,.02); }
  td { padding: 5px 8px; vertical-align: baseline; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 .time { color: #7c8aa5; }
+.src { display: inline-block; min-width: 46px; text-align: center; border-radius: 4px; padding: 1px 5px; background: #1c212b; color: #8b96a8; border: 1px solid #2a2f3a; font-size: 10px; letter-spacing: .04em; }
+/* A record from the second proxy gets its own accent, so the two logs stay
+   tellable apart at a glance. Every other stem keeps the muted default. */
+.src.src-audit-mcp { background: #133b45; color: #6fd0e8; border-color: #1b5763; }
+.src.src-audit { background: #232b33; color: #9aa6b8; border-color: #333c4c; }
 .kind { display: inline-block; min-width: 58px; text-align: center; border-radius: 4px; padding: 1px 6px; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
 .kind.http { background: #163f3a; color: #4fd0a5; border: 1px solid #1f5c50; }
 .kind.connect, .kind.connect_result { background: #3a2e14; color: #f2b14e; border: 1px solid #54401c; }
 .kind.response { background: #19372a; color: #8fe0ad; border: 1px solid #28573d; }
 .kind.tunnel, .kind.tunnel_end { background: #392447; color: #d5a6f2; border: 1px solid #58366d; }
-.kind.connect_error, .kind.tunnel_error { background: #492326; color: #f29a9a; border: 1px solid #6b3338; }
+.kind.connect_error, .kind.tunnel_error, .kind.deny { background: #492326; color: #f29a9a; border: 1px solid #6b3338; }
 .kind.server { background: #232b45; color: #8fa7e8; border: 1px solid #2c3760; }
 .host { color: #e8e4da; }
 .port { color: #7c8aa5; }
@@ -257,7 +310,7 @@ tr.step td:first-child::before { content: '\2514\00a0'; color: #39414f; }
 </header>
 <main>
   <table>
-    <thead><tr><th>time</th><th>kind</th><th>host</th><th>port</th><th>method</th><th>path / detail</th></tr></thead>
+    <thead><tr><th>time</th><th>source</th><th>kind</th><th>host</th><th>port</th><th>method</th><th>path / detail</th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
   <div id="empty" class="empty" style="display:none;"></div>
@@ -316,11 +369,13 @@ function detail(e) {
     return (e.protocol || 'unknown') + ' ' + (e.src === 'tunnel_error' ? 'error' : 'end') + '; client ' + (e.client_bytes || 0) + ' B; server ' + (e.server_bytes || 0) + ' B' + (e.error ? '; ' + e.error : '');
   }
   if (e.src === 'server') return e.sni ? 'sni: ' + e.sni : '-';
+  // A deny record carries host, port and time only: no path, method or status.
+  if (e.src === 'deny') return 'blocked by allowlist' + (e.error ? ': ' + e.error : '');
   return '-';
 }
 
 function recFields(e) {
-  return [e.host, e.port, e.method, e.path, e.sni, e.protocol, e.operation, e.status, e.evidence, e.error, e.src, fmtTime(e.ts)];
+  return [e.host, e.port, e.method, e.path, e.sni, e.protocol, e.operation, e.status, e.evidence, e.error, e.src, e.source, fmtTime(e.ts)];
 }
 
 function matchesRecord(e, q) {
@@ -338,6 +393,23 @@ function fmtDur(sec) {
   if (sec < 1) return Math.round(sec * 1000) + 'ms';
   if (sec < 120) return sec.toFixed(2) + 's';
   return Math.floor(sec / 60) + 'm' + String(Math.round(sec % 60)).padStart(2, '0') + 's';
+}
+
+// The stem of the log file a record came from: "audit", "audit-mcp", or "?" for
+// a line written before the server tagged it. Stems are free text, so the class
+// name is cut down to characters a CSS selector can key on.
+function srcClass(name) {
+  const clean = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return 'src' + (clean ? ' src-' + clean : '');
+}
+
+function makeSrcCell(rec) {
+  const td = document.createElement('td');
+  const chip = document.createElement('span');
+  chip.className = srcClass(rec && rec.source);
+  chip.textContent = (rec && rec.source) || '?';
+  td.appendChild(chip);
+  return td;
 }
 
 function makeRow(e, isStep) {
@@ -369,7 +441,7 @@ function makeRow(e, isStep) {
   const tdPath = document.createElement('td');
   tdPath.className = 'path';
   tdPath.textContent = detail(e);
-  tr.append(tdTime, tdKind, tdHost, tdPort, tdMethod, tdPath);
+  tr.append(tdTime, makeSrcCell(e), tdKind, tdHost, tdPort, tdMethod, tdPath);
   return tr;
 }
 
@@ -396,6 +468,9 @@ function summarizeGroup(g) {
   g.last = recs[recs.length - 1].ts || 0;
   g.span = g.last - g.first;
   g.steps = recs.length;
+  // One summary row stands for the whole connection, so it carries the source
+  // of the first record in it.
+  g.source = recs[0].source || '';
   const reqs = recs.filter(r => r.src === 'http');
   const resps = recs.filter(r => r.src === 'response');
   const lastReq = reqs[reqs.length - 1] || {};
@@ -458,6 +533,10 @@ function buildGroups(recs) {
 
 function groupSummaryText(g) {
   const parts = [];
+  // A deny record has no request, response or protocol, so the summary has to
+  // name it explicitly instead of falling through to "no request record".
+  const denials = g.recs.filter(r => r.src === 'deny').length;
+  if (denials) parts.push(denials + (denials === 1 ? ' denied' : ' denied flows'));
   if (g.method || g.path) parts.push((g.method || '?') + ' ' + (g.path || '/'));
   if (g.statuses.length) {
     parts.push(g.statuses.length === 1
@@ -521,7 +600,7 @@ function makeGroupRow(g, open, matchedCount, filtered) {
     text += ' (' + matchedCount + ' of ' + g.steps + ' steps match)';
   }
   tdPath.textContent = text;
-  tr.append(tdTime, tdKind, tdHost, tdPort, tdMethod, tdPath);
+  tr.append(tdTime, makeSrcCell({ source: g.source }), tdKind, tdHost, tdPort, tdMethod, tdPath);
   return tr;
 }
 
@@ -606,7 +685,12 @@ async function refresh() {
     events = data.events || [];
     config = data.config || {};
     const when = new Date().toTimeString().slice(0, 8);
-    $status.textContent = 'updated ' + when + ' · ' + (data.shown ?? events.length) + ' of ' + (data.total ?? events.length) + ' records' + (data.exists ? '' : ' · log not found');
+    const names = (data.logs || []).map(p => String(p).split('/').pop());
+    const missing = (data.missing || []).length;
+    $status.textContent = 'updated ' + when + ' · ' + (data.shown ?? events.length) + ' of ' + (data.total ?? events.length) + ' records'
+      + (names.length ? ' · ' + names.join(', ') : '')
+      + (data.exists ? '' : ' · no log found')
+      + (missing ? ' · ' + missing + ' log missing' : '');
     renderConfig();
   } catch (err) {
     $status.textContent = 'fetch failed: ' + err.message;
@@ -708,23 +792,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/events":
             cfg = load_config()
-            events, exists = parse_log(LOG_PATH, cfg)
-            total = 0
-            try:
-                for raw in LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
-                    raw = raw.strip()
-                    if not raw:
-                        continue
-                    try:
-                        json.loads(raw)
-                        total += 1
-                    except Exception:
-                        pass
-            except OSError:
-                total = 0
+            # One pass over every path: the filtered events, the unfiltered
+            # record count, and the paths that could be read all come out of
+            # the same read.
+            events, total, read = parse_log(LOG_PATHS, cfg)
+            logs = [str(p) for p in LOG_PATHS]
             return self._send_json({
-                "log": str(LOG_PATH),
-                "exists": exists,
+                "log": logs[0] if logs else "",
+                "logs": logs,
+                "read": [str(p) for p in read],
+                "missing": [str(p) for p in LOG_PATHS if p not in read],
+                "exists": bool(read),
                 "config": cfg,
                 "events": events,
                 "total": total,
@@ -747,7 +825,7 @@ def main():
         server = ThreadingHTTPServer((HOST, 0), Handler)
         port = server.server_address[1]
         print(f"audit-view: port {requested} busy, using {port}", flush=True)
-    print(f"audit-view: serving {LOG_PATH}", flush=True)
+    print(f"audit-view: serving {', '.join(str(p) for p in LOG_PATHS)}", flush=True)
     print(f"audit-view: http://{HOST}:{port}/", flush=True)
     server.serve_forever()
 

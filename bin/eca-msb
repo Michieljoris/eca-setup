@@ -52,11 +52,11 @@ IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
 # 8042 = paiton (vLLM, local LLM — inkling-2-mini).
 # 5555 = kagi (MCP, stdio kagimcp behind the host-side supergateway bridge).
 # 5556 = kiwix (MCP, openzim-mcp behind the host-side supergateway bridge).
-# 5557 = distill (web->markdown MCP, supergateway bridge on the host).
 # 5558 = fetch (web->markdown MCP, native streamable HTTP on the host).
+# 5557 (distill) was dropped with its unit; web fetching is fetch on 5558.
 # Web fetching deliberately stays HOST-side: the guest's default-deny
 # egress would need a wildcard HTTPS hole to fetch arbitrary pages.
-HOST_PORTS="8005 8042 5555 5556 5557 5558"
+HOST_PORTS="8005 8042 5555 5556 5558"
 
 # Host-only credentials for msb protected secrets. msb reads them at sandbox
 # start and puts only PLACEHOLDERS ($MSB_*) in the guest env; the real values

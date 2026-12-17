@@ -1,0 +1,23 @@
+# ~/.config/systemd/user/jai-net-mcp.service
+[Unit]
+Description=jai-net mitmproxy for the host MCP bridges
+PartOf=graphical-session.target
+
+[Service]
+# Second proxy, for outbound traffic of the host MCP bridges (kagi, kiwix,
+# fetch). Their units point http_proxy/https_proxy here, so their calls stay out
+# of the jail audit log on 3128 and out of that proxy's destination allowlist:
+# the fetch bridge has to reach arbitrary URLs by design.
+#
+# log.py reads JAI_NET_AUDIT_LOG, so this instance writes its own file instead
+# of appending to ~/jai-net/audit.jsonl. audit-view reads both by default and
+# labels every row with the source.
+ExecStart=%h/.local/bin/mitmdump \
+  --listen-host 127.0.0.1 --listen-port 3129 \
+  --set flow_detail=0 \
+  -s %h/.config/jai-net/log.py
+Environment=JAI_NET_AUDIT_LOG=/home/mj/jai-net/audit-mcp.jsonl
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -273,13 +273,11 @@
         "mcp"
       ]
     },
-     "codebase-memory-mcp": {
-      "command": "/home/mj/.local/bin/codebase-memory-mcp",
-      "disabled": true
-    },
-    "jcodemunch": {
-      "command": "jcodemunch-mcp",
-      "disabled": true
+    "semble": {
+      "command": "uvx",
+      "args": [
+        "--from", "semble[mcp]==0.9.1", "semble"
+      ]
     },
     "context-mode": {
       "command": "/home/mj/.local/share/mise/installs/node/25/bin/node",
