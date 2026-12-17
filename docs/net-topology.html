@@ -89,7 +89,7 @@ const NODES = [
  {x:36,  y:404,w:240,h:48,t:"DNS resolution",s:["UDP off, getent fails"]},
  {x:36,  y:464,w:240,h:60,t:"Boundary note",s:["namespaces set before exec,","so every child inherits them"]},
 
- {x:350, y:124,w:160,h:86,t:"nft inet eca_egress",s:["output policy drop","allow lo:3128","allow lo:5555-5558","allow lo:24282-24292"]},
+ {x:350, y:124,w:160,h:86,t:"nft inet eca_egress",s:["output policy drop","allow lo:3128","allow lo:5555-5558"]},
  {x:350, y:222,w:160,h:56,t:"default drop",s:["counter + log 10/s","3389 timeout verified"]},
  {x:350, y:290,w:160,h:70,t:"Ruleset writable today",s:["CAP_NET_ADMIN held","create + delete verified","proposal: drop caps"]},
  {x:350, y:372,w:160,h:70,t:"Unix socket path",s:["cur: direct to /run","proposal: bind over","inaccessible/sock"]},

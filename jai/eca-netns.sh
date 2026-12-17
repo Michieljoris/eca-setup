@@ -54,14 +54,6 @@ eca_netns_guest_main() {
 	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
 		oif lo ip daddr 127.0.0.1 tcp dport 5555-5558 accept
 
-	# The serena dashboard auto-increments from 24282 when the port is taken, and
-	# pasta forwards host-side connects into the jail. Without this, the guest-side
-	# SYN from pasta is locally generated (ct state new), misses the established
-	# rule, and the dashboard hangs with SYN-SENT sockets. Allow the small range;
-	# the port cannot be pinned in the serena config.
-	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
-		oif lo ip daddr 127.0.0.1 tcp dport 24282-24292 accept
-
 	# Log packet metadata, not payloads. Rate-limit journal noise, but count and
 	# drop every denied packet with the final rule.
 	#
