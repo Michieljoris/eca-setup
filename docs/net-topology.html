@@ -36,7 +36,9 @@ section{padding:0 24px 8px}
 <h1>ECA network topology: traffic classes, proxying, and firewalling</h1>
 <p class="sub">Left to right: the jailed ECA tree, the netns firewall, the proxy listeners, host services, and the
 external internet. Every arrow is a measured flow. Red arrows are leaks or blocked paths that were verified from
-inside the jail. Toggle between the current wiring and the proposed lockdown.</p>
+inside the jail. The Current view is the wiring as it is now: the allowlist on 3128, the second proxy on 3129, and
+the MCP ports without distill. The Proposed view carries only what is still open, the Unix socket mask and the
+capability drop. Measured facts keep their original wording, and the ones taken before the allowlist say so.</p>
 </header>
 
 <div class="controls">
@@ -98,13 +100,13 @@ const NODES = [
  {x:582, y:212,w:160,h:76,t:"mitmproxy :3129",s:["bridge listener","no allowlist","log: audit-mcp.jsonl"]},
  {x:582, y:300,w:160,h:76,t:"Allowlist addon",s:["bin/jai-net-allow.py","403 + deny record"]},
 
- {x:814, y:124,w:196,h:86,t:"MCP bridges (host)",s:["kagi 5555, kiwix 5556","fetch 5558 (distill removed)","proxy: :3129"]},
+ {x:814, y:124,w:196,h:86,t:"MCP bridges (host)",s:["kagi 5555, kiwix 5556","fetch 5558","proxy: :3129"]},
  {x:814, y:222,w:196,h:86,t:"Local inference + UI",s:["llmhub 8377, paiton 8000","unsloth 8888, eca-changes 8642","reached only through the proxy"]},
  {x:814, y:320,w:196,h:76,t:"Host loopback services",s:["cups 631, ports 3000, 3389","mirrored into guest loopback"]},
  {x:814, y:408,w:196,h:76,t:"/run unix sockets",s:["dbus, snapd, polkit","mullvad, cups, rpcbind"]},
 
- {x:1074,y:124,w:160,h:200,t:"External internet",s:["openrouter.ai","api.kimi.com","models.dev","npmjs, pypi","github.com","eca.dev","arbitrary web"]},
- {x:1074,y:344,w:160,h:60,t:"Any host:port",s:["current tunnel target","loopback deputies"]}
+ {x:1074,y:124,w:160,h:200,t:"External internet",s:["allowlisted via :3128:","openrouter.ai, api.kimi.com","models.dev, npmjs, pypi","github.com","arbitrary web: bridges only"]},
+ {x:1074,y:344,w:160,h:60,t:"Any host:port",s:["denied unless allowlisted","loopback deputy denied"]}
 ];
 
 const C = {ok:"#3fb950", bad:"#f85149", warn:"#d29922", mute:"#6e7681"};
@@ -118,35 +120,36 @@ const EDGES = [
  {m:"cur",  c:C.bad,  dash:"5 4", pts:[[276,293],[350,293]], lab:"rewrite ruleset", lx:313, ly:285},
  {m:"cur",  c:C.bad,  pts:[[276,363],[350,363]], lab:"connect", lx:313, ly:355},
  {m:"prop", c:C.mute, dash:"5 4", pts:[[276,363],[350,363]], lab:"masked", lx:313, ly:355},
- {m:"prop", c:C.ok,   dash:"5 4", pts:[[814,150],[770,150],[770,250],[742,250]]},
- {m:"cur",  c:C.warn, pts:[[814,138],[758,138],[758,168],[742,168]]},
+ {m:"both", c:C.ok,   pts:[[814,150],[770,150],[770,250],[742,250]], lab:"bridges -> :3129", lx:756, ly:236},
  {m:"both", c:C.ok,   pts:[[742,190],[782,190],[782,265],[814,265]]},
- {m:"cur",  c:C.bad,  pts:[[742,196],[794,196],[794,358],[814,358]], lab:"deputy", lx:800, ly:312, an:"start"},
+ {m:"both", c:C.mute, dash:"5 4", pts:[[742,196],[794,196],[794,358],[814,358]], lab:"loopback deputy: denied by allow.py", lx:790, ly:312, an:"start"},
  {m:"cur",  c:C.bad,  pts:[[430,442],[430,580],[912,580],[912,484]], lab:"AF_UNIX to /run sockets", lx:671, ly:572},
  {m:"prop", c:C.mute, dash:"5 4", pts:[[430,442],[430,580],[912,580],[912,484]], lab:"masked, EACCES", lx:671, ly:572},
- {m:"cur",  c:C.bad,  pts:[[650,124],[650,74],[1140,74],[1140,124]],
-  lab:"current: open CONNECT to any host:port (verified 200 to 127.0.0.1:631)", lx:895, ly:68},
- {m:"prop", c:C.ok,   pts:[[674,124],[674,58],[1166,58],[1166,124]],
-  lab:"allow.py: host allowlist, deny returns 403", lx:895, ly:50},
+ {m:"both", c:C.ok,   pts:[[674,124],[674,58],[1166,58],[1166,124]],
+  lab:"allow.py: host allowlist, deny returns 403 (was open: verified 200 to 127.0.0.1:631)", lx:880, ly:50},
  {m:"both", c:C.ok,   pts:[[1010,160],[1074,160]], lab:"web", lx:1042, ly:152},
  {m:"both", c:C.bad,  dash:"3 3", pts:[[1154,324],[1154,344]]}
 ];
 
 const CLASSES = [
  ["1","Model providers","jail -> nft allow lo:3128 -> proxy -> openrouter.ai, api.kimi.com, models.dev",
-  "nft port allow plus proxy, no destination check","works, about 2270 records","allowlist keeps these three hosts"],
+  "allow.py allowlist","works for the listed hosts; anything else is a 403 with a deny record",
+  "add hosts to bin/jai-net-allowlist.txt"],
  ["2","Package registries","same path -> registry.npmjs.org, pypi.org, files.pythonhosted.org",
-  "nft port allow plus proxy","works, about 1520 records","allowlist keeps the registries"],
+  "allow.py allowlist","works, the registries are listed","nothing outstanding"],
  ["3","Code and docs","same path -> github.com, api.github.com, raw.githubusercontent.com, eca.dev",
-  "nft port allow plus proxy","works, about 400 records","allowlist keeps github and eca.dev read-only"],
- ["4","Local inference and UI","jail -> :3128 -> llmhub 8377, paiton 8000, unsloth 8888, eca-changes 8642",
-  "NO_PROXY=::1 forces loopback through the proxy; nft does not allow those ports","works, about 8800 records",
-  "keep the ports on the allowlist or add them to nft"],
- ["5","Web search and fetch","jail -> nft allow lo:5555-5558 -> host bridges -> their own listener",
-  "nft port allowlist; bridge egress unrestricted","works, unaffected by jail policy","bridges move to :3129, jail cannot reach it"],
- ["6","Proxy deputy to host loopback","proxy -> 127.0.0.1:631 and 127.0.0.1:8888","none",
-  "LEAK, CONNECT returned 200","denied by allowlist"],
- ["7","Arbitrary host:port tunnel","proxy -> any host and port","none","LEAK, open tunnel","denied, 502"],
+  "allow.py allowlist","github and eca.dev work, the suffix rule covers plugins.eca.dev",
+  "nothing outstanding"],
+ ["4","Local inference and UI","jail -> :3128 -> llmhub 8377, paiton 8000, unsloth 8888, strata 47831",
+  "allow.py pins loopback to explicit ports","the four provider ports work; eca-changes 8642 and ollama 11434 get a 403",
+  "add 8642 or 11434 as host:port entries if they are wanted"],
+ ["5","Web search and fetch","jail -> nft allow lo:5555,5556,5558 -> host bridges -> :3129 -> web",
+  "nft port allowlist; bridges log to audit-mcp.jsonl","works; bridge egress is unrestricted by design",
+  "nothing outstanding"],
+ ["6","Proxy deputy to host loopback","proxy -> 127.0.0.1:631 and 127.0.0.1:8888","allow.py, loopback needs a port",
+  "denied: only listed host:port pairs pass","nothing outstanding"],
+ ["7","Arbitrary host:port tunnel","proxy -> any host and port","allow.py",
+  "denied: CONNECT refused, plain HTTP gets a 403, both logged","nothing outstanding"],
  ["8","Unix sockets","jail -> /run dbus, snapd, polkit, mullvad, cups, rpcbind, uuidd, golim",
   "none","LEAK, 9 of 15 connectable","masked with inaccessible/sock, EACCES"],
  ["9","Firewall rewrite","jail -> nft, CAP_NET_ADMIN held","none",
@@ -154,14 +157,14 @@ const CLASSES = [
  ["10","Other loopback ports","jail -> 127.0.0.1:3389","nft output policy drop","blocked, timeout after 5006 ms","unchanged"],
  ["11","Direct external IP","jail -> 1.1.1.1:443","no interface, no route","blocked, rc 1","unchanged"],
  ["12","DNS","jail -> UDP 53","pasta --no-udp","blocked, getent rc 2","unchanged"],
- ["13","git and binary downloads","jail -> proxy -> github, registries, arbitrary files","open proxy",
-  "works today","only if added to the allowlist deliberately"]
+ ["13","git and binary downloads","jail -> proxy -> github, registries, arbitrary files","allow.py allowlist",
+  "listed hosts work, everything else is a 403","add a host to the allowlist to allow it"]
 ];
 
 const FACTS = [
  ["1","Non-allowlisted loopback port","connect to 127.0.0.1:3389 timed out after 5006 ms"],
  ["2","Allowlisted ports","connect to 127.0.0.1:3128 took 6 ms, 127.0.0.1:5555 took 5 ms"],
- ["3","Open tunnel","CONNECT to example.com:443, 127.0.0.1:631 and 127.0.0.1:8888 all returned HTTP/1.1 200"],
+ ["3","Open tunnel, measured before allow.py","CONNECT to example.com:443, 127.0.0.1:631 and 127.0.0.1:8888 all returned HTTP/1.1 200; the allowlist now refuses them"],
  ["4","Metadata address","CONNECT to 169.254.169.254:80 returned 502, no route on the host"],
  ["5","Unix sockets","9 of 15 probed sockets accepted an AF_UNIX connect"],
  ["6","Capabilities","CapEff 000001ffffffffff, NoNewPrivs 0, Seccomp 0"],

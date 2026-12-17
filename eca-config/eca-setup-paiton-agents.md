@@ -4,6 +4,10 @@ Handoff note for a future agent resuming this conversation on ECA later. Keep th
 companion document (`eca-setup-paiton.html`, same directory) in sync with whatever
 changes are made here.
 
+Note, 2026-12-18: `distill-mcp` has been removed from this repo, along with port 5557
+and its health probe. The Distill references below describe the state at the time of
+writing; the live setup runs kagi 5555, kiwix 5556 and fetch 5558.
+
 ## Purpose
 
 Sandboxed ECA (Editor Code Assistant) for Clojure development on the paiton

@@ -1,6 +1,6 @@
 ---
 name: ast-bro
-description: Fast code-navigation toolkit for LLM agents. Use to explore codebases without reading whole files — get file shapes, public APIs, dependency graphs, call graphs, blast-radius analysis, token-budgeted context, and a change reviewed declaration by declaration across commits.
+description: Fast code-navigation toolkit for LLM agents. Use to explore codebases without reading whole files — get file shapes, public APIs, dependency graphs, call graphs, blast-radius analysis, token-budgeted context, and a change reviewed declaration by declaration across commits. For concept search across docs, config, or several repos at once, use the semble skill first.
 user-invocable: true
 ---
 
@@ -24,6 +24,8 @@ Read structure with `sb` before opening full contents. Pull method bodies only o
 - Directory walks skip `.clj`, `.cljc`, and `.edn` entirely, so a `digest` or `map` over a mixed repo silently reports only the parseable files and never mentions the ones it dropped.
 
 Route Clojure work to the `clj-surgeon` skill (babashka + clj-kondo) for namespace extraction, structural reads, namespace renames, and guarded multi-form edits. Keep `sb` for the languages it does parse in the same repo: Rust, C#, Python, Java, Go, TypeScript, JavaScript, Kotlin, Scala, C, C++, plus Markdown (headings and `frontmatter` as symbols). Do not read a `0 parseable file(s)` result as evidence about Clojure code.
+
+**Concept search and multi-repo: reach for the `semble` skill first.** `sb search` is hybrid BM25 plus dense semantic over one repo index, so it does cover concept queries, but semble adds a separate sparse index, first-class `docs` and `config` content types, several repos or git URLs merged into one call, and roughly 5x smaller results. Measured on this repo, the same 5-result query cost about 2.5 KB through semble and about 12.3 KB through `sb search`, with only 2 of the 10 hits in common. The split: semble to find candidates cheaply, then `sb show`, `sb context`, `sb callers`, or `sb impact` to read and reason about them. semble cannot list files and cannot return a whole symbol, so it never replaces `digest`, `map`, or `show`.
 
 **A typical task done two ways:**
 

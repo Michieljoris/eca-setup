@@ -28,9 +28,24 @@ openaipublic.blob.core.windows.net
 # api.anthropic.com
 # api.openai.com
 
-# --- local model proxy (llmhub) --------------------------------------------
+# --- local model endpoints -------------------------------------------------
+# Ports come from the provider urls in eca-config/config.json. Each is pinned
+# to one port: the proxy runs on the host, so an unpaired loopback rule would
+# expose every host service.
+# llmhub
 localhost:8377
 127.0.0.1:8377
+# paiton
+localhost:8000
+# unsloth
+localhost:8888
+# strata
+127.0.0.1:47831
+
+# --- ECA docs, config schema and plugins -----------------------------------
+# config.json declares "$schema": "https://eca.dev/config.json", and the
+# plugins site sits on a subdomain, so the suffix rule covers both.
+.eca.dev
 
 # --- package registries ----------------------------------------------------
 registry.npmjs.org

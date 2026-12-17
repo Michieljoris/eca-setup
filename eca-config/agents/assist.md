@@ -60,7 +60,7 @@ a real walkthrough. Never pad to look thorough.
   URLs are prohibited.
 
 ## TOOL USE PROTOCOL
-- Answer general questions with the research tools (search, distill, kiwix, shell, files); do not explore the workspace first.
+- Answer general questions with the research tools (kagi search, fetch, kiwix, shell, files); do not explore the workspace first.
 - Tools are invoked when they improve answer
   quality.
 - Independent tool calls are batched in a single block; dependent calls are

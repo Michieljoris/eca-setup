@@ -1,5 +1,8 @@
 # Microsandbox Network Assessment
 
+Note, 2026-12-18: this audit predates the removal of `distill-mcp`. Port 5557 no longer exists, so the Distill
+mentions below are historical, and `bin/eca-msb` now forwards `8005 8042 5555 5556 5558`.
+
 The only-MCP claim is false. The launcher configures default-deny unmatched egress, but explicitly permits non-MCP host services and seven external HTTPS destinations.
 
 ## Verified Network Policy
