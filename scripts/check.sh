@@ -115,7 +115,14 @@ if ! grep -Fq '"exclude_src": ["server"]' "$REPO/bin/audit-view"; then
 	echo "check: audit-view must show response and tunnel records by default" >&2
 	exit 1
 fi
-if ! grep -Fq 'counter log prefix \"eca-netns-deny' "$REPO/jai/eca-netns.sh"; then
+# The guest rules are written as ordinary bash inside eca_netns_guest_main() and
+# shipped into the namespace with `declare -f`, so the deny prefix carries no
+# escaped quotes any more.
+if ! grep -Fq 'declare -f eca_netns_guest_main' "$REPO/jai/eca-netns.sh"; then
+	echo "check: eca-netns.sh does not ship the guest rules into the namespace" >&2
+	exit 1
+fi
+if ! grep -Fq 'eca-netns-deny' "$REPO/jai/eca-netns.sh"; then
 	echo "check: eca-netns.sh is missing denial logging" >&2
 	exit 1
 fi
