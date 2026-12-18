@@ -223,6 +223,29 @@ for l in \
 done
 echo "  ok"
 
+echo "==> secrets are out of the jail's reach"
+# Two independent guards. (1) No provider in the global config may carry a key
+# or a credential reference: the jail mounts eca-config read-only and runs at
+# the host uid, so anything readable there is readable from inside. (2) The
+# secrets directory must exist and be masked in jai/eca.conf; the mask is the
+# control, file mode is not. Inside the jail the directory is masked away, so
+# only the host can verify (2).
+if grep -qE '"key"[[:space:]]*:' "$REPO/eca-config/config.json"; then
+	echo "check: eca-config/config.json still carries a provider \"key\" — remove it" >&2
+	exit 1
+fi
+if [ -n "${JAI_JAIL:-}" ]; then
+	echo "  ok (config clean; secrets dir masked, unverifiable from inside the jail)"
+elif [ ! -d "$HOME/.config/eca-secrets" ]; then
+	echo "check: missing $HOME/.config/eca-secrets — create it (chmod 700)" >&2
+	exit 1
+elif ! grep -qE '^[[:space:]]*mask[[:space:]]+\.config/eca-secrets([[:space:]]|$)' "$REPO/jai/eca.conf"; then
+	echo "check: jai/eca.conf does not mask .config/eca-secrets — add the mask line" >&2
+	exit 1
+else
+	echo "  ok"
+fi
+
 echo "==> jail CA cert"
 # The jail reads one file out of ~/.mitmproxy: the CA public certificate, copied
 # there by install.sh. The private key and the five other files stay host-side,

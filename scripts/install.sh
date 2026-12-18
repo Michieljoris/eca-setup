@@ -41,11 +41,15 @@ else
 	info "npx not on PATH — the bridges need a node-derived npx (e.g. via mise)"
 fi
 
-SECRETS="$HOME/.config/eca-secrets.env"
-if [ -r "$SECRETS" ]; then
+# The secrets directory is masked from the jail (jai/eca.conf: mask
+# .config/eca-secrets), so only host-side processes can read it. File mode is
+# not the control: the jail runs at the host uid.
+SECRETS_DIR="$HOME/.config/eca-secrets"
+SECRETS="$SECRETS_DIR/eca-secrets.env"
+if [ -d "$SECRETS_DIR" ] && [ -r "$SECRETS" ]; then
 	info "secrets file: present (never printed or copied)"
 else
-	fail "missing $SECRETS — create it by hand (OPENROUTER_API_KEY + KAGI_MCP_TOKEN, chmod 600)"
+	fail "missing $SECRETS — create $SECRETS_DIR (chmod 700) and the file by hand (OPENROUTER_API_KEY + KAGI_MCP_TOKEN + MOONSHOT_API_KEY, chmod 600)"
 fi
 
 # Machine-specific inputs: the bridge shim and the units pin absolute paths
@@ -117,6 +121,7 @@ link "$HOME/.config/eca"                                     "$REPO/eca-config" 
 link "$HOME/.eca-desktop/preferences.json"                   "$REPO/eca-config/eca-desktop/preferences.json" || true
 link "$HOME/.local/bin/eca-jailed"                     "$REPO/bin/eca-jailed"         || true
 link "$HOME/.local/bin/eca-msb"                        "$REPO/bin/eca-msb"           || true
+link "$HOME/.local/bin/eca-secret-get"                 "$REPO/bin/eca-secret-get"    || true
 link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-bridge"    || true
 link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
 link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true

@@ -6,7 +6,6 @@
     "openrouter": {
       "api": "openai-chat",
       "url": "https://openrouter.ai/api/v1",
-      "key": "${cmd:if test -r /home/mj/.config/eca-secrets.env; then . /home/mj/.config/eca-secrets.env && printf %s \"$OPENROUTER_API_KEY\"; fi}",
       "fetchModels": false,
       "models": {
         "tencent/hy4-flash": {
@@ -255,7 +254,6 @@
     "moonshot": {
       "api": "openai-chat",
       "url": "https://api.kimi.com/coding/v1",
-      "key": "${cmd:if test -r /home/mj/.config/eca-secrets.env; then . /home/mj/.config/eca-secrets.env && printf %s \"$MOONSHOT_API_KEY\"; fi}",
       "models": {
         "kimi-k3.1-pro": {},
         "kimi-k3": {}

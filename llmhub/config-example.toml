@@ -1,4 +1,9 @@
 # llmhub: thin OpenAI-compatible proxy + web dashboard for local LLM servers.
+# Backends and their model lists are sourced from the ECA config.json
+# providers; this file only carries llmhub-specific settings (port, metrics,
+# services) plus the pointer to the ECA config. Optional [[backend]] blocks
+# below may append or override eca-derived backends (same name merges).
+
 # Example config; the live one lives at ~/.config/llmhub/config.toml.
 # Edit and restart llmhub (or the systemd service) after changes.
 
@@ -12,8 +17,7 @@ host = "0.0.0.0"
 # when two providers declare the same model, and orders the dashboard rows and
 # the /v1/models listing (which only carries online providers). Names not
 # listed here keep their config order after these. Default when absent:
-# order = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
-# order = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
+order = ["paiton", "radiance" "unsloth", "strata", "openrouter", "moonshot" ]
 
 [metrics]
 # sysfs card to read GPU stats from. "" = auto-detect the AMD card with VRAM.
@@ -52,7 +56,7 @@ interval = 1.0
 # pick and the disk MB/s sums skip them and their partitions. Use for devices
 # that are not monitored disks, e.g. a USB stick whose unknown model would
 # otherwise flip the tile's capacity line to the nominal disk_max_mbs value.
-# disk_exclude = ["sda"]
+disk_exclude = ["sda"]
 
 # The Services box shells out to a health-check script and shows one row per
 # unit. Default script: ../scripts/check-services.sh relative to llmhub.py.
@@ -85,3 +89,17 @@ config = "/home/mj/.config/eca/config.json"
 # name = "fake-test"
 # url = "http://localhost:9100"
 # models = ["fake"]
+
+# Paid backends whose keys the ECA config no longer carries. The ECA config.json
+# provider blocks for openrouter and moonshot have no "key" field, so llmhub is
+# the only holder. eca-secret-get reads one value from the masked secrets
+# directory and exports nothing; the resolved key lives in this process only.
+[[backend]]
+name = "openrouter"
+url = "https://openrouter.ai/api"
+api_key = "${cmd:$HOME/.local/bin/eca-secret-get OPENROUTER_API_KEY}"
+
+[[backend]]
+name = "moonshot"
+url = "https://api.kimi.com/coding/v1"
+api_key = "${cmd:$HOME/.local/bin/eca-secret-get MOONSHOT_API_KEY}"

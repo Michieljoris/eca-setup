@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # kagi MCP bridge — start the kagi-mcp stdio server behind a supergateway
 # (stdio -> streamable HTTP on 127.0.0.1:5555), shared by host Desktop sessions
-# and sandboxes. The API token stays host-side: the secrets file is read on
-# the host only, and the token is translated into KAGI_API_KEY — the env var
-# kagi-mcp reads in stdio mode. The guest never sees any token.
+# and sandboxes. The API token stays host-side: eca-secret-get reads one value
+# from the masked secrets directory and hands it to this process only, so the
+# token exists in the bridge's own environment (KAGI_API_KEY, the var kagi-mcp
+# reads in stdio mode) and nowhere else. The guest never sees any token.
 set -euo pipefail
-. /home/mj/.config/eca-secrets.env
-export KAGI_API_KEY="$KAGI_MCP_TOKEN"
+# Read, never sourced: sourcing would export KAGI_MCP_TOKEN into this shell and
+# every child of it.
+KAGI_TOKEN="$("$HOME/src/clojure/eca-setup/bin/eca-secret-get" KAGI_MCP_TOKEN)"
+export KAGI_API_KEY="$KAGI_TOKEN"
+unset KAGI_TOKEN
 # Toolchain via mise exec with the repo pin (node = "25" in mise.toml); the
 # unit sets MISE_PROJECT_DIR, the default here covers manual invocation.
 export MISE_PROJECT_DIR="${MISE_PROJECT_DIR:-/home/mj/src/clojure/eca-setup}"

@@ -61,23 +61,22 @@ HOST_PORTS="8005 8042 5555 5556 5558"
 # Host-only credentials for msb protected secrets. msb reads them at sandbox
 # start and puts only PLACEHOLDERS ($MSB_*) in the guest env; the real values
 # are substituted host-side, and only into the Authorization header of
-# traffic to the allowed hosts. The mounted config contains no secrets:
-# - Host sessions (Desktop/Emacs) resolve config.json's ${cmd:...} against
-#   this file directly — no env vars or re-login needed.
-# - In the guest that file doesn't exist, so the wrapper copies
-#   eca-sandbox-overrides.json into the VM and activates it via ECA_CONFIG's
-#   extraConfigs (merge priority 8, above the global file). It replaces the
-#   credentials with ${env:...} references, which resolve to the msb
-#   placeholders inside the guest.
-# The kagi MCP token is NOT a protected msb secret anymore: kagimcp reads its
-# key from the host-side environment (via the kagi-mcp-bridge shim), so the
-# guest never sees any token.
-SECRETS_FILE="$HOME/.config/eca-secrets.env"
+# traffic to the allowed hosts.
+# - The secrets directory is masked from the jail (jai/eca.conf: mask
+#   .config/eca-secrets), so no jailed process can read it. File mode is not
+#   the control: the jail runs at the host uid.
+# - eca-secret-get reads ONE value and nothing is exported, so the wrapper
+#   shell and its other children never hold a credential. The single value
+#   reaches msb through a prefix assignment on the create command only.
+# - The guest's config comes from eca-sandbox-overrides.json (extraConfigs,
+#   merge priority 8), which carries no credentials either.
+# The kagi MCP token is NOT a protected msb secret: kagi-mcp-bridge reads it
+# host-side, so the guest never sees any token.
+SECRETS_FILE="$HOME/.config/eca-secrets/eca-secrets.env"
 if [ ! -r "$SECRETS_FILE" ]; then
 	echo "eca-msb: missing $SECRETS_FILE (host credentials for msb --secret)" >&2
 	exit 1
 fi
-set -a; . "$SECRETS_FILE"; set +a
 
 # Explicit network allowlist (default deny). The `host` group rules are
 # built from HOST_PORTS so the forwarders and the policy stay in sync.
@@ -165,6 +164,10 @@ trap 'exit 130' INT
 # its CA into the guest system trust store, which eca's native-image uses).
 # The Clojure repos are BYPASSED from interception: the JDK has its own
 # truststore that doesn't know msb's CA, and downloads carry no secrets.
+# The key reaches msb through a prefix assignment on this one command: the
+# value is in msb's environment and in no other process, and the wrapper shell
+# never holds it.
+OPENROUTER_API_KEY="$("$REPO/bin/eca-secret-get" OPENROUTER_API_KEY)" \
 msb create --quiet \
 	--name "$NAME" --replace \
 	--pull never \

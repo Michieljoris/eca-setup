@@ -12,9 +12,10 @@ repo, so this file describes what is actually running.
 ## Layout
 
 - `eca-config/` — the global ECA config directory (mounted read-only into the
-  guest at `/root/.config/eca`; `config.json` holds `${cmd:...}` snippets and
-  no secret values — credentials live in `~/.config/eca-secrets.env`, which is
-  never tracked here). Its `eca-desktop/preferences.json` subtree holds the
+  guest at `/root/.config/eca`; `config.json` holds no secret values and no
+  credential references — the openrouter and moonshot providers carry no `key`,
+  and credentials live in `~/.config/eca-secrets/`, which is masked from the
+  jail and never tracked here). Its `eca-desktop/preferences.json` subtree holds the
   desktop's preferences file, symlinked from `~/.eca-desktop/preferences.json`
   (only that file is linked; the desktop keeps the binary and sessions in
   `~/.eca-desktop` for itself). The file pins
@@ -120,8 +121,9 @@ the secrets file, the mitmdump binary, which links) and changes nothing.
 
 Provide the prerequisites by hand: msb, a node/npx, jai, mitmproxy (for `mitmdump`),
 pasta and nft (for the ECA-jailed network isolation),
-`~/.config/eca-secrets.env` (chmod 600, created by the operator, never by the
-installer), and the `eca-clojure:latest` image or an `ECA_MSB_IMAGE`.
+`~/.config/eca-secrets/eca-secrets.env` (directory chmod 700, file chmod 600,
+created by the operator, never by the installer; the directory is masked from
+the jail by `jai/eca.conf`), and the `eca-clojure:latest` image or an `ECA_MSB_IMAGE`.
 
 Then run `./scripts/install.sh` to create the links, enable and start the
 units, and verify. The installer never patches machine-specific paths (the
@@ -168,7 +170,8 @@ inside the guest on first run.
 
 ## Never commit
 
-- `~/.config/eca-secrets.env` — the host-only credentials file.
+- `~/.config/eca-secrets/` — the host-only credentials directory (masked from
+  the jail by `jai/eca.conf`).
 - Anything matching `*.env` / `*.key` in this repo (enforced by `.gitignore`).
 - `~/.config/xi/**` — the xi tool's own config (plaintext openrouter key).
 - `.nrepl-port` / `.eca-ports.edn` — project-local runtime files.
@@ -262,10 +265,12 @@ again. Masked paths are deleted from the new overlay rather than hidden. Host
 consumers are unaffected: both proxies sign with the real key, and `fetch-mcp`
 points `NODE_EXTRA_CA_CERTS` at the real directory.
 
-Note what masking cannot fix. `eca-config/config.json` reads
-`~/.config/eca-secrets.env` through a `${cmd:...}` provider key, so the ECA
-server inside the jail needs that file, and the jail runs with your UID. Its
-three API keys are reachable from inside by design.
+Note what masking cannot fix on its own. `eca-config/config.json` used to read
+`~/.config/eca-secrets/eca-secrets.env` through a `${cmd:...}` provider key, so
+the ECA server inside the jail needed that file, and the jail runs with your
+UID. The provider `key` fields are gone: llmhub, a host-side unit, holds the
+openrouter and moonshot keys and supplies them to its own backends, so no
+jailed process needs a credential.
 
 `jai/eca.conf` points `JAVA_TOOL_OPTIONS` at that keystore and grants
 `dir .local/share`. After changing `bin/jai-net-log.py` or the `jai-net`

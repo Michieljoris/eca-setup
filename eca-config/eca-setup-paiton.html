@@ -268,8 +268,8 @@
   <text x="48" y="246" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">trap cleanup on exit</text>
 
   <rect x="32" y="278" width="230" height="52" rx="10" fill="#2a1d12" stroke="#f0883e" stroke-width="1.2" stroke-dasharray="4 3"></rect>
-  <text x="48" y="302" font-size="12.5" font-weight="700" fill="#f0a35e">eca-secrets.env</text>
-  <text x="48" y="322" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">host-only · never mounted</text>
+  <text x="48" y="302" font-size="12.5" font-weight="700" fill="#f0a35e">eca-secrets/</text>
+  <text x="48" y="322" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">host-only · masked from jail</text>
 
   <rect x="32" y="350" width="230" height="64" rx="10" fill="#12203a" stroke="#58a6ff" stroke-width="1.4"></rect>
   <text x="48" y="374" font-size="12.5" font-weight="700" fill="#79c0ff">msb / libkrun</text>
@@ -502,19 +502,26 @@ granted to the agent (search tools remain available).</p>
 <h2 id="secrets"><span class="n">05</span>Secrets and the trust model</h2>
 
 <p>
-  The file <code>~/.config/eca-secrets.env</code> is <strong>host-only</strong> — never mounted into the guest — and
-  defines two credentials, each with its own delivery path:
+  The directory <code>~/.config/eca-secrets/</code> is <strong>host-only</strong> — masked from the jail by
+  <code>jai/eca.conf</code> — and defines three credentials, each with its own delivery path. The jail shares the
+  host filesystem at the host uid, so no file mode hides it from a jailed process; the mask is the control.
 </p>
 <ul>
   <li><code>OPENROUTER_API_KEY</code> — the openrouter key. Delivered via an msb protected secret in the sandbox
-      (<code>--secret</code> flag, <code>headers=authorization@openrouter.ai</code>) and via <code>${cmd:...}</code> interpolation in the global config for host sessions.</li>
+      (<code>--secret</code> flag, <code>headers=authorization@openrouter.ai</code>), read by the wrapper through
+      <code>eca-secret-get</code> and passed to <code>msb create</code> by prefix assignment. The global config
+      carries no <code>key</code> for this provider.</li>
+  <li><code>MOONSHOT_API_KEY</code> — the kimi coding key. Held only by llmhub, a host-side unit, which reads it
+      through <code>eca-secret-get</code> for its <code>[[backend]]</code> override. The global config carries no
+      <code>key</code> for this provider either.</li>
   <li><code>KAGI_MCP_TOKEN</code> — the kagi MCP token. Never delivered to the guest: it lives in the host-only
-      file and is read host-side by the <code>kagi-mcp-bridge</code> shim, which exports it as
-      <code>KAGI_API_KEY</code> to the stdio <code>kagimcp</code> process behind supergateway.</li>
+      directory and is read host-side by the <code>kagi-mcp-bridge</code> shim through <code>eca-secret-get</code>,
+      which passes it as <code>KAGI_API_KEY</code> to the stdio <code>kagimcp</code> process behind supergateway.</li>
 </ul>
 
 <p>
-  The same file is read by the wrapper at sandbox start. The guest never sees the values — for openrouter it sees only
+  <code>eca-secret-get NAME</code> prints one value and exports nothing, so no consumer's environment or child
+  processes inherit a credential. The guest never sees the values — for openrouter it sees only
   msb placeholders <code>$MSB_*</code>, and the sandbox config is overlaid with an override file that replaces
   credential references with <code>${env:...}</code>. The kagi token is never in the guest at all.
 </p>
@@ -527,11 +534,12 @@ granted to the agent (search tools remain available).</p>
     </marker>
   </defs>
   <rect x="24" y="40" width="240" height="118" rx="10" fill="#2a1d12" stroke="#f0883e" stroke-width="1.4"></rect>
-  <text x="40" y="64" font-size="13" font-weight="700" fill="#f0a35e">eca-secrets.env</text>
-  <text x="40" y="88" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">host-only · never mounted</text>
+  <text x="40" y="64" font-size="13" font-weight="700" fill="#f0a35e">eca-secrets/</text>
+  <text x="40" y="88" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">host-only · masked from jail</text>
   <text x="40" y="108" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">OPENROUTER_API_KEY</text>
-  <text x="40" y="130" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">KAGI_MCP_TOKEN</text>
-  <text x="40" y="148" font-family="ui-monospace,monospace" font-size="9" fill="#8a6f55">(two credentials only)</text>
+  <text x="40" y="130" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">MOONSHOT_API_KEY</text>
+  <text x="40" y="148" font-family="ui-monospace,monospace" font-size="9.5" fill="#b0906c">KAGI_MCP_TOKEN</text>
+  <text x="40" y="166" font-family="ui-monospace,monospace" font-size="9" fill="#8a6f55">(three credentials only)</text>
 
   <line x1="264" y1="88" x2="294" y2="88" stroke="#7f8c99" stroke-width="1.5" marker-end="url(#arr3)"></line>
   <line x1="264" y1="120" x2="294" y2="120" stroke="#7f8c99" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr3)"></line>
@@ -959,7 +967,8 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
 
 <h3>Not flagged (checked, no issue)</h3>
 <ul>
-  <li><code>eca-secrets.env</code> — chmod 600: correct.</li>
+  <li><code>eca-secrets/</code> — directory chmod 700, file chmod 600, and masked from the jail by
+    <code>jai/eca.conf</code>: correct. File mode alone would hide nothing, since the jail runs at the host uid.</li>
   <li><code>eca-msb-secrets.yaml</code> — <strong>deleted 2026-12-01</strong>: the kagi direct path, its
     <code>--secret-conf</code> binding and the URL rewrite went with it; the kagi token is never in the guest.</li>
   <li><code>--pull never</code> on the image — version drift only via rebuild; deliberate and safe.</li>

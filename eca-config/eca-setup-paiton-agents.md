@@ -37,8 +37,9 @@ default-deny network policy.
 - `~/.config/eca/agents/my-code.md`, `~/.config/eca/skills/{brepl,clj-surgeon}`
   (via symlinked `~/.config/eca`) — the agent and the two skills.
 - `~/.config/eca/eca-setup-paiton.html` — the full human-readable doc. Read it first.
-- `~/.config/eca-secrets.env` — host-only secrets (never mount, never commit,
-  never echo). Never reachable from the repo.
+- `~/.config/eca-secrets/` — host-only secrets directory, masked from the jail
+  (`jai/eca.conf`: `mask .config/eca-secrets`). Never mount, never commit, never
+  echo. Read one value with `bin/eca-secret-get NAME`. Never reachable from the repo.
 - `~/.config/systemd/user/{kagi,kiwix,distill}-mcp.service` (symlinks) — the three
   bridge units.
 - `~/.config/systemd/user/{jai-monitoring,jai-net,llmhub}.service` (symlinks) —
@@ -155,8 +156,10 @@ focus ports file matches defaults.
 - Do not kill or reconfigure the three systemd user units except explicitly
   requested; verify with `systemctl --user status` / `curl 127.0.0.1:5555/healthz`
   after any wrapper or service change.
-- Do not print, echo, or quote secret values from `~/.config/eca-secrets.env` or
-  from `~/.config/xi/config.edn`. Cite the locations, never the contents.
+- Do not print, echo, or quote secret values from `~/.config/eca-secrets/` or
+  from `~/.config/xi/config.edn`. Cite the locations, never the contents. Tool
+  arguments are logged verbatim to `~/.config/ECA/logs/`, so never write a
+  secret value through a file-write or shell tool either.
 - Do not hand-edit `~/.config/eca/config.json` — it is the user's file. Edit the
   doc and report conflicts instead.
 - Keep the HTML doc and this file in sync with any change.
@@ -177,11 +180,14 @@ focus ports file matches defaults.
 Everything lives in `~/src/clojure/eca-setup` (not a branch of any project repo):
 
 - `eca-config/` — the global ECA config directory: `config.json` (holds no secret
-  values — keys are `${cmd:...}` refs), `agents/my-code.md`, `skills/`,
+  values and no credential references — the openrouter and moonshot providers
+  carry no `key` at all; llmhub supplies both keys host-side),
+  `agents/my-code.md`, `skills/`,
   `eca-setup-paiton.html`, `eca-setup-paiton-agents.md`. The guest mounts this
   directory directly; `~/.config/eca` is a symlink to it.
 - `bin/` — the launcher and the host-side scripts: `eca-msb`, `kagi-mcp-bridge`,
-  `eca-repl`, `eca-flowstorm` (all symlinked from `~/.local/bin/`).
+  `eca-secret-get`, `eca-repl`, `eca-flowstorm` (all symlinked from
+  `~/.local/bin/`).
 - `systemd/` — the three bridge units (symlinked from `~/.config/systemd/user/`).
 - `images/` — `clojure/Dockerfile`, `clojure/eca-dev-jvm.edn` (the shared dev-JVM
   deps), and `eca-sandbox-overrides.json` (symlinked; copied into the guest by
@@ -190,9 +196,9 @@ Everything lives in `~/src/clojure/eca-setup` (not a branch of any project repo)
 - `scripts/check.sh` — the gate: configs parse, no credential-looking content in
   the config, `.env.example` value-free, units verify, wrappers syntax-check,
   live paths resolve, no env files leak in.
-- `.env.example` — the shape of `~/.config/eca-secrets.env`. Tracked, never filled.
+- `.env.example` — the shape of `~/.config/eca-secrets/eca-secrets.env`. Tracked, never filled.
 
-Do not track: `~/.config/eca-secrets.env` (the live secrets file),
+Do not track: `~/.config/eca-secrets/` (the live secrets directory),
 `~/.config/xi/**` (plaintext keys), `.nrepl-port`, `.eca-ports.edn`, or the
 focus-project `deps.edn` pre-warm file.
 
