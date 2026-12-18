@@ -1,6 +1,6 @@
 ---
 name: ast-bro
-description: Fast code-navigation toolkit for LLM agents. Use to explore codebases without reading whole files — get file shapes, public APIs, dependency graphs, call graphs, blast-radius analysis, token-budgeted context, and a change reviewed declaration by declaration across commits. For concept search across docs, config, or several repos at once, use the semble skill first.
+description: Fast code-navigation toolkit for LLM agents. Use to explore codebases without reading whole files — get file shapes, public APIs, dependency graphs, call graphs, blast-radius analysis, token-budgeted context, and a change reviewed declaration by declaration across commits.
 user-invocable: true
 ---
 
@@ -17,15 +17,6 @@ Each command accepts `--json` for a stable, versioned schema (e.g. `ast-bro.map.
 **`--depth` truncates too, and differently.** A walk that ran out of depth and one that ran out of graph both end quietly, so every depth-bounded command reports which happened: JSON carries `frontier_truncated` — on `callers`, `callees`, `deps`, `reverse-deps`, and `trace` at the top level, and on each `impact` report — and text mode says so on stderr (`# note: --depth 2 reached with unexplored edges beyond it`). Read it before treating a result as exhaustive, because the `--limit` fields will not tell you: `truncated: false` with `frontier_truncated: true` means nothing was cut from the display and `total` itself counts only the part of the cone inside `--depth`. `callers` / `callees` / `impact` print no note at `--depth 1`, where "the callers have callers" is the norm rather than a qualification — the JSON flag is set regardless. On `trace`, `found: false` with `frontier_truncated: true` means "no path within `--depth`", not "no path".
 
 Read structure with `sb` before opening full contents. Pull method bodies only once you know which ones you need.
-
-**Clojure is not a supported language.** Every command parses through tree-sitter grammars, and Clojure is not among them. Observed on ast-bro 4.10.0:
-- `sb map src/core.clj` prints `# 0 parseable file(s) in the given path(s)`.
-- `sb show src/ auth-token` exits 2 with `error: no parseable file among the 1 target(s) given to 'show'`; the stderr note says this means the targets hold no file of a supported language, **not** that the symbol is absent.
-- Directory walks skip `.clj`, `.cljc`, and `.edn` entirely, so a `digest` or `map` over a mixed repo silently reports only the parseable files and never mentions the ones it dropped.
-
-Route Clojure work to the `clj-surgeon` skill (babashka + clj-kondo) for namespace extraction, structural reads, namespace renames, and guarded multi-form edits. Keep `sb` for the languages it does parse in the same repo: Rust, C#, Python, Java, Go, TypeScript, JavaScript, Kotlin, Scala, C, C++, plus Markdown (headings and `frontmatter` as symbols). Do not read a `0 parseable file(s)` result as evidence about Clojure code.
-
-**Concept search and multi-repo: reach for the `semble` skill first.** `sb search` is hybrid BM25 plus dense semantic over one repo index, so it does cover concept queries, but semble adds a separate sparse index, first-class `docs` and `config` content types, several repos or git URLs merged into one call, and roughly 5x smaller results. Measured on this repo, the same 5-result query cost about 2.5 KB through semble and about 12.3 KB through `sb search`, with only 2 of the 10 hits in common. The split: semble to find candidates cheaply, then `sb show`, `sb context`, `sb callers`, or `sb impact` to read and reason about them. semble cannot list files and cannot return a whole symbol, so it never replaces `digest`, `map`, or `show`.
 
 **A typical task done two ways:**
 

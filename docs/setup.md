@@ -253,9 +253,19 @@ files no jail process needs, and the jail runs as your user, so file modes hide
 nothing there. `scripts/install.sh` copies the public certificate to
 `~/.config/jai-net/mitmproxy-ca-cert.pem`, `eca.conf` points `SSL_CERT_FILE` at
 the copy, and `eca-config/config.json` sets `network.caCertFile` to it as well.
-`scripts/check.sh` fails when the copy is missing or no longer matches the CA.
-Masking `~/.mitmproxy` for the jail is the remaining step, and it needs jai's
-mask directive, which `eca.conf` marks as a TODO.
+`scripts/check.sh` fails when the copy is missing, when it no longer matches the
+CA, or when `eca.conf` stops masking `~/.mitmproxy`.
+
+The mask takes two host steps, because jai only masks when it first builds an
+overlay: run `jai -u` to unmount the existing `eca` overlay, then start the jail
+again. Masked paths are deleted from the new overlay rather than hidden. Host
+consumers are unaffected: both proxies sign with the real key, and `fetch-mcp`
+points `NODE_EXTRA_CA_CERTS` at the real directory.
+
+Note what masking cannot fix. `eca-config/config.json` reads
+`~/.config/eca-secrets.env` through a `${cmd:...}` provider key, so the ECA
+server inside the jail needs that file, and the jail runs with your UID. Its
+three API keys are reachable from inside by design.
 
 `jai/eca.conf` points `JAVA_TOOL_OPTIONS` at that keystore and grants
 `dir .local/share`. After changing `bin/jai-net-log.py` or the `jai-net`
