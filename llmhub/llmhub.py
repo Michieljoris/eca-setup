@@ -250,6 +250,7 @@ def load_config(path):
         "io_net_link_mbps": float(
             io_alerts.get("net_link_mbps", IO_NET_LINK_MBPS)),
         "io_disk_max_mbs": float(io_alerts.get("disk_max_mbs", IO_DISK_MAX_MBS)),
+        "io_disk_exclude": [str(d) for d in io_alerts.get("disk_exclude", [])],
         "backends": backends,
         "config_path": path,
     }
@@ -551,7 +552,10 @@ class Sampler:
         return round(max(0, de) / 1e6, 1)  # delta uJ per second of sampling
 
     def disk_mbs(self):
-        """Sum read/write deltas of real disks (nvme/sd/vd), MB/s."""
+        """Sum read/write deltas of real disks (nvme/sd/vd), MB/s. Devices
+        listed in [io_alerts] disk_exclude, and names starting with such an
+        entry (partitions), are skipped."""
+        excl = self.cfg["io_disk_exclude"]
         try:
             with open("/proc/diskstats") as f:
                 rows = [l.split() for l in f]
@@ -560,6 +564,8 @@ class Sampler:
         r = w = 0
         for p in rows:
             name = p[2]
+            if any(name.startswith(d) for d in excl):
+                continue
             if not (name.startswith("nvme") or name.startswith("sd")
                     or name.startswith("vd")):
                 continue
@@ -719,7 +725,9 @@ class Sampler:
         capped at 100, plus that disk's name. Partitions are excluded (their
         io-ms double-counts the parent); max over devices answers "any disk
         under excessive load". One disk only: a second disk's load is
-        invisible until it overtakes the first."""
+        invisible until it overtakes the first. Devices listed in
+        [io_alerts] disk_exclude never enter the pick."""
+        excl = self.cfg["io_disk_exclude"]
         try:
             with open("/proc/diskstats") as f:
                 rows = [l.split() for l in f]
@@ -731,6 +739,8 @@ class Sampler:
             if len(p) <= 12:
                 continue
             name = p[2]
+            if any(name.startswith(d) for d in excl):
+                continue
             if not re.fullmatch(r"(nvme\d+n\d+|sd[a-z]+|vd[a-z]+)", name):
                 continue
             try:

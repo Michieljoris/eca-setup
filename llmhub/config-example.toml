@@ -48,6 +48,11 @@ interval = 1.0
 # percent expressed against this (percent x capacity), so percent and speed
 # on the same line always agree.
 # disk_max_mbs = 500
+# whole-disk device names hidden from activity monitoring: the busiest-disk
+# pick and the disk MB/s sums skip them and their partitions. Use for devices
+# that are not monitored disks, e.g. a USB stick whose unknown model would
+# otherwise flip the tile's capacity line to the nominal disk_max_mbs value.
+# disk_exclude = ["sda"]
 
 # The Services box shells out to a health-check script and shows one row per
 # unit. Default script: ../scripts/check-services.sh relative to llmhub.py.

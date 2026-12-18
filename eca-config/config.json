@@ -78,6 +78,16 @@
         }
       }
     },
+    "radiance": {
+      "api": "openai-chat",
+      "url": "http://127.0.0.1:47832/v1",
+      "fetchModels": true,
+      "models": {
+        "qwen4-35b-a3b": {
+          "imageInput": true
+        }
+      }
+    },
     "strata": {
       "api": "openai-chat",
       "url": "http://127.0.0.1:47831/v1",
