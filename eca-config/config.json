@@ -1,6 +1,6 @@
 {
   "network": {
-    "caCertFile": "/home/mj/.mitmproxy/mitmproxy-ca-cert.pem"
+    "caCertFile": "/home/mj/.config/jai-net/mitmproxy-ca-cert.pem"
   },
   "providers": {
     "openrouter": {

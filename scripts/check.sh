@@ -206,6 +206,7 @@ for l in \
 	"$HOME/.config/jai-net/log.py" \
 	"$HOME/.config/jai-net/allow.py" \
 	"$HOME/.config/jai-net/allowlist.txt" \
+	"$HOME/.config/jai-net/mitmproxy-ca-cert.pem" \
 	"$HOME/.config/systemd/user/kagi-mcp.service" \
 	"$HOME/.config/systemd/user/kiwix-mcp.service" \
 	"$HOME/.config/systemd/user/fetch-mcp.service" \
@@ -220,6 +221,39 @@ for l in \
 		exit 1
 	fi
 done
+echo "  ok"
+
+echo "==> jail CA cert"
+# The jail reads one file out of ~/.mitmproxy: the CA public certificate, copied
+# there by install.sh. The private key and the five other files stay host-side,
+# so the copy must exist and must match the CA. A rotated CA that was not
+# re-copied shows up here as TLS failures inside the jail.
+MITM_CA_SRC="$HOME/.mitmproxy/mitmproxy-ca-cert.pem"
+MITM_CA_DST="$HOME/.config/jai-net/mitmproxy-ca-cert.pem"
+if [ ! -r "$MITM_CA_SRC" ]; then
+	echo "check: missing CA cert $MITM_CA_SRC — run mitmdump once" >&2
+	exit 1
+fi
+if ! cmp -s "$MITM_CA_SRC" "$MITM_CA_DST"; then
+	echo "check: $MITM_CA_DST is missing or stale — run scripts/install.sh" >&2
+	exit 1
+fi
+if ! grep -Fq "setenv SSL_CERT_FILE=$MITM_CA_DST" "$REPO/jai/eca.conf" ||
+	! grep -Fq "\"caCertFile\": \"$MITM_CA_DST\"" "$REPO/eca-config/config.json"; then
+	echo "check: the jail still points at ~/.mitmproxy instead of the copied cert" >&2
+	exit 1
+fi
+# The CA private key must stay out of the jail. Masking is the only lever: a
+# casual jail runs with your UID, so no file mode helps, and dropping an rdir?
+# line hides nothing because the overlay still exposes $HOME.
+if ! grep -Eqx 'mask[[:space:]]+\.mitmproxy' "$REPO/jai/eca.conf"; then
+	echo "check: eca.conf does not mask .mitmproxy, so the CA private key stays readable in the jail" >&2
+	exit 1
+fi
+if grep -Eqx 'rdir\?[[:space:]]+\.mitmproxy' "$REPO/jai/eca.conf"; then
+	echo "check: eca.conf still exposes .mitmproxy read-only to the jail" >&2
+	exit 1
+fi
 echo "  ok"
 
 # The preferences link must point into THIS repo: the desktop rewrites the file

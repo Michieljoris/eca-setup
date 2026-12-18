@@ -130,6 +130,26 @@ link "$HOME/.config/jai-net/log.py"                    "$REPO/bin/jai-net-log.py
 # The jail proxy's destination allowlist and the addon that enforces it.
 link "$HOME/.config/jai-net/allow.py"                  "$REPO/bin/jai-net-allow.py"      || true
 link "$HOME/.config/jai-net/allowlist.txt"             "$REPO/bin/jai-net-allowlist.txt" || true
+
+# The jail needs only the mitmproxy CA public certificate; the private key and
+# the other five files in ~/.mitmproxy belong to the host-side proxies. Copy the
+# cert into the jai-net config dir, which the jail sees read-only, and refresh it
+# whenever the CA changes so a rotated CA cannot break TLS inside the jail.
+MITM_CA_SRC="$HOME/.mitmproxy/mitmproxy-ca-cert.pem"
+MITM_CA_DST="$HOME/.config/jai-net/mitmproxy-ca-cert.pem"
+if [ ! -r "$MITM_CA_SRC" ]; then
+	fail "$MITM_CA_SRC missing — run mitmdump once so the CA is generated"
+elif [ ! -e "$MITM_CA_DST" ] || ! cmp -s "$MITM_CA_SRC" "$MITM_CA_DST"; then
+	if [ "$DRY" = 1 ]; then
+		info "would-copy $MITM_CA_SRC -> $MITM_CA_DST"
+	else
+		mkdir -p "$(dirname "$MITM_CA_DST")"
+		cp -f "$MITM_CA_SRC" "$MITM_CA_DST"
+		info "copied  $MITM_CA_DST (jail-visible CA cert)"
+	fi
+else
+	info "ok      $MITM_CA_DST"
+fi
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
 link "$HOME/.config/systemd/user/fetch-mcp.service"    "$REPO/systemd/fetch-mcp.service"    || true
