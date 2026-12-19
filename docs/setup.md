@@ -1,8 +1,10 @@
 # ECA setup — reference
 
 Long-form reference; the short version is [`../README.md`](../README.md).
-Socket threat models and the optional lockdown plan are in
-[`socket-lockdown.md`](socket-lockdown.md).
+Socket threat models are in [`socket-lockdown.md`](socket-lockdown.md). The
+socket masks and the capability drop that close the two open network leaks are
+implemented in `jai/eca-netns.sh`; their measurements and rollback path are in
+[`net-topology-remedies.md`](net-topology-remedies.md).
 
 Single git repo for the paiton ECA setup: the launcher, the host-side MCP
 bridges, the sandbox image definition, the global config, the agents/skills,
@@ -193,6 +195,17 @@ external network route and can make outbound TCP connections only to the host
 `jai-net` proxy at `127.0.0.1:3128` and the loopback MCP bridges on ports
 5555, 5556 and 5558. Direct access to other host-loopback ports, IPv6, UDP, and
 ICMP is denied. This is independent of the `eca-msb` network policy.
+
+After the firewall rules are installed, the same script masks the host service
+sockets and drops two capabilities. `nft` does not mediate `AF_UNIX`, so the
+reviewed list under `/run` is bind-mounted over with
+`/run/systemd/inaccessible/sock` inside a private mount namespace, and every
+connect to a masked path returns `EACCES`. The namespace is private to the guest,
+so `pasta`, `jai`, and every host-side unit keep the real sockets. Then
+`capsh` drops `CAP_NET_ADMIN`, which would flush the `nft` chain and open every
+mirrored host loopback port, and `CAP_SYS_ADMIN`, which would undo the masks,
+with `no_new_privs` set. `ECA_LOCKDOWN=0` skips both steps. The measurements are
+in [`net-topology-remedies.md`](net-topology-remedies.md).
 
 Two proxies carry outbound traffic, and neither one is a policy on its own.
 `jai-net` on 3128 serves the jail and runs `bin/jai-net-allow.py`, which reads

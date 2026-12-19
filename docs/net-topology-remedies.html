@@ -1,0 +1,523 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+	"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+
+<html xmlns="http://www.w3.org/1999/xhtml">
+
+<head>
+<title>net-topology-remedies.html</title>
+<meta http-equiv="Content-Type" content="application/xhtml+xml;charset=utf-8"/>
+<link rel="stylesheet" type="text/css" media="all" href="https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css"  />
+<link rel="stylesheet" type="text/css" media="all" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release/build/styles/github.min.css"  /><meta name='viewport' content='width=device-width, initial-scale=1, shrink-to-fit=no'><style> body { box-sizing: border-box; max-width: 740px; width: 100%; margin: 40px auto; padding: 0 10px; } </style><script id='MathJax-script' async src='https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js'></script><script src='https://cdn.jsdelivr.net/gh/highlightjs/cdn-release/build/highlight.min.js'></script><script>document.addEventListener('DOMContentLoaded', () => { document.body.classList.add('markdown-body'); document.querySelectorAll('pre[lang] > code').forEach((code) => { code.classList.add(code.parentElement.lang); }); document.querySelectorAll('pre > code').forEach((code) => { hljs.highlightBlock(code); }); });</script>
+</head>
+
+<body>
+
+[WARNING] Deprecated: --mathjax. Use --math-method=mathjax[:URL] instead.
+<p>Status: plan. Nothing in <code>jai/</code> has been changed to
+produce this document.</p>
+<p>Source of the inventory: <a
+href="net-topology.html"><code>net-topology.html</code></a>,
+traffic-class table rows 8 and 9, and the verified-fact table. Two
+classes are still marked <code>LEAK</code>. Both are measured, both are
+still open, and both have a remedy that runs inside the existing
+<code>jai</code> -&gt; <code>pasta</code> -&gt; <code>nft</code> startup
+sequence.</p>
+<h2 id="open-items">Open items</h2>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>#</th>
+<th>Class</th>
+<th>Today</th>
+<th>Measurement</th>
+<th>Severity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V1</td>
+<td>Unix sockets (class 8)</td>
+<td>No enforcement. The jail reaches host service sockets under
+<code>/run</code>.</td>
+<td>9 of 15 probed sockets accepted an <code>AF_UNIX</code> connect. A
+re-check on the current host found 36 sockets under <code>/run</code>,
+30 of them world-accessible.</td>
+<td>High. Host package management, VPN, authentication, authorization,
+printing, and journal interfaces are reachable without any IP
+connection, so <code>nft</code> and <code>allow.py</code> never see the
+traffic.</td>
+</tr>
+<tr>
+<td>V2</td>
+<td>Firewall rewrite (class 9)</td>
+<td>No enforcement. The jailed process holds
+<code>CAP_NET_ADMIN</code>.</td>
+<td><code>CapEff 000001ffffffffff</code>, <code>NoNewPrivs 0</code>,
+<code>Seccomp 0</code>. Table <code>create</code> and
+<code>delete</code> verified from inside the jail.</td>
+<td>High. <code>pasta --splice-only</code> mirrors every host loopback
+listener onto guest loopback. The <code>eca_egress</code> chain is the
+only thing that limits which of those mirrored ports are reachable.
+Flushing it opens all of them, including ports that
+<code>allow.py</code> pins, because a direct connect never passes
+through the proxy.</td>
+</tr>
+</tbody>
+</table>
+<p>V2 is the more urgent of the two. V1 exposes host services that still
+apply their own authorization checks. V2 removes the control that makes
+the loopback port allowlist real.</p>
+<h2 id="residual-items-not-classified-as-leaks">Residual items, not
+classified as leaks</h2>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>#</th>
+<th>Item</th>
+<th>Position</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R1</td>
+<td>Bridge egress on <code>:3129</code> has no allowlist.
+<code>kagi</code>, <code>kiwix</code>, and <code>fetch</code> reach
+arbitrary URLs by design (<code>bin/jai-net-allow.py</code> header,
+lines 10-11).</td>
+<td>Accepted by design. Mitigation is the audit record in
+<code>~/jai-net/audit-mcp.jsonl</code>, not a block.</td>
+</tr>
+<tr>
+<td>R2</td>
+<td><code>Seccomp 0</code>. No syscall filter is installed.</td>
+<td>Not worth a remedy. After the V2 capability drop,
+<code>unshare</code> itself fails with <code>EPERM</code>, which is the
+escape the filter would have to stop. Verified below.</td>
+</tr>
+<tr>
+<td>R3</td>
+<td>The allowlist is edited by hand. Class 13 says “add a host to the
+allowlist to allow it”.</td>
+<td>Operational, not a vulnerability. <code>scripts/check.sh</code>
+already gates the entries that must never be removed and rejects a bare
+<code>localhost</code> rule.</td>
+</tr>
+<tr>
+<td>R4</td>
+<td>Deny volume is unbounded in the audit log. <code>allow.py</code>
+writes one record per denial.</td>
+<td>Low. Rotation is not implemented; <code>jai-watch</code> and
+<code>bin/audit-view</code> read the file as it grows.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="v1-remedy-mask-the-host-service-sockets">V1 remedy: mask the
+host service sockets</h2>
+<p><code>nft</code> does not mediate <code>AF_UNIX</code>, so the paths
+are masked with the socket systemd ships for exactly this purpose,
+<code>/run/systemd/inaccessible/sock</code>. A bind mount over the
+target changes its mode from <code>0666</code> to <code>0000</code> and
+every connect returns <code>EACCES</code>.</p>
+<p>The masks go into a private mount namespace created inside the guest,
+after <code>pasta</code> has started and before the capability drop.
+That ordering matters twice: the mount needs <code>CAP_SYS_ADMIN</code>,
+which V2 removes, and <code>pasta</code>, <code>jai</code>, and every
+host-side unit keep the real sockets because the namespace is private to
+the guest.</p>
+<h3 id="socket-list">Socket list</h3>
+<p>The list is a denylist of paths, not of <code>/run</code>. Absent
+paths and paths that are not sockets are skipped, so the list survives
+host package changes without an edit. Unmatched globs are therefore
+harmless.</p>
+<p>Mask, 11 explicit paths plus 6 globs:</p>
+<pre><code>/run/avahi-daemon/socket
+/run/cups/cups.sock
+/run/dbus/system_bus_socket
+/run/golim/authd.sock
+/run/mullvad-vpn
+/run/polkit/agent-helper.socket
+/run/rpcbind.sock
+/run/snapd-snap.socket
+/run/snapd.socket
+/run/ssh-unix-local/socket
+/run/uuidd/request
+/run/systemd/io.systemd.*
+/run/systemd/journal/*
+/run/systemd/notify
+/run/systemd/oom/*
+/run/systemd/resolve/*
+/run/systemd/userdb/*</code></pre>
+<p>Leave alone:</p>
+<ol type="1">
+<li><code>/run/systemd/inaccessible/sock</code>, because it is the bind
+source.</li>
+<li><code>/run/docker.sock</code>, which links to Podman behind a
+<code>0700</code> directory.</li>
+<li>Mode-<code>0600</code> and mode-<code>0700</code> sockets, which the
+jailed identity cannot traverse. The globs above cover a few of them
+anyway, and masking those costs nothing.</li>
+</ol>
+<p><code>NOTIFY_SOCKET</code> and <code>SD_LISTEN_FDS_START</code> are
+absent from the jailed environment, so masking
+<code>/run/systemd/journal/*</code> does not orphan a notification
+descriptor. Verified on the running jail.</p>
+<h3 id="patch">Patch</h3>
+<p>Three changes in <code>jai/eca-netns.sh</code>. The file is staged by
+<code>jai</code> under a random <code>/tmp</code> name and sourced from
+there, so every helper has to travel as function text, exactly as
+<code>eca_netns_guest_main</code> already does.</p>
+<ol type="1">
+<li>Replace the final line of <code>eca_netns_guest_main</code> (line
+77):</li>
+</ol>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>    <span class="ex">eca_netns_lockdown</span> <span class="st">&quot;</span><span class="va">$program</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">${eca_args</span><span class="op">[@]</span><span class="va">}</span><span class="st">&quot;</span></span></code></pre></div>
+<ol start="2" type="1">
+<li>Add two functions after <code>eca_netns_guest_main</code>.</li>
+</ol>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Guest-side lockdown. Runs inside the namespace, after the nft rules are in.</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="co">#</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="co"># A private mount namespace comes first because the masks need CAP_SYS_ADMIN,</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="co"># and the capability drop that follows removes it. The namespace is private to</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co"># the guest, so pasta, jai, and every host unit keep the real sockets.</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="fu">eca_netns_lockdown()</span> <span class="kw">{</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">local</span> <span class="va">payload</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="va">payload</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$(</span><span class="bu">declare</span> <span class="at">-f</span> <span class="va">eca_netns_mask_and_exec)</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a><span class="st">eca_netns_mask_and_exec </span><span class="dt">\&quot;\$</span><span class="st">@</span><span class="dt">\&quot;</span><span class="st">&quot;</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    <span class="bu">exec</span> /usr/bin/unshare <span class="at">--mount</span> <span class="at">--propagation</span> private <span class="dt">\</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>        /bin/bash <span class="at">-c</span> <span class="st">&quot;</span><span class="va">$payload</span><span class="st">&quot;</span> eca-netns-mask lockdown <span class="st">&quot;</span><span class="va">$@</span><span class="st">&quot;</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a><span class="kw">}</span></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a><span class="co"># Mask the host service sockets, then drop the two capabilities that would undo</span></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a><span class="co"># the work above, then exec ECA with unchanged arguments.</span></span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a><span class="fu">eca_netns_mask_and_exec()</span> <span class="kw">{</span></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">set</span> <span class="at">-eu</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>    <span class="bu">local</span> <span class="va">program</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${1</span><span class="op">:?</span>eca-netns: missing program; expected eca plus its arguments<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>    <span class="bu">local</span> <span class="at">-a</span> <span class="va">eca_args</span><span class="op">=</span><span class="va">(</span><span class="st">&quot;</span><span class="va">${@</span><span class="op">:</span><span class="dv">2</span><span class="va">}</span><span class="st">&quot;</span><span class="va">)</span></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>    <span class="bu">local</span> <span class="va">path</span></span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> path <span class="kw">in</span> <span class="dt">\</span></span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>        /run/avahi-daemon/socket <span class="dt">\</span></span>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>        /run/cups/cups.sock <span class="dt">\</span></span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a>        /run/dbus/system_bus_socket <span class="dt">\</span></span>
+<span id="cb3-28"><a href="#cb3-28" aria-hidden="true" tabindex="-1"></a>        /run/golim/authd.sock <span class="dt">\</span></span>
+<span id="cb3-29"><a href="#cb3-29" aria-hidden="true" tabindex="-1"></a>        /run/mullvad-vpn <span class="dt">\</span></span>
+<span id="cb3-30"><a href="#cb3-30" aria-hidden="true" tabindex="-1"></a>        /run/polkit/agent-helper.socket <span class="dt">\</span></span>
+<span id="cb3-31"><a href="#cb3-31" aria-hidden="true" tabindex="-1"></a>        /run/rpcbind.sock <span class="dt">\</span></span>
+<span id="cb3-32"><a href="#cb3-32" aria-hidden="true" tabindex="-1"></a>        /run/snapd-snap.socket <span class="dt">\</span></span>
+<span id="cb3-33"><a href="#cb3-33" aria-hidden="true" tabindex="-1"></a>        /run/snapd.socket <span class="dt">\</span></span>
+<span id="cb3-34"><a href="#cb3-34" aria-hidden="true" tabindex="-1"></a>        /run/ssh-unix-local/socket <span class="dt">\</span></span>
+<span id="cb3-35"><a href="#cb3-35" aria-hidden="true" tabindex="-1"></a>        /run/uuidd/request <span class="dt">\</span></span>
+<span id="cb3-36"><a href="#cb3-36" aria-hidden="true" tabindex="-1"></a>        /run/systemd/io.systemd.<span class="pp">*</span> <span class="dt">\</span></span>
+<span id="cb3-37"><a href="#cb3-37" aria-hidden="true" tabindex="-1"></a>        /run/systemd/journal/<span class="pp">*</span> <span class="dt">\</span></span>
+<span id="cb3-38"><a href="#cb3-38" aria-hidden="true" tabindex="-1"></a>        /run/systemd/notify <span class="dt">\</span></span>
+<span id="cb3-39"><a href="#cb3-39" aria-hidden="true" tabindex="-1"></a>        /run/systemd/oom/<span class="pp">*</span> <span class="dt">\</span></span>
+<span id="cb3-40"><a href="#cb3-40" aria-hidden="true" tabindex="-1"></a>        /run/systemd/resolve/<span class="pp">*</span> <span class="dt">\</span></span>
+<span id="cb3-41"><a href="#cb3-41" aria-hidden="true" tabindex="-1"></a>        /run/systemd/userdb/<span class="pp">*</span></span>
+<span id="cb3-42"><a href="#cb3-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">do</span></span>
+<span id="cb3-43"><a href="#cb3-43" aria-hidden="true" tabindex="-1"></a>        <span class="co"># Skip anything that is not a live socket, so a path that a host</span></span>
+<span id="cb3-44"><a href="#cb3-44" aria-hidden="true" tabindex="-1"></a>        <span class="co"># package removed or renamed does not stop ECA from starting.</span></span>
+<span id="cb3-45"><a href="#cb3-45" aria-hidden="true" tabindex="-1"></a>        <span class="bu">[</span> <span class="ot">-S</span> <span class="st">&quot;</span><span class="va">$path</span><span class="st">&quot;</span> <span class="bu">]</span> <span class="kw">||</span> <span class="cf">continue</span></span>
+<span id="cb3-46"><a href="#cb3-46" aria-hidden="true" tabindex="-1"></a>        <span class="co"># A mask that fails on a path that does exist is a policy failure,</span></span>
+<span id="cb3-47"><a href="#cb3-47" aria-hidden="true" tabindex="-1"></a>        <span class="co"># not a cosmetic one. Never start half-masked.</span></span>
+<span id="cb3-48"><a href="#cb3-48" aria-hidden="true" tabindex="-1"></a>        <span class="fu">mount</span> <span class="at">--bind</span> /run/systemd/inaccessible/sock <span class="st">&quot;</span><span class="va">$path</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="kw">{</span></span>
+<span id="cb3-49"><a href="#cb3-49" aria-hidden="true" tabindex="-1"></a>            <span class="bu">printf</span> <span class="st">&#39;eca-netns: could not mask %s\n&#39;</span> <span class="st">&quot;</span><span class="va">$path</span><span class="st">&quot;</span> <span class="op">&gt;&amp;</span><span class="dv">2</span></span>
+<span id="cb3-50"><a href="#cb3-50" aria-hidden="true" tabindex="-1"></a>            <span class="bu">exit</span> 1</span>
+<span id="cb3-51"><a href="#cb3-51" aria-hidden="true" tabindex="-1"></a>        <span class="kw">}</span></span>
+<span id="cb3-52"><a href="#cb3-52" aria-hidden="true" tabindex="-1"></a>    <span class="cf">done</span></span>
+<span id="cb3-53"><a href="#cb3-53" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-54"><a href="#cb3-54" aria-hidden="true" tabindex="-1"></a>    <span class="co"># CAP_SYS_ADMIN would unmount the masks and remount over them.</span></span>
+<span id="cb3-55"><a href="#cb3-55" aria-hidden="true" tabindex="-1"></a>    <span class="co"># CAP_NET_ADMIN would flush the eca_egress chain and open every mirrored</span></span>
+<span id="cb3-56"><a href="#cb3-56" aria-hidden="true" tabindex="-1"></a>    <span class="co"># host loopback port. Both go before ECA starts, and no_new_privs stops</span></span>
+<span id="cb3-57"><a href="#cb3-57" aria-hidden="true" tabindex="-1"></a>    <span class="co"># the process from recovering either through a setuid path.</span></span>
+<span id="cb3-58"><a href="#cb3-58" aria-hidden="true" tabindex="-1"></a>    <span class="bu">exec</span> /usr/sbin/capsh <span class="dt">\</span></span>
+<span id="cb3-59"><a href="#cb3-59" aria-hidden="true" tabindex="-1"></a>        <span class="at">--drop</span><span class="op">=</span>cap_net_admin,cap_sys_admin <span class="dt">\</span></span>
+<span id="cb3-60"><a href="#cb3-60" aria-hidden="true" tabindex="-1"></a>        <span class="at">--no-new-privs</span> <span class="at">--noamb</span> <span class="dt">\</span></span>
+<span id="cb3-61"><a href="#cb3-61" aria-hidden="true" tabindex="-1"></a>        <span class="at">--shell</span><span class="op">=</span>/usr/bin/env <span class="at">--</span> <span class="dt">\</span></span>
+<span id="cb3-62"><a href="#cb3-62" aria-hidden="true" tabindex="-1"></a>        <span class="st">&quot;</span><span class="va">$program</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">${eca_args</span><span class="op">[@]</span><span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb3-63"><a href="#cb3-63" aria-hidden="true" tabindex="-1"></a><span class="kw">}</span></span></code></pre></div>
+<ol start="3" type="1">
+<li>Ship both helpers. In <code>eca_netns</code>, replace the
+<code>guest_source</code> assignment (lines 93-94) with:</li>
+</ol>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>    <span class="va">guest_source</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$(</span><span class="bu">declare</span> <span class="at">-f</span> <span class="va">eca_netns_guest_main</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>        <span class="bu">declare</span> <span class="at">-f</span> <span class="va">eca_netns_lockdown</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>        <span class="bu">declare</span> <span class="at">-f</span> <span class="va">eca_netns_mask_and_exec)</span><span class="st">&quot;</span></span></code></pre></div>
+<p>The <code>bash -c</code> call passes the program and its arguments as
+separate argv entries, so a path or argument containing spaces survives
+intact. Verified.</p>
+<p><code>capsh</code> is at <code>/usr/sbin/capsh</code> and
+<code>unshare</code> at <code>/usr/bin/unshare</code>. Both are already
+reachable from inside the jail. Use absolute paths, as the
+<code>nft</code> calls above do, because <code>eca.conf</code> does not
+guarantee a <code>PATH</code> that contains <code>/usr/sbin</code>.</p>
+<h2 id="v2-remedy-drop-the-capabilities">V2 remedy: drop the
+capabilities</h2>
+<p>The V2 remedy is the last block of the patch above. Two capabilities
+matter:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Capability</th>
+<th>What it protects</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CAP_NET_ADMIN</code></td>
+<td>The <code>eca_egress</code> chain. Without it, <code>nft add</code>,
+<code>nft flush</code>, and <code>nft delete table</code> all return
+<code>EPERM</code>.</td>
+</tr>
+<tr>
+<td><code>CAP_SYS_ADMIN</code></td>
+<td>The V1 masks. Without it, <code>umount</code> and a further
+<code>mount --bind</code> both fail, and <code>unshare</code> fails
+outright.</td>
+</tr>
+</tbody>
+</table>
+<p><code>--no-new-privs</code> is the barrier against recovery: no later
+<code>execve</code> can regain a capability the process does not
+hold.</p>
+<p>Widening the drop beyond these two is a separate decision. A
+malicious-agent model would also drop <code>CAP_SYS_PTRACE</code>,
+<code>CAP_DAC_OVERRIDE</code>, <code>CAP_SETUID</code>,
+<code>CAP_SETGID</code>, <code>CAP_SYS_MODULE</code>, and
+<code>CAP_BPF</code>. Each addition raises the chance that ECA or the
+JVM hits something unexpected, so the two-capability drop lands first
+and the rest is measured afterwards.</p>
+<h2 id="verification">Verification</h2>
+<p>Every control below was rehearsed on the running jail before this
+plan was written. The rehearsal used a private mount namespace and a
+throwaway table; no service, proxy, or jail file was changed.</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>#</th>
+<th>Probe</th>
+<th>Expected</th>
+<th>Rehearsed result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>stat -c %A /run/dbus/system_bus_socket</code> inside a
+session</td>
+<td><code>s---------</code></td>
+<td><code>s---------</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>AF_UNIX</code> connect to a masked path</td>
+<td><code>EACCES</code> (errno 13)</td>
+<td>errno 13 on 3 probed sockets</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>stat</code> on the same path from a host shell</td>
+<td><code>srw-rw-rw-</code></td>
+<td>unchanged, host mount namespace intact</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>nft add table inet probe</code> inside a session</td>
+<td><code>EPERM</code></td>
+<td><code>EPERM</code>, rc 1</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>umount /run/dbus/system_bus_socket</code> inside a
+session</td>
+<td><code>must be superuser</code></td>
+<td>rc 32</td>
+</tr>
+<tr>
+<td>6</td>
+<td>A second <code>mount --bind</code> after the drop</td>
+<td>fails</td>
+<td>rc 32</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>unshare --mount</code> after the drop</td>
+<td><code>Operation not permitted</code></td>
+<td>confirmed</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>grep CapEff /proc/self/status</code> inside a session</td>
+<td><code>000001ffffdfefff</code></td>
+<td><code>000001ffffdfefff</code></td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>grep NoNewPrivs /proc/self/status</code> inside a session</td>
+<td><code>1</code></td>
+<td><code>1</code></td>
+</tr>
+<tr>
+<td>10</td>
+<td>Mask count</td>
+<td>14 explicit sockets masked in the rehearsal</td>
+<td><code>masks installed: 14</code></td>
+</tr>
+</tbody>
+</table>
+<p>Probes 1 to 9 run from inside a live ECA session. Probes 3 and 10
+need a host shell.</p>
+<p>Functional checks that must still pass after the change:</p>
+<ol type="1">
+<li>ECA starts, and existing chats under <code>/home/mj</code> are
+available.</li>
+<li>The model providers on <code>:3128</code> answer, so TLS through
+<code>SSL_CERT_FILE=/home/mj/.config/jai-net/mitmproxy-ca-cert.pem</code>
+still works.</li>
+<li>The MCP bridges on ports 5555, 5556, and 5558 initialize without the
+10 s timeout that a missing <code>nft</code> rule produces.</li>
+<li><code>~/jai-net/audit.jsonl</code> keeps growing, and kernel
+<code>eca-netns-deny</code> records still reach the host journal.
+Masking the journal sockets inside the guest does not suppress
+kernel-generated records.</li>
+</ol>
+<h2 id="static-checks">Static checks</h2>
+<p>Add a section to <code>scripts/check.sh</code>, next to the existing
+<code>==&gt; jai config links</code> block near line 289. Four
+assertions:</p>
+<ol type="1">
+<li><code>jai/eca-netns.sh</code> contains
+<code>--drop=cap_net_admin,cap_sys_admin</code>.</li>
+<li><code>jai/eca-netns.sh</code> contains
+<code>--no-new-privs</code>.</li>
+<li><code>jai/eca-netns.sh</code> contains
+<code>/run/systemd/inaccessible/sock</code> and does not contain a mask
+of that same path.</li>
+<li><code>eca_netns</code> ships
+<code>declare -f eca_netns_mask_and_exec</code>, so the helper actually
+reaches the namespace instead of dying on the host side.</li>
+</ol>
+<p>Assertion 4 is the one that catches the real failure mode:
+<code>jai</code> sources the staged copy from <code>/tmp</code>, so a
+helper that is defined but not shipped is simply absent at runtime, and
+ECA would start unmasked.</p>
+<h2 id="rollback">Rollback</h2>
+<p>The change is confined to <code>jai/eca-netns.sh</code>,
+<code>scripts/check.sh</code>, and two documents.
+<code>git checkout -- jai/eca-netns.sh</code> restores the previous
+behaviour on the next ECA start; no host service, proxy unit, or overlay
+needs rebuilding.</p>
+<p>A kill switch is worth adding while the patch is written:
+<code>eca_netns</code> reads <code>ECA_LOCKDOWN</code>, defaults to
+<code>1</code>, and skips both helpers when it is <code>0</code>. That
+turns a bisect of “masks or capabilities” into an environment variable
+instead of a file edit, which matters when a JVM failure has to be
+attributed quickly.</p>
+<p>The overlay caveat applies to any change here. ECA edits land in an
+overlay, so <code>~/.jai/eca-netns.sh</code> has to point at the updated
+file and the jail has to be restarted for the new guest payload to take
+effect.</p>
+<h2 id="residual-risk">Residual risk</h2>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>#</th>
+<th>Risk</th>
+<th>Position</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>A future host integration needs a masked socket.</td>
+<td>The list is a denylist of exact paths plus globs. Adding an
+exception is one line, and the skip-non-socket rule keeps a stale entry
+harmless.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>The JVM or a native library needs <code>CAP_SYS_ADMIN</code> or
+<code>CAP_NET_ADMIN</code>.</td>
+<td>Unverified. The rehearsal covered <code>bash</code>,
+<code>cat</code>, and <code>python3</code>, not the ECA binary. Probe:
+start a session and watch for a <code>PermissionError</code> or an
+<code>EPERM</code> in the ECA log before attributing it elsewhere.</td>
+</tr>
+<tr>
+<td>3</td>
+<td>A malicious agent with <code>CAP_SYS_ADMIN</code> could still defeat
+host-side controls.</td>
+<td>Out of scope. Masks are a boundary for a non-malicious agent. A
+malicious-agent model needs <code>CAP_SYS_ADMIN</code> dropped plus
+host-enforced MAC policy, which is what <a
+href="socket-lockdown.md"><code>socket-lockdown.md</code></a>
+recommends.</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Socket masks are not a confidentiality boundary.</td>
+<td>They hide paths. They do not replace secret isolation, proxy
+destination policy, or host service ACLs.</td>
+</tr>
+<tr>
+<td>5</td>
+<td>The host gains and renames sockets over time.</td>
+<td>36 sockets exist today against the 15 in the original probe. A
+quarterly <code>find /run -xtype s</code> diff against the denylist
+keeps the list honest.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="order-of-work">Order of work</h2>
+<ol type="1">
+<li>Patch <code>jai/eca-netns.sh</code> with the three changes above,
+plus the <code>ECA_LOCKDOWN</code> switch.</li>
+<li>Run the ten probes in a live session, with a host shell available
+for probes 3 and 10.</li>
+<li>Run the four functional checks.</li>
+<li>Add the four <code>check.sh</code> assertions.</li>
+<li>Update <a href="setup.md"><code>setup.md</code></a>, which currently
+points at <a
+href="socket-lockdown.md"><code>socket-lockdown.md</code></a> for an
+unimplemented plan, and <code>socket-lockdown.md</code> itself, whose
+status line says the masks are not implemented.</li>
+<li>Update <a
+href="net-topology.html"><code>net-topology.html</code></a>: rows 8 and
+9 move out of <code>LEAK</code>, and the Proposed view becomes the
+Current view.</li>
+</ol>
+
+</body>
+</html>

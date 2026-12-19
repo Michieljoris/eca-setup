@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>jai REPL topology: Emacs, ECA jail, REPL jail</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #fafafa; color: #1a1a1a; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 17px; margin-top: 28px; }
+  svg { background: #fff; border: 1px solid #ddd; border-radius: 8px; }
+  table { border-collapse: collapse; margin: 12px 0; }
+  th, td { border: 1px solid #ccc; padding: 6px 10px; font-size: 14px; text-align: left; }
+  th { background: #f0f0f0; }
+  code { background: #eee; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .note { font-size: 14px; max-width: 1100px; }
+</style>
+</head>
+<body>
+
+<h1>jai REPL topology: Emacs + ECA server + dedicated REPL jail</h1>
+<p class="note">
+One Emacs instance on the host. Two <code>jai</code> instances (two network namespaces):
+the ECA jail (spawned by Emacs via <code>bin/eca-jailed</code>, stdio) and the REPL jail
+(own lifecycle, one Clojure dev JVM). The host publishes the REPL jail's listeners on
+stable loopback ports; pasta maps guest loopback to host loopback for the reverse direction.
+</p>
+
+<svg viewBox="0 0 1500 1130" width="100%" style="max-width:1500px">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/>
+    </marker>
+  </defs>
+
+  <!-- ===================== HOST ===================== -->
+  <rect x="30" y="30" width="1440" height="400" rx="12" fill="#eef4ff" stroke="#8ab" stroke-width="2"/>
+  <text x="50" y="58" font-size="17" font-weight="bold">HOST (Ubuntu 26.04)</text>
+
+  <!-- Emacs -->
+  <rect x="380" y="80" width="220" height="130" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="400" y="106" font-size="15" font-weight="bold">Emacs + CIDER</text>
+  <text x="400" y="128" font-size="13">spawns eca-jailed (stdio)</text>
+  <text x="400" y="148" font-size="13">cider-connect :7889</text>
+  <text x="400" y="168" font-size="13">launches flow-storm / Reveal GUIs</text>
+  <text x="400" y="188" font-size="13">hosts the debugger listeners</text>
+
+  <!-- Host services -->
+  <rect x="60" y="250" width="300" height="150" rx="8" fill="#fff" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="80" y="276" font-size="15" font-weight="bold">Host services (systemd)</text>
+  <text x="80" y="300" font-size="13">llmhub proxy :8377</text>
+  <text x="80" y="320" font-size="13">jai-net mitmproxy :3128</text>
+  <text x="80" y="340" font-size="13">MCP bridges: kagi :5555</text>
+  <text x="80" y="360" font-size="13">kiwix :5556, fetch :5558</text>
+  <text x="80" y="380" font-size="12" fill="#555">tokens stay host-side</text>
+
+  <!-- Port publisher -->
+  <rect x="620" y="250" width="300" height="150" rx="8" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="640" y="276" font-size="15" font-weight="bold">Port publisher (socat units)</text>
+  <text x="640" y="300" font-size="13">localhost:7888 &#8594; tap:7888 remontoire</text>
+  <text x="640" y="320" font-size="13">localhost:7889 &#8594; tap:7889 nREPL</text>
+  <text x="640" y="340" font-size="13">localhost:7890 &#8594; tap:7890 io-prepl</text>
+  <text x="640" y="368" font-size="12" fill="#555">keeps the localhost convention;</text>
+  <text x="640" y="386" font-size="12" fill="#555">alternative: dial the tap address directly</text>
+
+  <!-- FlowStorm UI -->
+  <rect x="960" y="80" width="250" height="120" rx="8" fill="#fff" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="980" y="106" font-size="15" font-weight="bold">flow-storm-dbg GUI (native)</text>
+  <text x="980" y="128" font-size="13">ws listener :7722 (:debugger-host)</text>
+  <text x="980" y="148" font-size="13">drives the guest nREPL :7889</text>
+  <text x="980" y="168" font-size="12" fill="#555">nothing graphical runs in a jail</text>
+
+  <!-- Reveal GUI -->
+  <rect x="1240" y="80" width="220" height="120" rx="8" fill="#fff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="1260" y="106" font-size="15" font-weight="bold">Reveal GUI (native)</text>
+  <text x="1260" y="128" font-size="13">plain TCP client</text>
+  <text x="1260" y="148" font-size="13">dials io-prepl :7890</text>
+  <text x="1260" y="168" font-size="12" fill="#555">no guest&#8594;host callback needed</text>
+
+  <!-- ===================== ECA JAIL ===================== -->
+  <rect x="30" y="490" width="620" height="520" rx="12" fill="#fff7ec" stroke="#c9a24a" stroke-width="2"/>
+  <text x="50" y="518" font-size="17" font-weight="bold">ECA JAIL &#8212; jai instance 1</text>
+  <text x="50" y="540" font-size="13" fill="#555">spawned by Emacs: <tspan font-family="monospace">eca-jailed server</tspan> &#8594; jai -j eca + pasta netns</text>
+  <text x="50" y="560" font-size="13" fill="#555">nft default-drop egress; allow: 3128, 5555&#8211;5558, 7888, 7889</text>
+
+  <!-- eca server -->
+  <rect x="70" y="600" width="260" height="110" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="90" y="626" font-size="15" font-weight="bold">eca server</text>
+  <text x="90" y="648" font-size="13">stdio JSON-RPC to Emacs</text>
+  <text x="90" y="668" font-size="13">processId nulled by wrapper</text>
+  <text x="90" y="688" font-size="13">liveness = stdin EOF</text>
+
+  <!-- MCP children -->
+  <rect x="70" y="750" width="260" height="90" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="90" y="776" font-size="15" font-weight="bold">MCP children (stdio)</text>
+  <text x="90" y="798" font-size="13">ast-bro, semble, context-mode</text>
+  <text x="90" y="818" font-size="12" fill="#555">spawned per server, jail-local</text>
+
+  <!-- brepl -->
+  <rect x="70" y="880" width="260" height="90" rx="8" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="90" y="906" font-size="15" font-weight="bold">brepl (agent eval tool)</text>
+  <text x="90" y="928" font-size="13">runs inside the ECA jail</text>
+  <text x="90" y="948" font-size="13">dials nREPL via host :7889</text>
+
+  <!-- ===================== REPL JAIL ===================== -->
+  <rect x="740" y="490" width="730" height="520" rx="12" fill="#f0fbf2" stroke="#4a9" stroke-width="2"/>
+  <text x="760" y="518" font-size="17" font-weight="bold">REPL JAIL &#8212; jai instance 2 (own lifecycle)</text>
+  <text x="760" y="540" font-size="13" fill="#555">launcher script: jai -j eca --conf=.../eca.conf -- clojure ... ; pasta netns</text>
+  <text x="760" y="560" font-size="13" fill="#555">nft egress allow + 7722 (flow-storm callback); deps pre-warmed in the image</text>
+
+  <!-- JVM -->
+  <rect x="790" y="600" width="400" height="290" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="810" y="626" font-size="15" font-weight="bold">Clojure dev JVM (one process)</text>
+  <text x="810" y="652" font-size="13">&#8226; nREPL :7889 &#8212; CIDER, flow-storm, brepl</text>
+  <text x="810" y="674" font-size="13">&#8226; remontoire MCP :7888/mcp &#8212; ECA agent</text>
+  <text x="810" y="696" font-size="13">&#8226; io-prepl (Reveal) :7890 &#8212; Reveal GUI</text>
+  <text x="810" y="718" font-size="13">&#8226; Portal (same boot block)</text>
+  <text x="810" y="740" font-size="13">&#8226; flow-storm instrumentation attached</text>
+  <text x="810" y="770" font-size="12" fill="#555">listeners bind namespace-wide;</text>
+  <text x="810" y="788" font-size="12" fill="#555">host reaches them via the pasta tap</text>
+
+  <text x="810" y="940" font-size="13" fill="#ea580c">guest runtime &#8594; flow-storm UI:</text>
+  <text x="810" y="960" font-size="13" fill="#ea580c">:debugger-host 127.0.0.1:7722 (pasta loopback map)</text>
+
+  <!-- ===================== ARROWS ===================== -->
+
+  <!-- A1: Emacs <-> eca server, stdio -->
+  <path d="M 560 210 L 560 235 L 500 235 L 500 585 L 200 585 L 200 600"
+        fill="none" stroke="#666" stroke-width="2" stroke-dasharray="6 4"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="510" y="470" font-size="13" fill="#444">stdio JSON-RPC (spawn)</text>
+
+  <!-- A2: eca jail <-> host MCP bridges -->
+  <path d="M 130 600 L 130 400" fill="none" stroke="#16a34a" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="60" y="450" font-size="12" fill="#16a34a">MCP :5555&#8211;5558</text>
+  <text x="60" y="468" font-size="12" fill="#16a34a">(pasta loopback map)</text>
+
+  <!-- A3: eca jail <-> llmhub via jai-net -->
+  <path d="M 250 600 L 250 400" fill="none" stroke="#16a34a" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="258" y="450" font-size="12" fill="#16a34a">LLM via jai-net :3128</text>
+  <text x="258" y="468" font-size="12" fill="#16a34a">&#8594; llmhub :8377</text>
+
+  <!-- A4: eca server -> remontoire via publisher -->
+  <path d="M 330 660 L 430 660 L 430 325 L 620 325"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="345" y="648" font-size="12" fill="#2563eb">remontoire :7888</text>
+
+  <!-- A5: brepl -> publisher :7889 -->
+  <path d="M 330 925 L 400 925 L 400 355 L 620 355"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="345" y="915" font-size="12" fill="#2563eb">nREPL :7889</text>
+
+  <!-- A6: Emacs CIDER -> publisher :7889 -->
+  <path d="M 590 170 L 660 170 L 660 250"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="668" y="215" font-size="12" fill="#2563eb">cider :7889</text>
+
+  <!-- A7: flow-storm UI -> publisher :7889 -->
+  <path d="M 1000 200 L 1000 228 L 870 228 L 870 250"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="1008" y="222" font-size="12" fill="#2563eb">UI &#8594; nREPL :7889</text>
+
+  <!-- A8: Reveal GUI -> publisher :7890 -->
+  <path d="M 1300 200 L 1300 243 L 900 243 L 900 250"
+        fill="none" stroke="#7c3aed" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="1308" y="238" font-size="12" fill="#7c3aed">io-prepl :7890</text>
+
+  <!-- A9: publisher <-> JVM listeners via tap -->
+  <path d="M 770 400 L 770 600" fill="none" stroke="#2563eb" stroke-width="2.5"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="640" y="450" font-size="12" fill="#2563eb">host &#8594; tap gateway address</text>
+  <text x="640" y="468" font-size="12" fill="#2563eb">(7888 / 7889 / 7890)</text>
+
+  <!-- A10: JVM guest -> flow-storm UI websocket -->
+  <path d="M 1050 600 L 1050 200" fill="none" stroke="#ea580c" stroke-width="2"
+        marker-end="url(#arr)"/>
+  <text x="1058" y="440" font-size="12" fill="#ea580c">ws :7722 callback</text>
+  <text x="1058" y="458" font-size="12" fill="#ea580c">(guest&#8594;host, nft allows 7722)</text>
+
+  <!-- ===================== LEGEND ===================== -->
+  <rect x="30" y="1030" width="1440" height="80" rx="10" fill="#fff" stroke="#ddd"/>
+  <text x="50" y="1058" font-size="14" font-weight="bold">Legend</text>
+
+  <line x1="140" y1="1054" x2="200" y2="1054" stroke="#666" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+  <text x="210" y="1058" font-size="13">stdio pipe (Emacs &#8596; eca server)</text>
+
+  <line x1="480" y1="1054" x2="540" y2="1054" stroke="#2563eb" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="550" y="1058" font-size="13">TCP via publisher / tap (request-response)</text>
+
+  <line x1="880" y1="1054" x2="940" y2="1054" stroke="#16a34a" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="950" y="1058" font-size="13">jail &#8594; host services (pasta loopback map, allowlisted)</text>
+
+  <line x1="50" y1="1086" x2="110" y2="1086" stroke="#ea580c" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="120" y="1090" font-size="13">guest &#8594; host callback (flow-storm websocket)</text>
+
+  <line x1="480" y1="1086" x2="540" y2="1086" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="550" y="1090" font-size="13">Reveal (host GUI &#8594; guest io-prepl)</text>
+</svg>
+
+<h2>What runs where</h2>
+<table>
+  <tr><th>#</th><th>component</th><th>location</th><th>role</th></tr>
+  <tr><td>1</td><td>Emacs + CIDER</td><td>host</td><td>spawns the ECA jail over stdio; cider client of nREPL; hosts the debugger GUIs</td></tr>
+  <tr><td>2</td><td><code>eca-jailed</code></td><td>host wrapper</td><td>strips <code>processId</code>, enters <code>jai -j eca</code>; sits in the stdio pipe</td></tr>
+  <tr><td>3</td><td>eca server + MCP children + brepl</td><td>ECA jail (namespace 1)</td><td>the agent; reaches host services and the REPL only through allowlisted loopback</td></tr>
+  <tr><td>4</td><td>Clojure dev JVM (nREPL, remontoire, io-prepl, Portal)</td><td>REPL jail (namespace 2)</td><td>one process, four listeners; own jai instance and lifecycle</td></tr>
+  <tr><td>5</td><td>Port publisher (socat units)</td><td>host</td><td>localhost:7888/7889/7890 &#8594; REPL namespace tap address</td></tr>
+  <tr><td>6</td><td>flow-storm GUI, Reveal GUI</td><td>host (native)</td><td>connect to the guest through the publisher; flow-storm also listens on ws :7722</td></tr>
+  <tr><td>7</td><td>llmhub, jai-net, MCP bridges</td><td>host (systemd)</td><td>LLM and MCP endpoints for the ECA jail, unchanged from the desktop setup</td></tr>
+</table>
+
+<h2>Connections, in order of origin</h2>
+<table>
+  <tr><th>#</th><th>from</th><th>to</th><th>how</th></tr>
+  <tr><td>1</td><td>Emacs</td><td>eca server</td><td>stdio JSON-RPC; processId nulled, session ends on stdin EOF</td></tr>
+  <tr><td>2</td><td>eca server</td><td>MCP bridges :5555&#8211;5558, llmhub via jai-net :3128</td><td>pasta maps jail loopback to host loopback; nft allow chain admits these ports</td></tr>
+  <tr><td>3</td><td>eca server (remontoire MCP client)</td><td>remontoire :7888 in the REPL jail</td><td>jail loopback &#8594; host publisher :7888 &#8594; tap &#8594; JVM; config unchanged (<code>localhost:7888/mcp</code>)</td></tr>
+  <tr><td>4</td><td>brepl (in the ECA jail)</td><td>nREPL :7889 in the REPL jail</td><td>same relay path as row 3 via :7889</td></tr>
+  <tr><td>5</td><td>CIDER (host)</td><td>nREPL :7889</td><td>host loopback &#8594; publisher &#8594; tap &#8594; JVM</td></tr>
+  <tr><td>6</td><td>flow-storm UI (host)</td><td>nREPL :7889</td><td>row 5; the UI drives evaluation through the same port CIDER uses</td></tr>
+  <tr><td>7</td><td>guest runtime (REPL jail)</td><td>flow-storm UI ws :7722</td><td><code>:debugger-host 127.0.0.1</code>; pasta loopback map + nft allow 7722; replaces msb's <code>host.microsandbox.internal</code></td></tr>
+  <tr><td>8</td><td>Reveal GUI (host)</td><td>io-prepl :7890</td><td>host loopback &#8594; publisher &#8594; tap; single direction, no callback, no firewall rule</td></tr>
+</table>
+
+<p class="note">
+Ports come from the <code>.eca-ports.edn</code> convention (nrepl 7889, flow-storm 7722, reveal 7890, remontoire 7888),
+so several REPL jails can run alongside with distinct port sets. The publisher is a convention-preserving relay:
+dialing each namespace's pasta tap address directly works too, but the tap address is per-instance, so the
+localhost relay keeps GUI launch lines and elisp config stable across REPL restarts.
+</p>
+
+</body>
+</html>

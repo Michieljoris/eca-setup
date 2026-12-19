@@ -332,6 +332,37 @@ EOF
 	echo "  ok"
 fi
 
+echo "==> jail lockdown"
+# jai/eca-netns.sh masks the host service sockets inside a private mount
+# namespace and then drops CAP_NET_ADMIN and CAP_SYS_ADMIN. These four
+# assertions are static because the failure they catch is a payload that never
+# reaches the namespace: jai sources a staged copy from /tmp, so a helper that
+# is defined but not shipped by declare -f simply does not exist at runtime and
+# ECA starts unmasked with no error.
+if ! grep -Fq -- '--drop=cap_net_admin,cap_sys_admin' "$REPO/jai/eca-netns.sh"; then
+	echo "check: jai/eca-netns.sh does not drop cap_net_admin and cap_sys_admin" >&2
+	exit 1
+fi
+if ! grep -Fq -- '--no-new-privs' "$REPO/jai/eca-netns.sh"; then
+	echo "check: jai/eca-netns.sh does not set no_new_privs" >&2
+	exit 1
+fi
+# The bind source has to be present for every mask to work, and masking it
+# would remove the one path the masks depend on.
+if ! grep -Fq '/run/systemd/inaccessible/sock' "$REPO/jai/eca-netns.sh"; then
+	echo "check: jai/eca-netns.sh does not bind /run/systemd/inaccessible/sock" >&2
+	exit 1
+fi
+if grep -Fq 'mount --bind /run/systemd/inaccessible/sock /run/systemd/inaccessible/sock' "$REPO/jai/eca-netns.sh"; then
+	echo "check: jai/eca-netns.sh masks the bind source /run/systemd/inaccessible/sock" >&2
+	exit 1
+fi
+if ! grep -Fq 'declare -f eca_netns_mask_and_exec' "$REPO/jai/eca-netns.sh"; then
+	echo "check: jai/eca-netns.sh does not ship eca_netns_mask_and_exec into the namespace" >&2
+	exit 1
+fi
+echo "  ok"
+
 echo "==> no secrets/env files reachable in the repo"
 # Prune .git rather than filtering with -not -path: pruning skips the object
 # database entirely, so a dangling overlayfs entry there cannot leak a

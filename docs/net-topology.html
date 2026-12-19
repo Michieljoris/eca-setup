@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>ECA network topology: current vs proposed</title>
+<title>ECA network topology: lockdown applied</title>
 <style>
 :root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;
 --ok:#3fb950;--bad:#f85149;--warn:#d29922;--info:#58a6ff;--mute:#6e7681}
@@ -36,19 +36,20 @@ section{padding:0 24px 8px}
 <h1>ECA network topology: traffic classes, proxying, and firewalling</h1>
 <p class="sub">Left to right: the jailed ECA tree, the netns firewall, the proxy listeners, host services, and the
 external internet. Every arrow is a measured flow. Red arrows are leaks or blocked paths that were verified from
-inside the jail. The Current view is the wiring as it is now: the allowlist on 3128, the second proxy on 3129, and
-the MCP ports without distill. The Proposed view carries only what is still open, the Unix socket mask and the
-capability drop. Measured facts keep their original wording, and the ones taken before the allowlist say so.</p>
+inside the jail. The Current view is the wiring as it stands now: the allowlist on 3128, the second proxy on 3129,
+the MCP ports without distill, and the lockdown that landed on 2026-12-20, the Unix socket mask plus the capability
+drop. The Before view carries the two leaks that view was drawn from. Measured facts keep their original wording,
+and the ones taken before the allowlist or before the lockdown say so.</p>
 </header>
 
 <div class="controls">
 <button id="b-cur" class="on">Current wiring</button>
-<button id="b-prop">Proposed lockdown</button>
+<button id="b-prop">Before lockdown</button>
 <div class="legend">
 <span><i style="border-color:#3fb950"></i>allowed</span>
 <span><i style="border-color:#f85149"></i>blocked or leak</span>
 <span><i style="border-color:#d29922"></i>shared or conditional</span>
-<span><i style="border-color:#6e7681"></i>masked by proposal</span>
+<span><i style="border-color:#6e7681"></i>masked in the guest</span>
 </div>
 </div>
 
@@ -60,7 +61,7 @@ aria-label="ECA network data flow diagram"></svg></div>
 <p class="note">Counts come from <code>~/jai-net/audit.jsonl</code>, 25,467 records, 2026-12-04 to 2026-12-16,
 49 distinct hosts. Status column is what the agent gets today.</p>
 <table id="classes">
-<thead><tr><th>#</th><th>Class</th><th>Path today</th><th>Enforcement today</th><th>Status</th><th>Under proposal</th></tr></thead>
+<thead><tr><th>#</th><th>Class</th><th>Path today</th><th>Enforcement today</th><th>Status</th><th>Next step</th></tr></thead>
 <tbody></tbody>
 </table>
 </section>
@@ -71,7 +72,9 @@ aria-label="ECA network data flow diagram"></svg></div>
 <thead><tr><th>#</th><th>Fact</th><th>Measurement</th></tr></thead>
 <tbody></tbody>
 </table>
-<p class="note">Research artifact. No service, proxy, or jail file was changed to produce this page.</p>
+<p class="note">Research artifact. Measurements were taken before the lockdown landed on 2026-12-20; rows 5 to 7
+carry the post-lockdown value alongside the original one. The remedy, the rehearsal, and the rollback path are in
+<code>net-topology-remedies.md</code>.</p>
 </section>
 
 <script>
@@ -86,15 +89,15 @@ const ZONES = [
 const NODES = [
  {x:36,  y:124,w:240,h:58,t:"ECA server (jailed)",s:["model API client, tool runner"]},
  {x:36,  y:194,w:240,h:58,t:"Tool subprocesses",s:["shell, hooks, stdio MCP","inherit the same netns"]},
- {x:36,  y:264,w:240,h:58,t:"Full capabilities",s:["CapEff 41 caps, NNP=0","Seccomp=0"]},
- {x:36,  y:334,w:240,h:58,t:"AF_UNIX clients",s:["9 of 15 sockets connect"]},
+ {x:36,  y:264,w:240,h:58,t:"Capabilities dropped",s:["CapEff 39 caps, NNP=1","capsh drop, Seccomp still 0"]},
+ {x:36,  y:334,w:240,h:58,t:"AF_UNIX clients",s:["31 sockets masked, EACCES"]},
  {x:36,  y:404,w:240,h:48,t:"DNS resolution",s:["UDP off, getent fails"]},
  {x:36,  y:464,w:240,h:60,t:"Boundary note",s:["namespaces set before exec,","so every child inherits them"]},
 
  {x:350, y:124,w:160,h:86,t:"nft inet eca_egress",s:["output policy drop","allow lo:3128","allow lo:5555-5556,5558"]},
  {x:350, y:222,w:160,h:56,t:"default drop",s:["counter + log 10/s","3389 timeout verified"]},
- {x:350, y:290,w:160,h:70,t:"Ruleset writable today",s:["CAP_NET_ADMIN held","create + delete verified","proposal: drop caps"]},
- {x:350, y:372,w:160,h:70,t:"Unix socket path",s:["cur: direct to /run","proposal: bind over","inaccessible/sock"]},
+ {x:350, y:290,w:160,h:70,t:"Ruleset protected",s:["CAP_NET_ADMIN dropped","nft write returns EPERM","no_new_privs=1"]},
+ {x:350, y:372,w:160,h:70,t:"Unix socket path",s:["bind over","inaccessible/sock","private mount ns"]},
 
  {x:582, y:124,w:160,h:76,t:"mitmproxy :3128",s:["jail listener","allow.py allowlist","deny returns 403"]},
  {x:582, y:212,w:160,h:76,t:"mitmproxy :3129",s:["bridge listener","no allowlist","log: audit-mcp.jsonl"]},
@@ -110,21 +113,24 @@ const NODES = [
 ];
 
 const C = {ok:"#3fb950", bad:"#f85149", warn:"#d29922", mute:"#6e7681"};
-/* m: both | cur | prop.  pts: polyline anchor list. */
+/* m: both | cur | before.  pts: polyline anchor list.
+   cur edges are the wiring as it stands after the 2026-12-20 lockdown;
+   before edges are the two leaks that view was drawn from. */
 const EDGES = [
  {m:"both", c:C.ok,   pts:[[156,124],[156,26],[912,26],[912,124]],
   lab:"TCP lo:5555,5556,5558 (nft allow): kagi, kiwix, fetch", lx:534, ly:18},
  {m:"both", c:C.ok,   pts:[[276,153],[350,153]], lab:"lo:3128", lx:313, ly:145},
    {m:"both", c:C.ok,   pts:[[276,223],[330,223],[330,185],[350,185]], lab:"5555,5556,5558", lx:344, ly:217, an:"start"},
  {m:"both", c:C.ok,   pts:[[510,153],[582,153]], lab:"allow", lx:546, ly:145},
- {m:"cur",  c:C.bad,  dash:"5 4", pts:[[276,293],[350,293]], lab:"rewrite ruleset", lx:313, ly:285},
- {m:"cur",  c:C.bad,  pts:[[276,363],[350,363]], lab:"connect", lx:313, ly:355},
- {m:"prop", c:C.mute, dash:"5 4", pts:[[276,363],[350,363]], lab:"masked", lx:313, ly:355},
+ {m:"before", c:C.bad,  dash:"5 4", pts:[[276,293],[350,293]], lab:"rewrite ruleset", lx:313, ly:285},
+ {m:"cur",  c:C.mute, dash:"5 4", pts:[[276,293],[350,293]], lab:"blocked: EPERM", lx:313, ly:285},
+ {m:"before", c:C.bad,  pts:[[276,363],[350,363]], lab:"connect", lx:313, ly:355},
+ {m:"cur",  c:C.mute, dash:"5 4", pts:[[276,363],[350,363]], lab:"masked", lx:313, ly:355},
  {m:"both", c:C.ok,   pts:[[814,150],[770,150],[770,250],[742,250]], lab:"bridges -> :3129", lx:756, ly:236},
  {m:"both", c:C.ok,   pts:[[742,190],[782,190],[782,265],[814,265]]},
  {m:"both", c:C.mute, dash:"5 4", pts:[[742,196],[794,196],[794,358],[814,358]], lab:"loopback deputy: denied by allow.py", lx:790, ly:312, an:"start"},
- {m:"cur",  c:C.bad,  pts:[[430,442],[430,580],[912,580],[912,484]], lab:"AF_UNIX to /run sockets", lx:671, ly:572},
- {m:"prop", c:C.mute, dash:"5 4", pts:[[430,442],[430,580],[912,580],[912,484]], lab:"masked, EACCES", lx:671, ly:572},
+ {m:"before", c:C.bad,  pts:[[430,442],[430,580],[912,580],[912,484]], lab:"AF_UNIX to /run sockets", lx:671, ly:572},
+ {m:"cur",  c:C.mute, dash:"5 4", pts:[[430,442],[430,580],[912,580],[912,484]], lab:"masked, EACCES", lx:671, ly:572},
  {m:"both", c:C.ok,   pts:[[674,124],[674,58],[1166,58],[1166,124]],
   lab:"allow.py: host allowlist, deny returns 403 (was open: verified 200 to 127.0.0.1:631)", lx:880, ly:50},
  {m:"both", c:C.ok,   pts:[[1010,160],[1074,160]], lab:"web", lx:1042, ly:152},
@@ -151,9 +157,13 @@ const CLASSES = [
  ["7","Arbitrary host:port tunnel","proxy -> any host and port","allow.py",
   "denied: CONNECT refused, plain HTTP gets a 403, both logged","nothing outstanding"],
  ["8","Unix sockets","jail -> /run dbus, snapd, polkit, mullvad, cups, rpcbind, uuidd, golim",
-  "none","LEAK, 9 of 15 connectable","masked with inaccessible/sock, EACCES"],
- ["9","Firewall rewrite","jail -> nft, CAP_NET_ADMIN held","none",
-  "LEAK, table create and delete verified","caps dropped plus no_new_privs"],
+  "bind over /run/systemd/inaccessible/sock in a private mount ns",
+  "blocked: 31 sockets masked, connect returns EACCES (was a leak: 9 of 15 connectable)",
+  "nothing outstanding"],
+ ["9","Firewall rewrite","jail -> nft, CAP_NET_ADMIN and CAP_SYS_ADMIN dropped",
+  "capsh drop plus no_new_privs before exec",
+  "blocked: nft write returns EPERM, CapEff 39 caps (was a leak: create and delete verified)",
+  "nothing outstanding"],
  ["10","Other loopback ports","jail -> 127.0.0.1:3389","nft output policy drop","blocked, timeout after 5006 ms","unchanged"],
  ["11","Direct external IP","jail -> 1.1.1.1:443","no interface, no route","blocked, rc 1","unchanged"],
  ["12","DNS","jail -> UDP 53","pasta --no-udp","blocked, getent rc 2","unchanged"],
@@ -166,9 +176,9 @@ const FACTS = [
  ["2","Allowlisted ports","connect to 127.0.0.1:3128 took 6 ms, 127.0.0.1:5555 took 5 ms"],
  ["3","Open tunnel, measured before allow.py","CONNECT to example.com:443, 127.0.0.1:631 and 127.0.0.1:8888 all returned HTTP/1.1 200; the allowlist now refuses them"],
  ["4","Metadata address","CONNECT to 169.254.169.254:80 returned 502, no route on the host"],
- ["5","Unix sockets","9 of 15 probed sockets accepted an AF_UNIX connect"],
- ["6","Capabilities","CapEff 000001ffffffffff, NoNewPrivs 0, Seccomp 0"],
- ["7","Netfilter write","created and deleted table inet scratch_probe from inside the jail"],
+ ["5","Unix sockets","9 of 15 probed sockets accepted an AF_UNIX connect; after the lockdown 31 sockets are masked and return EACCES"],
+ ["6","Capabilities","CapEff 000001ffffffffff, NoNewPrivs 0, Seccomp 0; after the lockdown CapEff 000001ffffdfefff, NoNewPrivs 1"],
+ ["7","Netfilter write","created and deleted table inet scratch_probe from inside the jail; after the lockdown nft add returns EPERM"],
  ["8","Nested namespace","unshare --net yields loopback only and it stays DOWN; inner pasta fails on uid_map"],
  ["9","nft matching","meta skuid supported; socket cgrouplevel and meta skbpath unsupported in nft 1.1.6"],
  ["10","Traffic volume","25467 audit records, 49 distinct hosts, 2026-12-04 to 2026-12-16"]
@@ -266,11 +276,11 @@ const bCur = document.getElementById("b-cur"), bProp = document.getElementById("
 function set(mode) {
   render(mode);
   bCur.classList.toggle("on", mode === "cur");
-  bProp.classList.toggle("on", mode === "prop");
+  bProp.classList.toggle("on", mode === "before");
 }
 bCur.onclick = () => set("cur");
-bProp.onclick = () => set("prop");
-if (location.hash === "#prop") set("prop");
+bProp.onclick = () => set("before");
+if (location.hash === "#before") set("before");
 </script>
 </body>
 </html>

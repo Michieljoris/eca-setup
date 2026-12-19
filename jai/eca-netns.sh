@@ -74,7 +74,89 @@ eca_netns_guest_main() {
 	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
 		counter drop
 
+	# Hand over to the lockdown step when it was shipped. eca_netns leaves both
+	# helpers out when ECA_LOCKDOWN is 0, and this branch then falls through to
+	# the plain exec below, which is the pre-lockdown behaviour.
+	if declare -F eca_netns_lockdown >/dev/null 2>&1; then
+		eca_netns_lockdown "$program" "${eca_args[@]}"
+	fi
+
 	exec "$program" "${eca_args[@]}"
+}
+
+# Guest-side lockdown, run inside the namespace after the nft rules are in.
+#
+# A private mount namespace comes first because the masks need CAP_SYS_ADMIN,
+# and the capability drop that follows removes it. The namespace is private to
+# the guest, so pasta, jai, and every host-side unit keep the real sockets.
+#
+# Arguments travel as separate argv entries through bash -c, so a path or an
+# argument containing spaces survives intact. bash -c takes one name for $0
+# and everything after it becomes $1.., which is exactly the layout
+# eca_netns_mask_and_exec expects: $1 is the program, $2.. its arguments.
+eca_netns_lockdown() {
+	local payload
+	payload="$(declare -f eca_netns_mask_and_exec)
+eca_netns_mask_and_exec \"\$@\""
+
+	exec /usr/bin/unshare --mount --propagation private \
+		/bin/bash -c "$payload" eca-netns-mask "$@"
+}
+
+# Mask the host service sockets, then drop the two capabilities that would undo
+# the work above, then exec ECA with unchanged arguments.
+eca_netns_mask_and_exec() {
+	set -eu
+
+	local program="${1:?eca-netns: missing program; expected eca plus its arguments}"
+	local -a eca_args=("${@:2}")
+	local path
+
+	# nft cannot mediate AF_UNIX, so the host service sockets are masked with
+	# the socket systemd ships for exactly this purpose. A bind mount over the
+	# target changes its mode from 0666 to 0000 and every connect returns
+	# EACCES. The bind source is never in this list.
+	for path in \
+		/run/avahi-daemon/socket \
+		/run/cups/cups.sock \
+		/run/dbus/system_bus_socket \
+		/run/golim/authd.sock \
+		/run/mullvad-vpn \
+		/run/polkit/agent-helper.socket \
+		/run/rpcbind.sock \
+		/run/snapd-snap.socket \
+		/run/snapd.socket \
+		/run/ssh-unix-local/socket \
+		/run/uuidd/request \
+		/run/systemd/io.systemd.* \
+		/run/systemd/journal/* \
+		/run/systemd/notify \
+		/run/systemd/oom/* \
+		/run/systemd/resolve/* \
+		/run/systemd/userdb/*
+	do
+		# Skip anything that is not a live socket, so a path a host package
+		# removed or renamed does not stop ECA from starting. An unmatched
+		# glob expands to itself and is skipped by the same test.
+		[ -S "$path" ] || continue
+		# A mask that fails on a path that does exist is a policy failure,
+		# not a cosmetic one. Never start half-masked.
+		mount --bind /run/systemd/inaccessible/sock "$path" || {
+			printf 'eca-netns: could not mask %s\n' "$path" >&2
+			exit 1
+		}
+	done
+
+	# CAP_SYS_ADMIN would unmount the masks and mount over them again.
+	# CAP_NET_ADMIN would flush the eca_egress chain, and pasta mirrors every
+	# host loopback listener onto guest loopback, so that would open ports the
+	# allowlist on 3128 pins. Both go before ECA starts, and no_new_privs stops
+	# a later execve from recovering either through a setuid path.
+	exec /usr/sbin/capsh \
+		--drop=cap_net_admin,cap_sys_admin \
+		--no-new-privs --noamb \
+		--shell=/usr/bin/env -- \
+		"$program" "${eca_args[@]}"
 }
 
 # Host side. eca.conf's command hook calls it as: eca_netns "$0" "$@".
@@ -90,8 +172,26 @@ eca_netns() {
 	# call that installs the rules and exec's the ECA command. Both halves are
 	# built as variables, so neither has to survive quoting by hand. The trailing
 	# "eca-netns" is bash's $0 for -c; it is a name, not part of the command.
+	#
+	# Every helper has to be shipped by name. jai stages this file under a random
+	# name in /tmp and sources it from there, so a function that is defined but
+	# not declared here simply does not exist inside the namespace.
+	#
+	# ECA_LOCKDOWN is the kill switch. It reads the environment of the jai
+	# process, so it can be set at the desktop launch. With it at 0 the lockdown
+	# helpers are not shipped, eca_netns_guest_main falls through to its plain
+	# exec, and the session runs as it did before the masks and the drop.
+	local lockdown="${ECA_LOCKDOWN:-1}"
 	local guest_source guest_payload
 	guest_source="$(declare -f eca_netns_guest_main)"
+	if [[ "$lockdown" != 0 ]]; then
+		# The leading newline is load-bearing: $(declare -f) strips the trailing
+		# one, so without it the closing brace of the previous function lands on
+		# the same line as the next definition and the payload fails to parse.
+		guest_source+="
+$(declare -f eca_netns_lockdown)
+$(declare -f eca_netns_mask_and_exec)"
+	fi
 	guest_payload="$guest_source"'
 eca_netns_guest_main "$@"'
 

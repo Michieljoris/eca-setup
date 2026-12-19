@@ -1,6 +1,15 @@
 # Sockets Worth Locking Down
 
-Status: design note. The socket masks described here are not implemented.
+Status: implemented in `jai/eca-netns.sh`. The masks and the capability drop
+described below run inside the guest namespace on every ECA start. Measurements,
+rehearsal results, and the rollback path are in
+[`net-topology-remedies.md`](net-topology-remedies.md).
+
+Two knobs matter when reading the rest of this file. `ECA_LOCKDOWN=0` in the
+environment of the `jai` process skips both helpers and restores the previous
+behaviour. The threat-model rows below describe what the two-capability drop
+does and does not buy; it is not a boundary against a deliberately malicious
+agent.
 
 ## Scope
 
@@ -30,6 +39,11 @@ own authorization policy.
 
 ## Why Not Lock Them Down Yet
 
+Historical. This section records the reasons the masks were deferred; the
+decision has since been reversed and the masks are in place. Item 4 and item 5
+remain live costs and are tracked in
+[`net-topology-remedies.md`](net-topology-remedies.md).
+
 1. The current threat model is a non-malicious agent, so accidental access is a
    lower probability event than deliberate exploitation.
 2. Host services still apply their own authorization checks. A world-writable
@@ -51,7 +65,7 @@ own authorization policy.
 | --- | --- | --- |
 | Non-malicious agent | Optional defense in depth | The main benefit is preventing accidental discovery and host-side effects. |
 | Curious or partially trusted agent | Mask high-risk sockets | There is no legitimate ECA dependency on host package, VPN, SSH, or system-control sockets. |
-| Deliberately malicious agent | Mount masks alone are insufficient | Namespace root may be able to unmount the masks if `CAP_SYS_ADMIN` remains available. Drop capabilities and consider host-enforced MAC policy as well. |
+| Deliberately malicious agent | Mount masks alone are insufficient | Namespace root may be able to unmount the masks if `CAP_SYS_ADMIN` remains available. Drop capabilities and consider host-enforced MAC policy as well. `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` are now dropped with `no_new_privs`, which closes the unmount path but not MAC-level containment. |
 
 MAC means a mandatory access control mechanism such as AppArmor or SELinux.
 
@@ -107,6 +121,10 @@ MAC means a mandatory access control mechanism such as AppArmor or SELinux.
 
 ## Implementation Plan
 
+Implemented. Steps 1 to 10 all landed in `jai/eca-netns.sh` and
+`scripts/check.sh`; the deviations are item 9 below and the rehearsal results in
+[`net-topology-remedies.md`](net-topology-remedies.md).
+
 1. Keep the existing `jai` to `pasta` to `nft` startup sequence in
    `jai/eca-netns.sh`.
 2. After firewall setup succeeds, create a private mount namespace with
@@ -125,6 +143,11 @@ MAC means a mandatory access control mechanism such as AppArmor or SELinux.
 9. For a malicious-agent threat model, drop `CAP_SYS_ADMIN` from the effective,
    permitted, and bounding capability sets before executing ECA. Setting
    `no_new_privs` provides an additional barrier against privilege recovery.
+   Deviation: the implemented drop takes `CAP_SYS_ADMIN` and `CAP_NET_ADMIN`
+   together, because `CAP_NET_ADMIN` is what lets the guest flush the
+   `eca_egress` chain and open every mirrored host loopback port. The mechanism
+   is `capsh --drop=... --no-new-privs --noamb --shell=/usr/bin/env`, which
+   covers the effective, permitted, and bounding sets in one step.
 10. Add static checks to `scripts/check.sh` and document any required socket
     exceptions in `README.md` and `docs/setup.md`.
 
@@ -134,6 +157,10 @@ A temporary private-mount test replaced `/run/dbus/system_bus_socket` with the
 inaccessible socket. The masked path changed from mode `0666` to `0000`, and a
 connection failed with `EACCES`. The surrounding namespace retained mode
 `0666`, confirming that the host mount namespace was unchanged.
+
+The rehearsal below ran the patched guest payload end to end in a fresh network
+namespace with a dummy program. Items 3, 4, 6, and 7 are reproduced there. Items
+1, 2, and 5 need a live ECA session and a host shell, so they are still open.
 
 A complete implementation should additionally verify:
 
