@@ -111,10 +111,10 @@
                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* Row between the Disks box and the provider row: one row with the CPU
-     load box on the left (top 10 CPU consumers, Services box underneath it)
-     and a stacked column on the right: System RAM slider over the top 10
-     memory consumers, GPU VRAM slider over the top 3 VRAM consumers. The
-     provider boxes flow left to right on the row below. */
+     load box on the left, then the GPU load and power box under it, then the
+     Services box, and a stacked column on the right: System RAM slider over
+     the top 10 memory consumers, GPU VRAM slider over the top 3 VRAM
+     consumers. The provider boxes flow left to right on the row below. */
   .procrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
              margin-top: 16px; align-items: start; }
   @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
@@ -127,8 +127,9 @@
   .pbox th.pname, .pbox td.pname { text-align: left; }
   .pbox td.pname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Left column of the process row: the CPU box with the Services box
-     underneath it; the provider boxes flow on their own row below. */
+  /* Left column of the process row: the CPU box, the GPU load and power box
+     under it, then the Services box; the provider boxes flow on their own row
+     below. */
   .pleft { display: flex; flex-direction: column; gap: 16px; }
   .pleft .svcp { margin-top: 0; }
   /* Services panel turns red while any unit is down (see renderServices). */
@@ -247,6 +248,30 @@
         </tr></thead>
         <tbody id="procs-cpu"></tbody>
       </table>
+    </div>
+
+    <!-- GPU load and power sliders, under the CPU box and above Services.
+         Both bars read percent of capacity, the same language as the CPU,
+         RAM, and VRAM sliders, so one tier threshold set colors all of them.
+         The box hides itself until the card reports, so a host without a
+         GPU shows no empty panel. -->
+    <div class="pbox" id="gpu-box" hidden>
+      <div class="meter">
+        <div class="mrow">
+          <span class="name gpu">GPU load</span>
+          <span class="vals"><span id="gpu-val">--</span>
+            <span class="pct" id="gpu-temp"></span></span>
+        </div>
+        <div class="bar"><div id="gpu-bar" style="width:0%"></div></div>
+      </div>
+      <div class="meter" id="gpu-power-meter">
+        <div class="mrow">
+          <span class="name gpu">GPU power</span>
+          <span class="vals"><span id="gpu-power-val">--</span>
+            <span class="pct" id="gpu-power-pct"></span></span>
+        </div>
+        <div class="bar"><div id="gpu-power-bar" style="width:0%"></div></div>
+      </div>
     </div>
 
     <div class="svcp">
@@ -958,6 +983,37 @@ async function tick() {
     document.getElementById("cpu-threads").textContent =
       s.cpu_threads ? s.cpu_threads+" threads" : "";
     setBar("cpu-bar", cpuAvg);
+  }
+
+  // GPU load and power sliders (left column, in the box under the CPU one).
+  // Load is the card's busy percent; power is watts against the hwmon cap, so
+  // both bars read percent of capacity and take the same tier colors as the
+  // CPU, RAM, and VRAM sliders. The dim slot on the load row carries the
+  // hottest sensor, the way the CPU row carries the thread count. The box
+  // stays hidden until the card reports, so a host with no GPU shows no empty
+  // panel.
+  const gpuBox = document.getElementById("gpu-box");
+  if (s.gpu_pct != null || s.power_w != null) {
+    if (gpuBox) gpuBox.hidden = false;
+    if (s.gpu_pct != null) {
+      document.getElementById("gpu-val").textContent = s.gpu_pct + " %";
+      document.getElementById("gpu-temp").textContent =
+        s.temp_c != null ? s.temp_c.toFixed(0) + " \u00b0C" : "";
+      setBar("gpu-bar", s.gpu_pct);
+    }
+    if (s.power_w != null) {
+      const cap = s.power_cap_w;
+      const meter = document.getElementById("gpu-power-meter");
+      // Without a cap there is no percent to draw, and an empty bar next to a
+      // watt value reads as zero power. Drop the meter instead.
+      if (meter) meter.hidden = cap == null;
+      document.getElementById("gpu-power-val").textContent =
+        s.power_w.toFixed(0) + " W" + (cap ? "  of " + cap.toFixed(0) + " W" : "");
+      const p = cap ? 100 * s.power_w / cap : null;
+      document.getElementById("gpu-power-pct").textContent =
+        p != null ? p.toFixed(0) + "%" : "";
+      setBar("gpu-power-bar", p != null ? p : 0);
+    }
   }
 
   // top 10 process tables under the two sliders, plus the top 3 VRAM
