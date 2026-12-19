@@ -261,6 +261,9 @@
     }
   },
   "defaultModel": "llmhub/01/paiton/qwen4",
+  "completion": {
+    "model": "llmhub/01/paiton/qwen4"
+  },
   "defaultAgent": "my-code",
   "mcpServers": {
     "kiwix": {
@@ -301,7 +304,6 @@
     }
   },
   "disabledTools": [
-    "kagi__extract",
     "eca__git",
     "eca__ask_user"
   ],
@@ -348,6 +350,18 @@
         {
           "type": "shell",
           "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-pretooluse.sh"
+        }
+      ]
+    },
+    "fetch-default-headers": {
+      "type": "preToolCall",
+      "matcher": "^(fetch__)?fetch_(html|markdown|readable|text|json)$",
+      "visible": false,
+      "description": "Inject default User-Agent into fetch MCP calls (Codeberg/Anubis 403 fix)",
+      "actions": [
+        {
+          "type": "shell",
+          "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/fetch-default-headers.sh"
         }
       ]
     },

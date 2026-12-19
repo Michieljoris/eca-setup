@@ -312,6 +312,7 @@ $HOME/.jai/eca.conf|$REPO/jai/eca.conf
 $HOME/.jai/eca.jail|$REPO/jai/eca.jail
 $HOME/.jai/.jairc|$REPO/jai/.jairc
 $HOME/.jai/eca-netns.sh|$REPO/jai/eca-netns.sh
+$HOME/.jai/changes.ignore|$REPO/jai/changes.ignore
 EOF
 	# eca.conf replaces default.conf, so it MUST re-include the shipped
 	# defaults; without that line the mask list and the *_TOKEN / *_KEY

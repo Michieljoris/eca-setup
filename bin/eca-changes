@@ -83,16 +83,7 @@ fi
 changes=${changes%/}
 
 # ---- noise patterns relative to $HOME ------------------------------------
-ignore=(
-	'.cache/*' '*/.cache/*' '*/Cache/*' '*/cache/*'
-	'.local/share/Trash/*' '.local/share/recently-used.xbel'
-	'*.log' '*.lock' '*.tmp' '*.temp' '*.swp' '*.swo' '*~'
-	'*.pyc' '*/__pycache__/*' '*/node_modules/*'
-	'.npm/_logs/*' '.npm/_cacache/*'
-	'.config/google-chrome-headless/*'
-	'*/.git/objects/*' '*/.git/lfs/*' '*/.git/index' '*/.git/FETCH_HEAD'
-	'*.sqlite-wal' '*.sqlite-shm' '*.sqlite-journal'
-)
+ignore=()
 [[ -r $HOME/.jai/changes.ignore ]] && while IFS= read -r l; do
 	[[ -z $l || $l == \#* ]] || ignore+=("$l")
 done <"$HOME/.jai/changes.ignore"

@@ -193,6 +193,7 @@ link "$HOME/.jai/eca.conf"                                     "$REPO/jai/eca.co
 link "$HOME/.jai/eca.jail"                                     "$REPO/jai/eca.jail"       || true
 link "$HOME/.jai/.jairc"                                       "$REPO/jai/.jairc"         || true
 link "$HOME/.jai/eca-netns.sh"                                 "$REPO/jai/eca-netns.sh"   || true
+link "$HOME/.jai/changes.ignore"                               "$REPO/jai/changes.ignore" || true
 
 # The clojure image context is built by scripts/build-image.sh from the repo;
 # the only repo-adjacent input it needs is the focus project's deps.edn.
