@@ -34,7 +34,12 @@
    upstream, decodes chunked SSE, timestamps tokens, reassembles a JSON
    response for non-streaming clients, records a row in `RequestLog`, and
    accumulates lifetime generated-token totals per provider group
-   (`RequestLog.totals`, published as `/api/stats` `token_totals`). The group
+   (`RequestLog.totals`, published as `/api/stats` `token_totals`). The totals
+   survive restarts: `RequestLog(persist_path)` restores them from
+   `llmhub-tokens.json` next to the config file at startup and saves
+   atomically (tmp + rename) at most every `TOKEN_SAVE_INTERVAL_S` (30 s)
+   after a change, plus once on shutdown; a corrupt or missing file starts
+   from zero. Removing the file resets the totals. The group
    comes from `backend_group()`: loopback or private-LAN host => `local`
    (paiton, strata, radiance, ...), any other host => `internet` (openrouter,
    moonshot, ...). Address-based, not name-based, so a backend added in
@@ -107,30 +112,53 @@
    degrades to GPU-only). The CPU power slider's cap comes from the RAPL
    long_term constraint (`constraint_0_max_power_uw`, PL1 125 W here;
    `constraint_0_power_limit_uw` reports an effectively unlimited value and
-   is not used). POC relief lines: the CPU power bar carries a thin
-   `cpu_power_w` history line over the fill (cap scale, stretched if a
-   spike exceeds it), and the GPU load row carries an inline `gpu_pct`
-   history line between label and value; both use `reliefLine`. Dashboard-wise, CPU temp and system temp share
-   the GPU temp tile (`Temp`: headline `Sys / CPU / GPU`, second line
-   `SSDn ...` in the headline font via class `.sub.temp-line`, one labelled
-   graph per sensor — CPU first in orange, then GPU in green, the same sensor
-   colors the Load tile uses; `cpu_temp_c` is the CPU sensor, `temp_c` the
-   GPU one),
-   CPU power is added to the GPU power tile
-   (`Power`, headline = total), and the GPU/CPU load tiles were merged into
-   one `Load` tile (headline `CPU / GPU`, plus one labelled graph per sensor:
-   `TILES[].graphs` = `[{histKey, label, color}]`, rendered as a `.graph`
-   caption + canvas pair each; GPU keeps the green curve, CPU is orange).
-   VRAM was folded into the GPU power tile
-   (`GPU Power (VRAM)`); the VRAM tile and its sparkline were dropped. The
-   tile is `subonly` (`TILES` flag): no total-watts headline, and the
-   sub-line carries the headline font, color and placement via class
-   `.sub.promoted`. The sub-line is built by `renderPowerSub` (not the
-   generic loop): GPU watts turn orange (`.over`) when over the power cap,
-   VRAM used/total follows in parens at title size (`.sm`, 13 px), no
-   per-item GPU/VRAM words since the title carries them. The tile keeps its
-   power curve, now a labelled graph (`power (W)`) built the same way as the
-   Load tile's.
+   is not used). Relief lines: EVERY slider bar carries one, drawn by
+      `reliefLine` as a single black 1px stepped line over a light track
+      (CSS `.bar.light` track, #d8d8d8): CPU temp, CPU load, CPU power, RAM,
+      GPU load, GPU power, GPU VRAM, Disk I/O, Net I/O, CPU fan, Fans avg
+      and GPU fan. The disk storage capacity bars (`.dbar`) are the one
+      exception and carry no line. Each traces its own raw per-second
+      history on the scale its bar reads: percent-of-capacity series on
+      0-100 (`cpu_temp_c`, `cpu_pct`, `ram_pct`, `gpu_pct`, `vram_pct`,
+      `io_disk_util`, `io_net_util`), the power series on its cap
+      (`cpu_power_w` on `cpu_power_cap_w`, `power_w` on `power_cap_w`,
+      stretched if a spike exceeds it), and the fan series on
+      `fan_max_rpm`. The GPU load row's inline minigraph between label and
+      value is gone: the bar relief carries the same `gpu_pct` series. The
+      GPU temp slider traces `temp_c` on the 0-100 °C scale like the CPU
+      temp slider. The
+      percent scale
+      takes 5 bands (0-30, 31-50, 51-70, 71-90, 91-100; a spike above full
+      scale clamps into the top band): the bottom band hovers 1px above the
+      slider bottom, clear of the black border, the top band 2px below the
+      top, clear of the panel behind the slider, and the 4 intervals
+      between put the middle band exactly at the slider's middle. `ram_pct` and `vram_pct` exist as sampler fields
+      only to feed these lines; `run()` carries them into `hist`
+      automatically.
+      The CPU power slider value and displayed watts are the plain mean over
+      `[metrics] cpu_power_window` (default 10 s). Dashboard-wise, the top
+   row carries three panels left to right: the Speed tile (generated at
+   startup and inserted ahead of the static panels via
+   `tilesDiv.insertBefore`), the GPU + inference panel (see quirk 5) and
+   the Disk space panel (the storage capacity bars alone, `renderDiskTile`
+   into `#disk-bars`, no relief line). The Temp, Load, I/O and GPU Power
+   tiles were dropped and their readouts moved into the process
+   row — CPU temp, load and power sliders, the GPU temp, load and power
+   sliders, an I/O box holding the Disk I/O and Net I/O percent sliders
+   together, and a Sensors box whose sys and first-two-SSD temps are now
+   sliders too (`tempSlider`, 0-100 °C scale with the temp tier colors,
+   tracing `sys_temp_c` / `ssd1_temp_c` / `ssd2_temp_c`; the scalar SSD
+   twins exist because `ssd_temp_c` is a list of readings, not a series,
+   and only scalars make clean history). Below them the CPU fan, the
+   average of the remaining fans and the GPU fan are sliders (fill = rpm /
+   `[metrics] fan_max_rpm`, default 2500; no tier colors, fan speed has no
+   warn/crit meaning on that scale).
+   `cpu_temp_c` is the CPU sensor, `temp_c` the GPU one; fan RPMs come from
+   `fan*_input` across hwmons (`Sampler.fan_rpms` returns
+   (cpu, avg-of-rest, gpu): the fan labeled "cpu" is the CPU fan, every
+   other input — chassis, pump, GPU — averages into the second figure,
+   zeros included, and the GPU fan is the first input whose hwmon name
+   matches the card's hwmon name file).
 2. tok/s in the table is output/total-duration (end-to-end). DECODE is
    (output-1)/(last-first token); PREFILL is prompt/TTFT and is only
    meaningful on multi-K prompts.
@@ -160,6 +188,25 @@
      `[metrics] cpu_temp_window` (default 10 s) kept in
      `Sampler._cpu_temp_ring`; `cpu_temp_c` stays instantaneous for the Temp
      tile. Both sliders share `Sampler._ring_mean`.
+   - The CPU power slider mirrors it too: `cpu_power_avg` over
+     `[metrics] cpu_power_window` (default 10 s) in
+     `Sampler._cpu_power_ring`; the displayed watts and the bar read that
+     mean, the relief graph over the bar keeps the raw
+     `cpu_power_w` history.
+5. The "GPU + inference" panel sits beside the Speed tile inside the tiles
+   grid (static markup in `#tiles`, the Speed tile appended at startup). It
+   gathers, read-only: recent-window inference aggregates over the request
+   log (ttft/decode p50/p95 via `pctile`, prompt-cache hit via `cacheHit`,
+   in flight) and the two GPU facts no other box shows (`mem_activity`,
+   `gfxclk`/`uclk`). The panel deliberately omits anything the Speed tile
+   or the boxes below already show: decode/e2e/prefill/ttft and token
+   totals live in the Speed tile, provider rows in the backends box, GPU
+   compute/temp/power/VRAM (with the top-3 table) in the gpu-box. Queue
+   depth is still published per backend from the vllm
+   `num_requests_running`/`num_requests_waiting` gauges in
+   `backend_metrics`, but nothing on the dashboard reads it since the
+   infrow Providers block was dropped. The `throttling` bit stays
+   unsurfaced: its offset-68 parse is unverified and reads True at idle.
    - Provider context windows come from `b["ctx_window"]`, keyed by model id:
      `/v1/models` card fields first, then `backend_metrics()` reading
      `max_model_len` out of vllm's `cache_config` labels in the same single
@@ -206,12 +253,14 @@
 2. Dashboard styling: dark `#0b0b0b` bg, teal `#3fe0a5` accent, orange
    `#f2b04c` for temperature/tx overlays, ui-monospace font.
 2a. Threshold highlighting is one palette: white normal, orange warn, red
-   crit, chosen by `tier(kind, v)` against the `TIERS` table (load 50/90,
-   store 85/95, temp 60/85 C) and applied as `.t-warn` / `.t-crit` on text and
+   crit, chosen by `tier(kind, v)` against the live bands in `tierBands`
+   (defaults load 50/90, store 85/95, temp 60/85 C; the server's `[tiers]`
+   config overrides them and rides along in the stats payload as `tiers`,
+   applied each tick). Marks apply as `.t-warn` / `.t-crit` on text and
    as background classes on `.bar` / `.dbar` fills via `setBar(id, pct)`.
-   New percentage or temperature readouts MUST go through those helpers rather
-   than inventing a threshold; the I/O tile's server EWMA flags and the power
-   tile's idle/cap marks are the exceptions, already the same two colors.
+       New percentage or temperature readouts MUST go through those helpers rather
+       than inventing a threshold; the I/O sliders' server EWMA flags are the
+       exception, already the same two colors.
 3. New sampler fields: add to `Sampler.sample()` only; history keys flow
    into `/api/stats` automatically, and a tile shows one through its
    `TILES[].graphs` entry (`{histKey, label, color}`). Structured fields

@@ -1,101 +1,110 @@
-# llmhub: thin OpenAI-compatible proxy + web dashboard for local LLM servers.
-# Backends and their model lists are sourced from the ECA config.json
-# providers; this file only carries llmhub-specific settings (port, metrics,
-# services) plus the pointer to the ECA config. Optional [[backend]] blocks
-# below may append or override eca-derived backends (same name merges).
-
-# Example config; the live one lives at ~/.config/llmhub/config.toml.
-# Edit and restart llmhub (or the systemd service) after changes.
+# llmhub config: every key here is actually read by llmhub.py; anything
+# absent keeps the default shown in its comment. Backends and their model
+# lists come from the ECA config.json ([eca] config below); this file
+# carries only llmhub-specific settings plus optional [[backend]] blocks.
+# The live copy lives at ~/.config/llmhub/config.toml; edit and restart
+# llmhub (systemctl --user restart llmhub) after changes.
 
 [proxy]
-port = 8377                # constant port agents connect to
+# port agents connect to; host the socket binds.
+port = 8377
 host = "0.0.0.0"
 
 [routing]
-# Provider preference order, local first and the paid internet fallback last.
-# It picks the backend for a request whose model matches nothing, breaks ties
-# when two providers declare the same model, and orders the dashboard rows and
-# the /v1/models listing (which only carries online providers). Names not
-# listed here keep their config order after these. Default when absent:
-order = ["paiton", "radiance" "unsloth", "strata", "openrouter", "moonshot" ]
+# Provider preference order, local first and the paid internet fallback
+# last. It picks the backend for a request whose model matches nothing,
+# breaks ties when two providers declare the same model, and orders the
+# dashboard rows and the /v1/models listing. Names not listed keep their
+# config order after these. Default when absent:
+# order = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
+order = ["paiton", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
 
 [metrics]
-# sysfs card to read GPU stats from. "" = auto-detect the AMD card with VRAM.
-gpu_card = ""
-# seconds between dashboard samples
-interval = 1.0
-# seconds of cpu_pct samples averaged into the CPU load slider, so one busy
-# second cannot spike the bar; the Load tile keeps the instantaneous value.
+# sysfs card to read GPU stats from; "" auto-detects the AMD card with VRAM.
+# gpu_card = ""
+# seconds between dashboard samples.
+# interval = 1.0
+# seconds of 1 Hz cpu_pct samples averaged into the CPU load slider, so one
+# busy second cannot spike the bar.
 # cpu_window = 30
-# seconds of cpu_temp_c samples averaged into the CPU temp slider; the Temp
-# tile keeps the instantaneous value.
+# seconds of cpu_temp_c samples averaged into the CPU temp slider.
 # cpu_temp_window = 10
-# mounts shown in the Disk space tile (plus the auto-detected second disk).
+# seconds of cpu_power_w samples averaged into the CPU power slider value;
+# the relief graph over the bar keeps the raw per-second history.
+# cpu_power_window = 10
+# mounts shown in the Disk space box (plus the auto-detected second disk).
 # disks = ["/home", "/root"]
+# full scale of the fan sliders (rpm): the CPU fan, Fans avg and GPU fan
+# bars fill rpm / fan_max_rpm.
+# fan_max_rpm = 2500
 
-# The I/O tile shows one percent-of-capacity number per stream: disk = busy
-# time of the most-loaded whole disk (diskstats io-ms, partitions excluded),
-# network = share of the link speed in the busiest direction ("--" when no
-# active interface reports a link speed). Red/orange highlights follow an
-# exponentially weighted moving average of those utils with hysteresis, so
-# brief spikes neither flicker the tile red nor latch it on: "over" above
-# 0.6x the threshold, "crit" once the threshold is held 3 samples in a row,
-# clearing below 0.9x. Live MB/s rides along dimmed for context.
+# warn/crit bands for the dashboard's green/yellow/red marks, one pair per
+# metric family: white below warn, orange from warn, red from crit. The
+# server publishes them in the stats payload; no dashboard edit needed.
+# warn is clamped below crit, so an inverted pair cannot flip the marks.
+# [tiers]
+# load  = { warn = 50, crit = 90 }   # percent of capacity: cpu, ram, gpu load
+# store = { warn = 85, crit = 95 }   # percent of storage used
+# temp  = { warn = 60, crit = 85 }   # sensor degrees C (0-100 scale)
+
+# I/O slider thresholds: percent-of-capacity utils (disk busy time of the
+# most-loaded whole disk, network share of the link speed in the busiest
+# direction) smoothed by an EWMA with hysteresis: orange "over" above 0.6x
+# the threshold, red "crit" once the threshold is held 3 samples in a row,
+# clearing below 0.9x.
 [io_alerts]
-# effective averaging window of the EWMA, in seconds
-# window_s = 30
-# percent thresholds for the red highlight (orange at 0.6x of each)
+# effective averaging window of the EWMA, in seconds.
+# window_s = 10
+# percent thresholds for the red highlight (orange at 0.6x of each).
 # disk_threshold_pct = 80
 # net_threshold_pct = 80
 # internet speed ceiling (Mb/s): each interface's link speed is capped at
 # this before computing the network percent, so traffic beyond the internet
 # pipe still reads as at/over capacity.
 # net_link_mbps = 100
-# nominal disk capacity (MB/s): the tile's Disk speed line is the windowed
-# percent expressed against this (percent x capacity), so percent and speed
-# on the same line always agree.
+# nominal disk capacity (MB/s): used when the disk's model has no known
+# spec read speed, so the percent and the MB/s line always agree.
 # disk_max_mbs = 500
 # whole-disk device names hidden from activity monitoring: the busiest-disk
-# pick and the disk MB/s sums skip them and their partitions. Use for devices
-# that are not monitored disks, e.g. a USB stick whose unknown model would
-# otherwise flip the tile's capacity line to the nominal disk_max_mbs value.
-disk_exclude = ["sda"]
+# pick and the disk MB/s sums skip them and their partitions (e.g. a USB
+# stick whose unknown model would otherwise read as the nominal capacity).
+# disk_exclude = []
 
-# The Services box shells out to a health-check script and shows one row per
-# unit. Default script: ../scripts/check-services.sh relative to llmhub.py.
+# Services box: shells out to a health-check script, one row per unit.
 [services]
-# script = "/home/mj/src/clojure/eca-setup/scripts/check-services.sh"
-# seconds between runs; floored at 5.
+# script path; default ../scripts/check-services.sh next to llmhub.py.
+# script = ""
+# seconds between runs, floored at 5.
 interval = 15
 
-# The Disks box reads SMART wear counters (power-on hours, TB written,
-# percentage used, available spare, media errors, temp) per physical disk
-# via `sudo -n smartctl -j -a`. Needs the passwordless sudoers rule
-# ../scripts/llmhub-smartctl.sudoers; without it the panel shows the
-# install hint instead of numbers.
+# Disks box: SMART wear counters (power-on hours, TB written, percent used,
+# spare, media errors, temp) per physical disk via `sudo -n smartctl -j -a`.
+# Needs the passwordless sudoers rule ../scripts/llmhub-smartctl.sudoers;
+# without it the box shows the install hint instead of numbers.
 [disk_health]
-# seconds between reads; floored at 30.
+# seconds between reads, floored at 30.
 # interval = 300
-# smartctl binary name or absolute path
+# smartctl binary name or absolute path.
 # smartctl = "smartctl"
 
-# Backends and their model lists come from the ECA config.json providers
-# (no duplication of the model config). Optional [[backend]] blocks below
-# append or override eca-derived backends (same name merges); api_key
-# supports "${cmd:<shell>}" (stdout is the key), "${ENV_VAR}" and literals.
-
+# ECA config.json: its providers become backends. The "llmhub" provider is
+# skipped (that is this server); its "<backend>/<model>" alias entries map
+# onto the matching backend. Providers with "fetchModels": true report the
+# backend's full served list; others report declared models only.
 [eca]
 config = "/home/mj/.config/eca/config.json"
 
-# Example extra backend (not present in the ECA config):
+# Extra or override backends: optional [[backend]] blocks append new ones
+# or merge (same name) over the eca-derived entries. api_key supports
+# "${cmd:<shell>}" (stdout is the key), "${ENV_VAR}" and literals.
 # [[backend]]
 # name = "fake-test"
 # url = "http://localhost:9100"
+# api_key = "${ENV_VAR}"
 # models = ["fake"]
 
-# Paid backends whose keys the ECA config no longer carries. The ECA config.json
-# provider blocks for openrouter and moonshot have no "key" field, so llmhub is
-# the only holder. eca-secret-get reads one value from the masked secrets
+# Paid backends whose keys the ECA config no longer carries: llmhub is the
+# only holder. eca-secret-get reads one value from the masked secrets
 # directory and exports nothing; the resolved key lives in this process only.
 [[backend]]
 name = "openrouter"
@@ -106,3 +115,8 @@ api_key = "${cmd:$HOME/.local/bin/eca-secret-get OPENROUTER_API_KEY}"
 name = "moonshot"
 url = "https://api.kimi.com/coding/v1"
 api_key = "${cmd:$HOME/.local/bin/eca-secret-get MOONSHOT_API_KEY}"
+
+# Token totals persistence needs no key: the lifetime generated-token
+# totals are saved to llmhub-tokens.json next to this config file (atomic
+# write, at most every 30 s and on shutdown) and restored on startup.
+# Removing that file resets the totals.

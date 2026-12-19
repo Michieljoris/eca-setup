@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+	"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+
+<html xmlns="http://www.w3.org/1999/xhtml">
+
+<head>
+<title>llmhub-dashboard-data-candidates.html</title>
+<meta http-equiv="Content-Type" content="application/xhtml+xml;charset=utf-8"/>
+<link rel="stylesheet" type="text/css" media="all" href="https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css"  />
+<link rel="stylesheet" type="text/css" media="all" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release/build/styles/github.min.css"  /><meta name='viewport' content='width=device-width, initial-scale=1, shrink-to-fit=no'><style> body { box-sizing: border-box; max-width: 740px; width: 100%; margin: 40px auto; padding: 0 10px; } </style><script id='MathJax-script' async src='https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js'></script><script src='https://cdn.jsdelivr.net/gh/highlightjs/cdn-release/build/highlight.min.js'></script><script>document.addEventListener('DOMContentLoaded', () => { document.body.classList.add('markdown-body'); document.querySelectorAll('pre[lang] > code').forEach((code) => { code.classList.add(code.parentElement.lang); }); document.querySelectorAll('pre > code').forEach((code) => { hljs.highlightBlock(code); }); });</script>
+</head>
+
+<body>
+
+[WARNING] Deprecated: --mathjax. Use --math-method=mathjax[:URL] instead.
+<h1 id="llmhub-dashboard-candidate-data-for-future-additions">llmhub
+dashboard: candidate data for future additions</h1>
+<p>Assessment of what else the dashboard could show, made against this
+box (Radeon AI Pro R9700, ROCm 10.2, i5-13600K, 92 GB RAM + 55 GB swap,
+Ubuntu 26.04). Availability probes ran live on 2026-12-19. Four tiers,
+cheapest first.</p>
+<h2 id="tier-a-already-sampled-not-displayed-render-only">Tier A:
+already sampled, not displayed (render-only)</h2>
+<p>The <code>gpu_metrics</code> binary parser
+(<code>read_gpu_metrics_bin</code> in <code>llmhub.py</code>) already
+extracts fields no tile shows.</p>
+<table>
+<colgroup>
+<col style="width: 21%" />
+<col style="width: 33%" />
+<col style="width: 45%" />
+</colgroup>
+<thead>
+<tr>
+<th>Field</th>
+<th>Live value</th>
+<th>Where it fits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gfxclk</code> / <code>uclk</code></td>
+<td>1124 MHz / 25</td>
+<td>Load tile sub-line, or the GPU VRAM panel headline</td>
+</tr>
+<tr>
+<td><code>temp_hotspot_c</code></td>
+<td>55</td>
+<td>Temp tile already takes hwmon max; hotspot is the more meaningful
+junction number</td>
+</tr>
+<tr>
+<td><code>mem_activity</code> (umc)</td>
+<td>0 %</td>
+<td>VRAM bandwidth busy; complements <code>gpu_pct</code> (compute
+busy). A decode-bound LLM shows high mem, low compute</td>
+</tr>
+<tr>
+<td><code>throttling</code> bit</td>
+<td>reads True at idle</td>
+<td>Risk: the offset-68 parse is unverified; the bit is likely a false
+positive (51 W idle, no cause to throttle). Verify the offset against
+<code>rsmi_gpu_metrics_t</code> v1 before surfacing it</td>
+</tr>
+</tbody>
+</table>
+<h2 id="tier-b-free-sparklines">Tier B: free sparklines</h2>
+<p><code>vram_used_gb</code> already flows into the history deques, so
+the GPU VRAM panel can carry a <code>vram (GB)</code> graph with one
+graphs-style addition: zero sampler work, same pattern as the Load
+tile.</p>
+<h2 id="tier-c-new-sampler-fields-same-sysfsproc-design">Tier C: new
+sampler fields, same sysfs/proc design</h2>
+<table>
+<colgroup>
+<col style="width: 28%" />
+<col style="width: 38%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Item</th>
+<th>Source</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Swap used/total</td>
+<td><code>/proc/meminfo</code>
+<code>SwapTotal</code>/<code>SwapFree</code> (55 GB present)</td>
+<td>Early thrash signal before OOM; a slider beside System RAM mirrors
+it exactly</td>
+</tr>
+<tr>
+<td>PSI pressure</td>
+<td><code>/proc/pressure/{cpu,memory,io}</code> <code>avg10</code></td>
+<td>The single best “is the machine stalling” number; one row in the
+Load tile</td>
+</tr>
+<tr>
+<td>Fan RPM</td>
+<td><code>amdgpu/fan1_input</code> (1 fan), <code>nct6687</code> (8
+chassis fans)</td>
+<td>Pairs with the temp story; chassis fans need a pick-one policy or a
+small list</td>
+</tr>
+<tr>
+<td>Load average</td>
+<td><code>/proc/loadavg</code></td>
+<td>Trivial; disambiguates “CPU % low but box feels slow”</td>
+</tr>
+</tbody>
+</table>
+<h2 id="tier-d-proxy-specific-derived-from-data-already-collected">Tier
+D: proxy-specific, derived from data already collected</h2>
+<ol type="1">
+<li>Per-backend queue depth: <code>probe_backends</code> already scrapes
+vllm <code>/metrics</code> for <code>kv_usage</code>; the same fetch
+carries <code>vllm:num_requests_running</code> and
+<code>vllm:num_requests_waiting</code> gauges. Show on the provider chip
+(“2 run / 1 wait”) — directly explains why a backend feels slow.</li>
+<li>Prompt-cache hit rate: <code>RequestLog</code> rows already carry
+<code>prompt</code> and <code>reused</code>; a rolling reused/prompt
+percentage per provider shows whether prefix caching is paying off.</li>
+<li>TTFT / decode percentiles (p50/p95) over the recent-request window:
+the columns exist per row; an aggregate line under Recent requests turns
+the table into a trend.</li>
+<li>In-flight request count per backend: derivable from live request
+state already in <code>RequestLog</code>.</li>
+</ol>
+<h2 id="not-worth-it-on-this-stack">Not worth it on this stack</h2>
+<ol type="1">
+<li>Per-process GPU utilization: KFD sysfs exposes VRAM only; per-pid
+GPU % needs the deprecated <code>rocm-smi</code> path the project
+deliberately avoids.</li>
+<li>PCIe link stats: the parsed fields come back None on ROCm 10 (the
+PCIe tile was already dropped for this reason).</li>
+<li>Per-core CPU, per-mount IOPS, per-connection net: noise at this
+sampling rate; the existing averages and EWMA flags carry the
+signal.</li>
+</ol>
+<h2 id="suggested-order">Suggested order</h2>
+<p>Tier B (trivial), then D1 (queue depth, highest operational value),
+then C1/C2 (swap + PSI).</p>
+
+</body>
+</html>

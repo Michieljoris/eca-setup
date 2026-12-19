@@ -52,7 +52,7 @@ SMART_INTERVAL = 300.0  # seconds between smartctl SMART health reads
 # percent-of-capacity utils (disk busy time, network share of link speed);
 # "over" above 0.6x the threshold, "crit" once the threshold is held
 # IO_HOT_K samples in a row, clearing below 0.9x.
-IO_WINDOW_S = 30.0
+IO_WINDOW_S = 10.0
 # Smoothing window for the CPU load slider ([metrics] cpu_window): a plain
 # mean of the 1 Hz cpu_pct samples whose timestamps fall inside the window,
 # so a single busy second cannot spike the bar.
@@ -60,9 +60,26 @@ CPU_WINDOW_S = 30.0
 # Smoothing window for the CPU temp slider ([metrics] cpu_temp_window): the
 # same ring-style plain mean applied to the 1 Hz cpu_temp_c samples.
 CPU_TEMP_WINDOW_S = 10.0
+# Smoothing window for the CPU power slider ([metrics] cpu_power_window):
+# the same ring-style plain mean applied to the 1 Hz cpu_power_w samples;
+# the slider value and the displayed watts both read this mean.
+CPU_POWER_WINDOW_S = 10.0
 IO_DISK_THRESHOLD_PCT = 80.0
 IO_NET_THRESHOLD_PCT = 80.0
 IO_HOT_K = 3
+# Tier bands for the slider green/yellow/red marks ([tiers] in the config):
+# the same warn/crit pair the dashboard's tier() applies per metric family.
+# load is percent of capacity (cpu, ram, gpu load, ctx fill), store is
+# percent of storage used, temp is sensor degrees C on the 0-100 scale.
+TIERS_DEFAULT = {
+    "load":  {"warn": 50, "crit": 90},
+    "store": {"warn": 85, "crit": 95},
+    "temp":  {"warn": 60, "crit": 85},
+}
+# Full scale of the fan sliders ([metrics] fan_max_rpm): the bar fill is
+# rpm / fan_max_rpm, so one number sets both fan sliders' scale. A typical
+# chassis/CPU fan peaks near 2000-3000 rpm; pick a round ceiling above it.
+FAN_MAX_RPM = 2500.0
 # Trend arrows on the I/O tile: "up"/"down" when the windowed EWMA moved
 # more than this many percentage points since the window started, "flat"
 # otherwise; no arrow until the window is full.
@@ -199,6 +216,22 @@ def load_config(path):
     disk_health = cfg.get("disk_health", {})
     io_alerts = cfg.get("io_alerts", {})
     routing = cfg.get("routing", {})
+    tiers = cfg.get("tiers", {})
+    # Tier bands: defaults from TIERS_DEFAULT, per-family overrides from
+    # [tiers] (warn/crit as numbers or per-family tables). warn is clamped
+    # below crit so a misconfigured band cannot invert the marks.
+    tiers_out = {k: dict(v) for k, v in TIERS_DEFAULT.items()}
+    for kind, spec in tiers.items():
+        if kind not in tiers_out or not isinstance(spec, dict):
+            continue
+        warn = spec.get("warn")
+        crit = spec.get("crit")
+        if warn is not None:
+            tiers_out[kind]["warn"] = float(warn)
+        if crit is not None:
+            tiers_out[kind]["crit"] = float(crit)
+        if tiers_out[kind]["warn"] >= tiers_out[kind]["crit"]:
+            tiers_out[kind]["warn"] = tiers_out[kind]["crit"] * 0.5
     order = [str(n).lower() for n in (routing.get("order") or BACKEND_ORDER)]
     backends = []
     eca_path = (cfg.get("eca") or {}).get("config", "")
@@ -242,7 +275,9 @@ def load_config(path):
         "interval": float(metrics.get("interval", 1.0)),
         "cpu_window": float(metrics.get("cpu_window", CPU_WINDOW_S)),
         "cpu_temp_window": float(metrics.get("cpu_temp_window", CPU_TEMP_WINDOW_S)),
+        "cpu_power_window": float(metrics.get("cpu_power_window", CPU_POWER_WINDOW_S)),
         "gpu_card": metrics.get("gpu_card", ""),
+        "fan_max_rpm": float(metrics.get("fan_max_rpm", FAN_MAX_RPM)),
         "disks": list(metrics.get("disks", ["/home", "/root"])),
         "svc_script": services.get("script") or SERVICES_SCRIPT,
         "svc_interval": float(services.get("interval", SERVICES_INTERVAL)),
@@ -257,6 +292,7 @@ def load_config(path):
             io_alerts.get("net_link_mbps", IO_NET_LINK_MBPS)),
         "io_disk_max_mbs": float(io_alerts.get("disk_max_mbs", IO_DISK_MAX_MBS)),
         "io_disk_exclude": [str(d) for d in io_alerts.get("disk_exclude", [])],
+        "tiers": tiers_out,
         "backends": backends,
         "config_path": path,
     }
@@ -299,6 +335,27 @@ def find_hwmon(dev):
     except OSError:
         pass
     return None
+
+
+def find_fan_inputs():
+    """(path, is_cpu, hwmon_name) triples for every fan*_input across
+    hwmons; is_cpu is true when the fan's label contains "cpu" (the nct chip
+    labels its CPU Fan) and hwmon_name is the hwmon's name file (amdgpu,
+    nct6687, ...), which tells a GPU fan from a chassis fan. Empty on
+    unreadable sysfs."""
+    inputs = []
+    try:
+        for h in sorted(os.listdir("/sys/class/hwmon")):
+            base = f"/sys/class/hwmon/{h}"
+            name = read_first_line(f"{base}/name") or ""
+            for f in sorted(os.listdir(base)):
+                if f.startswith("fan") and f.endswith("_input"):
+                    label = (read_first_line(
+                        base + "/" + f[:-6] + "_label") or "").lower()
+                    inputs.append((base + "/" + f, "cpu" in label, name))
+    except OSError:
+        pass
+    return inputs
 
 
 def find_ssd_hwmons():
@@ -455,6 +512,7 @@ class Sampler:
         self.cpu_hwmon = find_cpu_hwmon()
         self.sys_temp_input = sys_temp_input(find_sys_hwmon())
         self.ssd_hwmons = find_ssd_hwmons()
+        self.fan_inputs = find_fan_inputs()
         self.rapl_pkg = find_rapl_package()
         self.gpu_name = None
         if self.dev:
@@ -467,6 +525,7 @@ class Sampler:
         self._prev_cpu = None
         self._cpu_ring = collections.deque()   # [(time, cpu_pct)] for cpu_pct_avg
         self._cpu_temp_ring = collections.deque()  # [(time, cpu_temp_c)] for cpu_temp_avg
+        self._cpu_power_ring = collections.deque()  # [(time, cpu_power_w)] for cpu_power_avg
         self._prev_rapl = None
         self._prev_disk = None
         self._prev_net = None
@@ -537,6 +596,38 @@ class Sampler:
     def cpu_temp_avg(self, temp):
         return self._ring_mean(self._cpu_temp_ring,
                                self.cfg["cpu_temp_window"], temp)
+
+    def cpu_power_avg(self, power):
+        return self._ring_mean(self._cpu_power_ring,
+                               self.cfg["cpu_power_window"], power)
+
+    def fan_rpms(self):
+        """(CPU fan RPM, average RPM of the remaining fans, GPU fan RPM) for
+        the Sensors box. The CPU fan is the fan input whose label contains
+        "cpu"; the rest are every other fan input (chassis, pump, GPU),
+        zeros included: empty headers read 0 and drag the average down,
+        which is the literal reading of "the average of the rest". The GPU
+        fan is the first fan input whose hwmon name matches the GPU card's
+        hwmon (amdgpu), None when the card has no fan input. All None when
+        no fan reports."""
+        cpu, rest, gpu = None, [], None
+        gpu_hwmon_name = None
+        if self.hwmon:
+            gpu_hwmon_name = read_first_line(f"{self.hwmon}/name")
+        for path, is_cpu, hwmon_name in self.fan_inputs:
+            v = read_first_line(path)
+            if not (v and v.isdigit()):
+                continue
+            rpm = int(v)
+            if is_cpu:
+                if cpu is None:
+                    cpu = rpm
+            else:
+                rest.append(rpm)
+                if gpu is None and gpu_hwmon_name and hwmon_name == gpu_hwmon_name:
+                    gpu = rpm
+        avg = round(sum(rest) / len(rest)) if rest else None
+        return cpu, avg, gpu
 
     def nproc(self):
         try:
@@ -986,6 +1077,10 @@ class Sampler:
             busy = read_first_line(f"{dev}/gpu_busy_percent")
             s["vram_used_gb"] = round(int(vram_used) / 1e9, 2) if vram_used else None
             s["vram_total_gb"] = round(int(vram_total) / 1e9, 2) if vram_total else None
+            # percent of capacity for the VRAM slider's relief graph; run()
+            # carries it into hist automatically
+            s["vram_pct"] = (round(100.0 * int(vram_used) / int(vram_total), 1)
+                             if vram_used and vram_total else None)
             s["gpu_pct"] = int(busy) if busy is not None else None
             gm = read_gpu_metrics_bin(dev)
             s.update({k: v for k, v in gm.items()})
@@ -1029,8 +1124,24 @@ class Sampler:
                 ssd_temps.append(round(int(v) / 1000.0, 1))
         if ssd_temps:
             s["ssd_temp_c"] = ssd_temps
+            # scalar twins of the first two NVMe temps: the SSD1/SSD2 temp
+            # sliders and their relief lines need a per-sample number, and
+            # run() carries every scalar into hist while the list above is
+            # structured (a list of readings, not a series)
+            s["ssd1_temp_c"] = ssd_temps[0] if len(ssd_temps) > 0 else None
+            s["ssd2_temp_c"] = ssd_temps[1] if len(ssd_temps) > 1 else None
+        # Sensors box: CPU fan and the average of the remaining fans
+        cpu_fan, fan_avg, gpu_fan = self.fan_rpms()
+        s["cpu_fan_rpm"] = cpu_fan
+        s["fan_avg_rpm"] = fan_avg
+        s["gpu_fan_rpm"] = gpu_fan
+        s["fan_max_rpm"] = self.cfg["fan_max_rpm"]
         s["cpu_power_w"] = self.cpu_power_w()
         s["cpu_power_cap_w"] = self.cpu_power_cap_w()
+        # smoothed twin of cpu_power_w: the CPU power slider shows this one,
+        # the relief graph keeps the raw per-second history
+        s["cpu_power_avg"] = self.cpu_power_avg(s.get("cpu_power_w"))
+        s["cpu_power_window_s"] = int(self.cfg["cpu_power_window"])
         r, w = self.disk_mbs()
         s["disk_read_mbs"] = round(r, 1) if r is not None else None
         s["disk_write_mbs"] = round(w, 1) if w is not None else None
@@ -1038,6 +1149,11 @@ class Sampler:
         if mi:
             s["ram_total_gb"] = round(mi[0], 1)
             s["ram_used_gb"] = round(mi[1], 1)
+            # percent of capacity for the RAM slider's relief graph (the
+            # band scale is percent, like every other percent-of-capacity
+            # slider); run() carries it into hist automatically
+            if mi[0]:
+                s["ram_pct"] = round(100.0 * mi[1] / mi[0], 1)
         # ranked process tables for the CPU / RAM row; not a sparkline series,
         # so run() leaves it out of the history deques
         s["top_procs"] = self.top_procs()
@@ -1132,9 +1248,15 @@ def backend_group(backend):
 class RequestLog:
     """Tracks in-flight requests, a recent-request log, and lifetime token
     totals. The recent deque is a 60-row window; the totals never expire,
-    they reset only with the process."""
+    they survive a restart through the state file and reset only when that
+    file is removed."""
 
-    def __init__(self):
+    # token totals are written to disk at most this often (seconds) after
+    # the first write; the first finish after startup always saves (the
+    # last-save clock starts at 0), so a short run still persists
+    TOKEN_SAVE_INTERVAL_S = 30.0
+
+    def __init__(self, persist_path=None):
         self.inflight = []          # list of dicts
         self.recent = collections.deque(maxlen=60)
         # cumulative generated (output) tokens per provider group, grouped
@@ -1142,6 +1264,50 @@ class RequestLog:
         self.totals = {"local": 0, "internet": 0}
         self.lock = __import__("threading").Lock()
         self._seq = 0
+        # persistence: the state file carrying the totals across restarts,
+        # and the save bookkeeping (interval throttle + dirty flag)
+        self.persist_path = persist_path
+        self._last_save = 0.0
+        self._dirty = False
+        if persist_path:
+            self._load_totals()
+
+    def _load_totals(self):
+        """Restore the totals from the state file; unreadable or corrupt
+        files start from zero rather than failing the proxy."""
+        try:
+            with open(self.persist_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for k in self.totals:
+                v = data.get(k)
+                if isinstance(v, int) and v >= 0:
+                    self.totals[k] = v
+        except (OSError, ValueError):
+            pass
+
+    def _save_totals(self):
+        """Write the totals atomically (tmp + rename) so a crash mid-write
+        never leaves a half file; failures are non-fatal, the run continues
+        in memory only."""
+        if not self.persist_path:
+            return
+        try:
+            tmp = self.persist_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.totals, f)
+            os.replace(tmp, self.persist_path)
+            self._last_save = time.time()
+            self._dirty = False
+        except OSError as e:
+            print(f"llmhub: cannot save token totals: {e}", file=sys.stderr)
+
+    def maybe_save_totals(self):
+        """Throttled save called after each finished request: writes when
+        the interval has passed since the last save and the totals moved."""
+        with self.lock:
+            if (self._dirty and time.time() - self._last_save
+                    >= self.TOKEN_SAVE_INTERVAL_S):
+                self._save_totals()
 
     def start(self, backend, model, prompt_tokens=None):
         self._seq += 1
@@ -1175,9 +1341,11 @@ class RequestLog:
                 # tokens this request generated count toward its group's
                 # lifetime total; error paths carry the partial output
                 self.totals[rec["group"]] += output
+                self._dirty = True
             if rec in self.inflight:
                 self.inflight.remove(rec)
             self.recent.appendleft(rec)
+        self.maybe_save_totals()
 
     def totals_snapshot(self):
         with self.lock:
@@ -1216,17 +1384,19 @@ CACHE_MAX_LEN = re.compile(r'max_model_len="(\d+)"')
 
 
 def backend_metrics(url, timeout=1.5):
-    """Scrape vllm's prometheus /metrics once for both backend facts the
-    dashboard shows: kv-cache usage (fraction) and the context window from
-    the cache_config labels. One fetch, so an extra metric costs no extra
-    request per probe cycle."""
+    """Scrape vllm's prometheus /metrics once for all the backend facts the
+    dashboard shows: kv-cache usage (fraction), the context window from the
+    cache_config labels, and the queue depth gauges. One fetch, so extra
+    metrics cost no extra request per probe cycle."""
     try:
         req = urllib.request.Request(url)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             txt = resp.read().decode(errors="replace")
     except Exception:
-        return {"kv_usage": None, "max_model_len": None}
+        return {"kv_usage": None, "max_model_len": None,
+                "queue_running": None, "queue_waiting": None}
     usage, max_len = None, None
+    queues = {"running": None, "waiting": None}
     for line in txt.splitlines():
         if line.startswith("#"):
             continue
@@ -1241,7 +1411,16 @@ def backend_metrics(url, timeout=1.5):
             m = CACHE_MAX_LEN.search(line)
             if m:
                 max_len = int(m.group(1))
-    return {"kv_usage": usage, "max_model_len": max_len}
+        for key in queues:
+            if line.startswith(f"vllm:num_requests_{key}"):
+                parts = line.rsplit(" ", 1)
+                try:
+                    queues[key] = int(float(parts[-1]))
+                except (ValueError, IndexError):
+                    pass
+    return {"kv_usage": usage, "max_model_len": max_len,
+            "queue_running": queues["running"],
+            "queue_waiting": queues["waiting"]}
 
 
 def kv_cache_usage(url, timeout=1.5):
@@ -1286,6 +1465,8 @@ def probe_backends(cfg, shared, log):
             if b["online"]:
                 met = backend_metrics(f"{b['url']}/metrics")
                 b["kv_usage"] = met["kv_usage"]
+                b["queue_running"] = met["queue_running"]
+                b["queue_waiting"] = met["queue_waiting"]
                 # context window fallback: /v1/models cards usually carry it,
                 # vllm's cache_config labels do too, and either source fills
                 # the card for models that reported nothing
@@ -1295,6 +1476,8 @@ def probe_backends(cfg, shared, log):
                         card.setdefault("max_model_len", met["max_model_len"])
             else:
                 b["kv_usage"] = None
+                b["queue_running"] = None
+                b["queue_waiting"] = None
         time.sleep(max(5.0, interval * 5))
 
 
@@ -2044,8 +2227,11 @@ def build_stats(cfg, log, shared):
             "models": b["served"] or b["models"],
             "ctx_window": b["ctx_window"],
             "kv_usage": b.get("kv_usage"),
+            "queue_running": b.get("queue_running"),
+            "queue_waiting": b.get("queue_waiting"),
         } for b in cfg["backends"]],
         "speed": speed,
+        "tiers": cfg["tiers"],
         "services": shared.get("services"),
         "disk_health": shared.get("disk_health"),
         "config_path": cfg["config_path"],
@@ -2071,7 +2257,10 @@ def main():
     sampler = Sampler(cfg)
     shared = {"sample": {}, "hist": collections.defaultdict(
         lambda: collections.deque(maxlen=HISTORY))}
-    log = RequestLog()
+    # token totals survive restarts through a state file next to the config
+    persist_path = os.path.join(os.path.dirname(os.path.abspath(args.config)),
+                                "llmhub-tokens.json")
+    log = RequestLog(persist_path)
 
     import threading
     t = threading.Thread(target=sampler.run, args=(shared,), daemon=True)
@@ -2098,7 +2287,14 @@ def main():
         async with server:
             await server.serve_forever()
 
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    finally:
+        # final save on shutdown, so the last interval's tokens persist
+        # even when fewer than TOKEN_SAVE_INTERVAL_S seconds passed
+        with log.lock:
+            if log._dirty:
+                log._save_totals()
 
 
 if __name__ == "__main__":
