@@ -27,6 +27,9 @@ interval = 1.0
 # seconds of cpu_pct samples averaged into the CPU load slider, so one busy
 # second cannot spike the bar; the Load tile keeps the instantaneous value.
 # cpu_window = 30
+# seconds of cpu_temp_c samples averaged into the CPU temp slider; the Temp
+# tile keeps the instantaneous value.
+# cpu_temp_window = 10
 # mounts shown in the Disk space tile (plus the auto-detected second disk).
 # disks = ["/home", "/root"]
 

@@ -71,15 +71,17 @@
   .statrow .k { color: var(--dim); }
   .statrow .v { color: var(--text); font-weight: 700; }
   .statrow .v.hi { color: var(--accent); }
-  .tile .dbars { margin-top: 4px; }
-  .tile .dm { display: flex; justify-content: space-between; margin: 5px 0 3px; font-size: 12px; }
-  .tile .dm .dl { color: var(--text); font-weight: 700; }
-  .tile .dm .dv { color: var(--dim); }
-  .tile .dbar { height: 5px; background: #232323; border-radius: 3px;
-                overflow: hidden; margin-bottom: 5px; }
-  .tile .dbar > div { height: 100%; background: var(--accent); border-radius: 3px; }
-  .tile .dbar > div.t-warn { background: var(--orange); }
-  .tile .dbar > div.t-crit { background: var(--err); }
+  /* Capacity bars: shared by the Disk space box in the process row (the
+     old Disk space tile), so these are not scoped to .tile. */
+  .dbars { margin-top: 4px; }
+  .dm { display: flex; justify-content: space-between; margin: 5px 0 3px; font-size: 12px; }
+  .dm .dl { color: var(--text); font-weight: 700; }
+  .dm .dv { color: var(--dim); }
+  .dbar { height: 5px; background: #232323; border-radius: 3px;
+          overflow: hidden; margin-bottom: 5px; }
+  .dbar > div { height: 100%; background: var(--accent); border-radius: 3px; }
+  .dbar > div.t-warn { background: var(--orange); }
+  .dbar > div.t-crit { background: var(--err); }
   .tile canvas { width: 100%; height: 42px; margin-top: auto; }
   /* Labelled graphs (Load tile): caption swatch + name above each canvas so
      each curve is attributable to its sensor. */
@@ -110,28 +112,26 @@
   .tile .toktotals { color: var(--dim); font-size: 11px; margin: 2px 0 4px;
                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Row between the Disks box and the provider row: one row with the CPU
-     load box on the left, then the GPU load and power box under it, then the
-     Services box, and a stacked column on the right: System RAM slider over
-     the top 10 memory consumers, GPU VRAM slider over the top 3 VRAM
-     consumers. The provider boxes flow left to right on the row below. */
+  /* Row between the Disks box and the Services row, two stacked columns.
+     Left: the CPU box (temp, load, top 10 consumers) over the System RAM
+     box (slider, top 10 consumers). Right: the GPU box (temp, load,
+     power, VRAM, top 3 VRAM clients) over the Disk space box (capacity
+     bars, disk I/O percent) and the Net I/O box. The Services box takes
+     its own row below, and the provider boxes flow on the row below that. */
   .procrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
              margin-top: 16px; align-items: start; }
   @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
   .pbox { background: var(--panel); border: 1px solid var(--border);
           border-radius: 8px; padding: 10px 12px; }
-  /* Right column: the two RAM boxes stacked as separate panels. */
-  .pstack { display: flex; flex-direction: column; gap: 16px; }
+  /* Each column of the process row stacks its boxes vertically. */
+  .pcol { display: flex; flex-direction: column; gap: 16px; }
   .pbox .meter { margin-bottom: 8px; }
+  /* the last meter in a box sits flush with the bottom padding */
+  .pbox .meter:last-child { margin-bottom: 0; }
   .pbox caption { color: var(--dim); font-weight: normal; font-size: 12px; }
   .pbox th.pname, .pbox td.pname { text-align: left; }
   .pbox td.pname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Left column of the process row: the CPU box, the GPU load and power box
-     under it, then the Services box; the provider boxes flow on their own row
-     below. */
-  .pleft { display: flex; flex-direction: column; gap: 16px; }
-  .pleft .svcp { margin-top: 0; }
   /* Services panel turns red while any unit is down (see renderServices). */
   .svcp.down { border-color: var(--err);
                box-shadow: 0 0 0 1px var(--err) inset, 0 0 10px #e05f5f33; }
@@ -150,6 +150,15 @@
                transition: width .5s; min-width: 0; }
   .bar > div.t-warn { background: var(--orange); }
   .bar > div.t-crit { background: var(--err); }
+  /* Slider graph relief (POC): a thin history line drawn across the bar
+     width, over the fill, so a spike or sustained climb is visible even
+     though the fill only reports "now". The inline mini-graph sits between
+     a slider's label and its value. */
+  .graphbar { position: relative; }
+  .graphbar .relief { position: absolute; left: 0; top: 0; width: 100%;
+                      height: 100%; pointer-events: none; }
+  .mrow .minigraph { flex: 1 1 auto; min-width: 40px; height: 14px;
+                     margin: 0 10px; align-self: center; }
 
   table { border-collapse: collapse; width: 100%; }
   caption { text-align: left; color: var(--accent); font-weight: 700;
@@ -165,17 +174,18 @@
   td.bad { color: var(--err); }
   tr:nth-child(odd) td { background: #101010; }
 
-  /* Provider row: two columns mirroring the process row above, providers
-     split between them preference-first (top of the left column, then the
-     right one). Each column wraps its chips. */
-  .backends { margin-top: 16px; display: grid; grid-template-columns: 1fr 1fr;
+  /* Provider row: one box, two columns; providers fill the left column
+     top-to-bottom preference-first, then the right one (BACKEND_ORDER /
+     [routing] order), each provider a dot, name line and model line with
+     no box of its own. Column widths and gaps match the old per-provider
+     box layout; below 1100px the columns collapse to one. */
+  .backends { margin-top: 16px; background: var(--panel);
+              border: 1px solid var(--border); border-radius: 8px;
+              padding: 10px 12px; display: grid; grid-template-columns: 1fr 1fr;
               gap: 10px 16px; align-items: start; }
-  @media (max-width: 1100px) { .backends { grid-template-columns: 1fr; } }
   .backends .bcol { display: flex; flex-direction: column; gap: 10px; }
-  .backend {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-    padding: 8px 12px; display: flex; align-items: center; gap: 10px;
-  }
+  .backend { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+  @media (max-width: 1100px) { .backends { grid-template-columns: 1fr; } }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--err); flex: none; }
   .dot.on { background: var(--accent); }
   .dot.warn { background: var(--orange); }
@@ -231,8 +241,15 @@
 </div>
 
 <div class="procrow">
-  <div class="pleft">
+  <div class="pcol">
     <div class="pbox">
+      <div class="meter">
+        <div class="mrow">
+          <span class="name cpu" id="cpu-temp-name">CPU temp</span>
+          <span class="vals"><span id="cpu-temp-val">--</span></span>
+        </div>
+        <div class="bar"><div id="cpu-temp-bar" style="width:0%"></div></div>
+      </div>
       <div class="meter">
         <div class="mrow">
           <span class="name cpu" id="cpu-name">CPU load</span>
@@ -240,6 +257,14 @@
             <span class="pct" id="cpu-threads"></span></span>
         </div>
         <div class="bar"><div id="cpu-bar" style="width:0%"></div></div>
+      </div>
+      <div class="meter">
+        <div class="mrow">
+          <span class="name cpu">CPU power</span>
+          <span class="vals"><span id="cpu-power-val">--</span>
+            <span class="pct" id="cpu-power-pct"></span></span>
+        </div>
+        <div class="bar graphbar"><div id="cpu-power-bar" style="width:0%"></div><canvas class="relief" id="cpu-power-relief" width="260" height="18"></canvas></div>
       </div>
       <table>
         <caption>Top 10 by CPU</caption>
@@ -250,41 +275,6 @@
       </table>
     </div>
 
-    <!-- GPU load and power sliders, under the CPU box and above Services.
-         Both bars read percent of capacity, the same language as the CPU,
-         RAM, and VRAM sliders, so one tier threshold set colors all of them.
-         The box hides itself until the card reports, so a host without a
-         GPU shows no empty panel. -->
-    <div class="pbox" id="gpu-box" hidden>
-      <div class="meter">
-        <div class="mrow">
-          <span class="name gpu">GPU load</span>
-          <span class="vals"><span id="gpu-val">--</span>
-            <span class="pct" id="gpu-temp"></span></span>
-        </div>
-        <div class="bar"><div id="gpu-bar" style="width:0%"></div></div>
-      </div>
-      <div class="meter" id="gpu-power-meter">
-        <div class="mrow">
-          <span class="name gpu">GPU power</span>
-          <span class="vals"><span id="gpu-power-val">--</span>
-            <span class="pct" id="gpu-power-pct"></span></span>
-        </div>
-        <div class="bar"><div id="gpu-power-bar" style="width:0%"></div></div>
-      </div>
-    </div>
-
-    <div class="svcp">
-      <div class="cap">
-        <span class="title">Services</span>
-        <span class="meta" id="svc-meta">loading...</span>
-      </div>
-      <div class="svcgrid" id="svcs"></div>
-      <div class="svcnote" id="svc-note"></div>
-    </div>
-  </div>
-
-  <div class="pstack">
     <div class="pbox">
       <div class="meter">
         <div class="mrow">
@@ -302,7 +292,39 @@
         <tbody id="procs-ram"></tbody>
       </table>
     </div>
-    <div class="pbox">
+  </div>
+
+  <div class="pcol">
+    <!-- GPU temp, load, power and VRAM sliders with the top 3 VRAM clients,
+         top of the right column. Load and power read percent of capacity;
+         the temp bar reads degrees on a 0-100 °C scale, so the fill percent
+         equals the temperature and the 60/85 °C tier marks color it, the
+         same language as the Temp tile. The box hides itself until the card
+         reports, so a host without a GPU shows no empty panel. -->
+    <div class="pbox" id="gpu-box" hidden>
+      <div class="meter">
+        <div class="mrow">
+          <span class="name gpu">GPU temp</span>
+          <span class="vals"><span id="gpu-temp-val">--</span></span>
+        </div>
+        <div class="bar"><div id="gpu-temp-bar" style="width:0%"></div></div>
+      </div>
+      <div class="meter">
+        <div class="mrow">
+          <span class="name gpu">GPU load</span>
+          <canvas class="minigraph" id="gpu-load-graph" width="120" height="14"></canvas>
+          <span class="vals"><span id="gpu-val">--</span></span>
+        </div>
+        <div class="bar"><div id="gpu-bar" style="width:0%"></div></div>
+      </div>
+      <div class="meter" id="gpu-power-meter">
+        <div class="mrow">
+          <span class="name gpu">GPU power</span>
+          <span class="vals"><span id="gpu-power-val">--</span>
+            <span class="pct" id="gpu-power-pct"></span></span>
+        </div>
+        <div class="bar"><div id="gpu-power-bar" style="width:0%"></div></div>
+      </div>
       <div class="meter">
         <div class="mrow">
           <span class="name gpu">GPU VRAM</span>
@@ -319,7 +341,44 @@
         <tbody id="procs-gpu"></tbody>
       </table>
     </div>
+
+    <!-- Disk space box: the capacity bars (the old Disk space tile) over
+         the disk I/O percent slider. The slider fill follows the server's
+         windowed EWMA hot flag, the same orange/red the I/O tile uses. -->
+    <div class="pbox">
+      <div class="dbars" id="disk-bars"></div>
+      <div class="meter">
+        <div class="mrow">
+          <span class="name" id="disk-io-name">Disk I/O</span>
+          <span class="vals"><span id="disk-io-val">--</span>
+            <span class="pct" id="disk-io-meta"></span></span>
+        </div>
+        <div class="bar"><div id="disk-io-bar" style="width:0%"></div></div>
+      </div>
+    </div>
+
+    <!-- Net I/O percent slider: share of the internet link speed, windowed
+         like the disk slider, same server hot flags. -->
+    <div class="pbox">
+      <div class="meter">
+        <div class="mrow">
+          <span class="name" id="net-io-name">Net I/O</span>
+          <span class="vals"><span id="net-io-val">--</span>
+            <span class="pct" id="net-io-meta"></span></span>
+        </div>
+        <div class="bar"><div id="net-io-bar" style="width:0%"></div></div>
+      </div>
+    </div>
   </div>
+</div>
+
+<div class="svcp">
+  <div class="cap">
+    <span class="title">Services</span>
+    <span class="meta" id="svc-meta">loading...</span>
+  </div>
+  <div class="svcgrid" id="svcs"></div>
+  <div class="svcnote" id="svc-note"></div>
 </div>
 
 <div class="backends" id="backends">
@@ -347,7 +406,8 @@
 
 <script>
 "use strict";
-// Row 1: speed, power, diskfree. Row 2: temp, load, io.
+// Row 1: speed, power, temp. Row 2: load, io. The Disk space tile moved to
+// the process row's right column; renderDiskTile feeds its box directly.
 const TILES = [
   // speed has its own renderer (renderSpeedTile): decode headline, unit and
   // figure row built at tile-creation time. Its graph is drawn by that
@@ -358,7 +418,6 @@ const TILES = [
   // .promoted) and is rendered by renderPowerSub, not by the generic loop.
   { key: "power",  label: "GPU Power (VRAM)", subonly: true,
     graphs: [{ histKey: "power_w", label: "power (W)", color: "#3fe0a5" }] },
-  { key: "diskfree", label: "Disk space", nograph: true, bars: true },
   // temp has its own renderer (per-sensor spans, threshold tiers): no fmt/sub.
   // Graphs carry the Load tile's sensor colors, so a swatch means the same
   // sensor everywhere: CPU orange, GPU green.
@@ -422,11 +481,14 @@ function tier(kind, v) {
 
 // Meter fill for a percentage of capacity: width plus the tier background,
 // so the load sliders and the context fill change color on the same marks.
-function setBar(id, pct) {
+// kind picks the threshold family: "load" (default) for percent-of-capacity
+// readouts, "temp" for the degree sliders, whose 0-100 °C scale makes the
+// fill percent equal the temperature.
+function setBar(id, pct, kind) {
   const bar = document.getElementById(id);
   if (!bar) return;
   bar.style.width = Math.min(Math.max(pct, 0), 100) + "%";
-  bar.className = tier("load", pct).trim();
+  bar.className = tier(kind || "load", pct).trim();
 }
 
 // Power / VRAM sub-line: GPU watts (orange above idle draw plus margin, red
@@ -479,11 +541,8 @@ function renderIoTile(ref, s, hd) {
     // "speed / max": each value in its own unit (KB/s below 1 MB/s), the
     // max being the capacity the speed derives from (speed / pct x 100 =
     // cap): disk = io_disk_max_mbs, net = configured internet speed
-    const rateUnit = v => v >= 1
-      ? (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "") + " MB/s"
-      : Math.round(v * 1000) + " KB/s";
     const rate = derived == null ? "--"
-      : rateUnit(derived) + " / " + rateUnit(cap);
+      : ioRateUnit(derived) + " / " + ioRateUnit(cap);
     const line = el("div", "ioline");
     line.append(el("span", hot || "", name + " " + pct(avg) +
                    (trend ? " " + arrow[trend] : "")),
@@ -573,6 +632,41 @@ function sparkline(cv, data, color) {
   ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
   ctx.fillStyle = color + "33"; ctx.fill();
+}
+
+// Thin history relief line over a slider bar (POC): polyline across the
+// window with no fill, so a spike reads as a spike against the "now" fill.
+// baseMax anchors the scale to the bar's reference (power cap, full scale);
+// a value beyond it stretches the scale so the tallest spike still fits.
+// Sharpness: the backing store is sized to the CSS box times
+// devicePixelRatio and the line drawn in CSS pixels. A fixed small backing
+// store stretched by CSS (and again by HiDPI scaling) is what made the
+// stroke fuzzy: the 1px line landed across several device pixels.
+function reliefLine(cv, data, color, baseMax) {
+  const rect = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if (cv.width !== w) cv.width = w;
+  if (cv.height !== h) cv.height = h;
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.scale(dpr, dpr);
+  const vals = data.filter(v => v != null);
+  if (vals.length < 2) return;
+  const top = Math.max(baseMax || 0, ...vals, 1e-9);
+  const n = data.length, cw = cv.width / dpr, ch = cv.height / dpr;
+  ctx.beginPath();
+  let started = false;
+  for (let i = 0; i < n; i++) {
+    const v = data[i];
+    if (v == null) continue;
+    const x = (i / (n - 1)) * cw;
+    const y = ch - (v / top) * (ch - 2) - 1;
+    if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
 }
 
 // dual series: fillKey drawn filled, lineKey drawn as a line on top
@@ -787,6 +881,14 @@ function fmtTps(v) {
   return v.toFixed(0);
 }
 
+// MB/s formatting shared by the I/O tile's meta line and the Disk/Net I/O
+// percent sliders' dim slots: KB/s below 1 MB/s, one decimal above.
+function ioRateUnit(v) {
+  return v >= 1
+    ? (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "") + " MB/s"
+    : Math.round(v * 1000) + " KB/s";
+}
+
 // Max context tokens a backend reports for one model, or null when neither
 // source answers. The server keys cards by the model id it saw, so the lookup
 // falls back to a case-insensitive match on the displayed name.
@@ -901,10 +1003,6 @@ async function tick() {
     const ref = tileRefs[t.key];
     if (t.key === "speed") { renderSpeedTile(ref, d); continue; }
     if (t.key === "io") { renderIoTile(ref, s, d.hist || {}); continue; }
-    if (t.bars) {
-      renderDiskTile(ref, s.disks || []);   // Disk space only; IO moved to the I/O tile
-      continue;
-    }
     let cur;
     if (t.key === "temp") cur = s;
     else if (t.key === "power") cur = s;
@@ -953,8 +1051,8 @@ async function tick() {
   document.getElementById("ctx-pct").className = "cv" + tier("load", pct);
   setBar("ctx-bar", pct != null ? pct : 0);
 
-  // GPU VRAM slider (bottom half of the RAM box), same tier language as the
-  // RAM slider above it: percent of the card's VRAM, used over total in GB.
+  // GPU VRAM slider (bottom of the GPU box), same tier language as the RAM
+  // slider: percent of the card's VRAM, used over total in GB.
   if (s.vram_total_gb != null) {
     const p = 100*s.vram_used_gb/s.vram_total_gb;
     document.getElementById("vram-val").textContent = s.vram_used_gb.toFixed(1)+" / "+s.vram_total_gb.toFixed(1)+" GB";
@@ -962,12 +1060,67 @@ async function tick() {
     setBar("vram-bar", p);
   }
 
-  // system ram slider (right half of the process row)
+  // system ram slider (left column, under the CPU box)
   if (s.ram_total_gb != null) {
     const p = 100*s.ram_used_gb/s.ram_total_gb;
     document.getElementById("ram-val").textContent = s.ram_used_gb.toFixed(1)+" / "+s.ram_total_gb.toFixed(1)+" GB";
     document.getElementById("ram-pct").textContent = p.toFixed(0)+"%";
     setBar("ram-bar", p);
+  }
+
+  // Disk I/O and Net I/O percent sliders (right column): the server's
+  // windowed EWMA percent of capacity, the same numbers the I/O tile's
+  // lines show. Coloring follows the server's hysteresis hot flags instead
+  // of a threshold tier: orange "over" above 0.6x the threshold, red "crit"
+  // at the threshold. The dim slot carries the derived MB/s over capacity
+  // like the I/O tile's meta line; the window goes in the name.
+  const ioArrow = { up: "\u2191", down: "\u2193", flat: "\u2192" };
+  const ioHot = hot => hot === "crit" ? "t-crit" : hot === "over" ? "t-warn" : "";
+  const ioWindow = s.io_window_s ? " (" + s.io_window_s + " s avg)" : "";
+  document.getElementById("disk-io-name").textContent = "Disk I/O" + ioWindow;
+  document.getElementById("net-io-name").textContent = "Net I/O" + ioWindow;
+  for (const [pre, avg, hot, trend, cap] of [
+      ["disk-io", s.io_disk_avg, s.io_disk_hot, s.io_disk_trend,
+       s.io_disk_capacity_mbs != null ? s.io_disk_capacity_mbs
+         : s.io_disk_max_mbs],
+      ["net-io", s.io_net_avg, s.io_net_hot, s.io_net_trend,
+       s.io_net_max_mbs]]) {
+    // percent from the ROUNDED average, so the bar only moves when the
+    // displayed number changes (same rule as the I/O tile)
+    const shown = avg == null ? null : Math.round(avg);
+    const derived = shown == null || cap == null ? null : shown / 100 * cap;
+    const vEl = document.getElementById(pre + "-val");
+    vEl.textContent = shown == null ? "--"
+      : shown + " %" + (trend ? " " + ioArrow[trend] : "");
+    vEl.className = ioHot(hot);
+    document.getElementById(pre + "-meta").textContent =
+      derived == null || cap == null ? ""
+        : "  " + ioRateUnit(derived) + " / " + ioRateUnit(cap);
+    const bar = document.getElementById(pre + "-bar");
+    bar.style.width = (shown == null ? 0 : Math.min(shown, 100)) + "%";
+    bar.className = ioHot(hot);
+  }
+
+  // capacity bars in the disk box: the old Disk space tile's content,
+  // rendered into the box directly
+  renderDiskTile({ bars: document.getElementById("disk-bars") }, s.disks || []);
+
+  // cpu temp slider (above the cpu load slider): shows the server's plain
+  // mean over cpu_temp_window seconds (default 10 s), the same split as the
+  // cpu load slider (slider = mean, Temp tile = instantaneous). Degrees on a
+  // 0-100 °C scale, so the bar fill percent equals the temperature; the
+  // value text and the fill carry the temp tier colors (orange 60, red
+  // 85 °C), the same marks the Temp tile uses. The window goes in the
+  // title, the way the CPU load slider names its averaging window.
+  document.getElementById("cpu-temp-name").textContent =
+    "CPU temp" + (s.cpu_temp_window_s ? " (" + s.cpu_temp_window_s + " s avg)" : "");
+  const cpuTemp = s.cpu_temp_avg != null ? s.cpu_temp_avg : s.cpu_temp_c;
+  if (cpuTemp != null) {
+    const t = cpuTemp;
+    const tv = document.getElementById("cpu-temp-val");
+    tv.textContent = t.toFixed(0) + " \u00b0";
+    tv.className = tier("temp", t).trim();
+    setBar("cpu-temp-bar", t, "temp");
   }
 
   // cpu load slider (left half of the process row). The bar and the number are
@@ -985,22 +1138,48 @@ async function tick() {
     setBar("cpu-bar", cpuAvg);
   }
 
-  // GPU load and power sliders (left column, in the box under the CPU one).
-  // Load is the card's busy percent; power is watts against the hwmon cap, so
-  // both bars read percent of capacity and take the same tier colors as the
-  // CPU, RAM, and VRAM sliders. The dim slot on the load row carries the
-  // hottest sensor, the way the CPU row carries the thread count. The box
-  // stays hidden until the card reports, so a host with no GPU shows no empty
-  // panel.
+  // CPU power slider: package watts from the RAPL energy delta, percent of
+  // the long_term constraint cap (constraint_0_max_power_uw). The thin
+  // relief line across the bar is the POC: recent cpu_power_w history on
+  // the cap scale (stretched if a spike exceeds it), so sustained climbs
+  // and single spikes show against the "now" fill. Needs the RAPL energy
+  // file readable (scripts/60-powercap.rules); without it the value stays
+  // "--" like the Power tile degrades.
+  const cpuCap = s.cpu_power_cap_w;
+  document.getElementById("cpu-power-val").textContent =
+    s.cpu_power_w == null ? "--"
+      : s.cpu_power_w.toFixed(0) + " W" + (cpuCap ? "  of " + cpuCap.toFixed(0) + " W" : "");
+  const cpuP = (cpuCap && s.cpu_power_w != null) ? 100 * s.cpu_power_w / cpuCap : null;
+  document.getElementById("cpu-power-pct").textContent =
+    cpuP != null ? cpuP.toFixed(0) + "%" : "";
+  setBar("cpu-power-bar", cpuP != null ? cpuP : 0);
+  reliefLine(document.getElementById("cpu-power-relief"),
+    (d.hist || {}).cpu_power_w || [], "#f2b04c", cpuCap);
+
+  // GPU temp, load and power sliders (left column, in the box under the CPU
+  // one). Load is the card's busy percent and power is watts against the
+  // hwmon cap, so both bars read percent of capacity and take the load tier
+  // colors; the temp bar reads degrees on a 0-100 °C scale with the temp
+  // tier colors, the same marks as the Temp tile. The box stays hidden until
+  // the card reports, so a host with no GPU shows no empty panel.
   const gpuBox = document.getElementById("gpu-box");
   if (s.gpu_pct != null || s.power_w != null) {
     if (gpuBox) gpuBox.hidden = false;
+    if (s.temp_c != null) {
+      const t = s.temp_c;
+      const tv = document.getElementById("gpu-temp-val");
+      tv.textContent = t.toFixed(0) + " \u00b0";
+      tv.className = tier("temp", t).trim();
+      setBar("gpu-temp-bar", t, "temp");
+    }
     if (s.gpu_pct != null) {
       document.getElementById("gpu-val").textContent = s.gpu_pct + " %";
-      document.getElementById("gpu-temp").textContent =
-        s.temp_c != null ? s.temp_c.toFixed(0) + " \u00b0C" : "";
       setBar("gpu-bar", s.gpu_pct);
     }
+    // inline history line between the label and the value (POC): gpu_pct
+    // over the last window, on the 0-100 % scale the bar uses
+    reliefLine(document.getElementById("gpu-load-graph"),
+      (d.hist || {}).gpu_pct || [], "#3fe0a5", 100);
     if (s.power_w != null) {
       const cap = s.power_cap_w;
       const meter = document.getElementById("gpu-power-meter");
@@ -1016,8 +1195,8 @@ async function tick() {
     }
   }
 
-  // top 10 process tables under the two sliders, plus the top 3 VRAM
-  // consumers under the GPU slider in the RAM box
+  // top 10 process tables under the CPU and RAM sliders, plus the top 3
+  // VRAM clients under the GPU sliders in the GPU box
   const tp = s.top_procs || {};
   renderProcs("procs-cpu", tp.cpu, "cpu");
   renderProcs("procs-ram", tp.ram, "ram");
@@ -1031,9 +1210,9 @@ async function tick() {
   // so a dead GPU server is visible instead of silently missing.
   // rows are newest-first, so row 0 is the single last-used model overall:
   // it alone is highlighted, and switching provider unhighlights the rest.
-  // Two columns mirror the process row above: the first half of the
-  // preference-ordered list fills the left column, the rest the right one,
-  // so reading order stays preference-first (down the left, then the right).
+  // One box, two columns: the first half of the preference-ordered list
+  // fills the left column top-to-bottom, the rest the right one, so the
+  // reading order stays preference-first (down the left, then the right).
   const lastReq = (d.requests||[])[0];
   const bdAll = d.backends || [];
   const half = Math.ceil(bdAll.length / 2);

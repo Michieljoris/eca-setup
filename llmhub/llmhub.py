@@ -57,6 +57,9 @@ IO_WINDOW_S = 30.0
 # mean of the 1 Hz cpu_pct samples whose timestamps fall inside the window,
 # so a single busy second cannot spike the bar.
 CPU_WINDOW_S = 30.0
+# Smoothing window for the CPU temp slider ([metrics] cpu_temp_window): the
+# same ring-style plain mean applied to the 1 Hz cpu_temp_c samples.
+CPU_TEMP_WINDOW_S = 10.0
 IO_DISK_THRESHOLD_PCT = 80.0
 IO_NET_THRESHOLD_PCT = 80.0
 IO_HOT_K = 3
@@ -238,6 +241,7 @@ def load_config(path):
         "port": int(proxy.get("port", 8377)),
         "interval": float(metrics.get("interval", 1.0)),
         "cpu_window": float(metrics.get("cpu_window", CPU_WINDOW_S)),
+        "cpu_temp_window": float(metrics.get("cpu_temp_window", CPU_TEMP_WINDOW_S)),
         "gpu_card": metrics.get("gpu_card", ""),
         "disks": list(metrics.get("disks", ["/home", "/root"])),
         "svc_script": services.get("script") or SERVICES_SCRIPT,
@@ -462,6 +466,7 @@ class Sampler:
         self.state = {}
         self._prev_cpu = None
         self._cpu_ring = collections.deque()   # [(time, cpu_pct)] for cpu_pct_avg
+        self._cpu_temp_ring = collections.deque()  # [(time, cpu_temp_c)] for cpu_temp_avg
         self._prev_rapl = None
         self._prev_disk = None
         self._prev_net = None
@@ -507,8 +512,9 @@ class Sampler:
         self._prev_cpu = (total, idle)
         return None
 
-    def cpu_pct_avg(self, pct):
-        """Plain mean of cpu_pct over the last cpu_window seconds.
+    def _ring_mean(self, ring, window_s, v):
+        """Plain mean of the samples whose timestamps fall inside the last
+        window_s seconds.
 
         Samples are kept with their timestamps and pruned on read, so the
         window stays wall-clock wide whatever the sampling interval is. The
@@ -516,15 +522,21 @@ class Sampler:
         moving instead of blank until the window fills.
         """
         now = time.time()
-        ring = self._cpu_ring
-        if pct is not None:
-            ring.append((now, pct))
-        while ring and now - ring[0][0] > self.cfg["cpu_window"]:
+        if v is not None:
+            ring.append((now, v))
+        while ring and now - ring[0][0] > window_s:
             ring.popleft()
-        vals = [v for _, v in ring if v is not None]
+        vals = [x for _, x in ring if x is not None]
         if not vals:
             return None
         return round(sum(vals) / len(vals), 1)
+
+    def cpu_pct_avg(self, pct):
+        return self._ring_mean(self._cpu_ring, self.cfg["cpu_window"], pct)
+
+    def cpu_temp_avg(self, temp):
+        return self._ring_mean(self._cpu_temp_ring,
+                               self.cfg["cpu_temp_window"], temp)
 
     def nproc(self):
         try:
@@ -552,6 +564,19 @@ class Sampler:
             de += rng or prng
         self._prev_rapl = (e, rng)
         return round(max(0, de) / 1e6, 1)  # delta uJ per second of sampling
+
+    def cpu_power_cap_w(self):
+        """CPU package power cap (W) from the RAPL long_term constraint
+        (constraint_0_max_power_uw, e.g. PL1 125 W on this i5); None when
+        unreadable or unset (0). constraint_0_power_limit_uw is not used:
+        the kernel reports an effectively unlimited value there."""
+        if not self.rapl_pkg:
+            return None
+        v = read_first_line(f"{self.rapl_pkg}/constraint_0_max_power_uw")
+        if not (v and v.isdigit()):
+            return None
+        w = int(v) / 1e6
+        return round(w, 1) if w > 0 else None
 
     def disk_mbs(self):
         """Sum read/write deltas of real disks (nvme/sd/vd), MB/s. Devices
@@ -989,6 +1014,10 @@ class Sampler:
             v = read_first_line(f"{self.cpu_hwmon}/temp1_input")
             if v and v.isdigit():
                 s["cpu_temp_c"] = round(int(v) / 1000.0, 1)
+        # smoothed twin of cpu_temp_c: the CPU temp slider shows this one,
+        # the Temp tile keeps the instantaneous value
+        s["cpu_temp_avg"] = self.cpu_temp_avg(s.get("cpu_temp_c"))
+        s["cpu_temp_window_s"] = int(self.cfg["cpu_temp_window"])
         if self.sys_temp_input:
             v = read_first_line(self.sys_temp_input)
             if v and v.isdigit():
@@ -1001,6 +1030,7 @@ class Sampler:
         if ssd_temps:
             s["ssd_temp_c"] = ssd_temps
         s["cpu_power_w"] = self.cpu_power_w()
+        s["cpu_power_cap_w"] = self.cpu_power_cap_w()
         r, w = self.disk_mbs()
         s["disk_read_mbs"] = round(r, 1) if r is not None else None
         s["disk_write_mbs"] = round(w, 1) if w is not None else None

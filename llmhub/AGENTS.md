@@ -104,7 +104,13 @@
    `max_energy_range_uj`; the kernel exposes it 0400 root-only, so
    `scripts/60-powercap.rules` must be installed to `/etc/udev/rules.d` and
    triggered once — without it `cpu_power_w` stays None and the Power tile
-   degrades to GPU-only). Dashboard-wise, CPU temp and system temp share
+   degrades to GPU-only). The CPU power slider's cap comes from the RAPL
+   long_term constraint (`constraint_0_max_power_uw`, PL1 125 W here;
+   `constraint_0_power_limit_uw` reports an effectively unlimited value and
+   is not used). POC relief lines: the CPU power bar carries a thin
+   `cpu_power_w` history line over the fill (cap scale, stretched if a
+   spike exceeds it), and the GPU load row carries an inline `gpu_pct`
+   history line between label and value; both use `reliefLine`. Dashboard-wise, CPU temp and system temp share
    the GPU temp tile (`Temp`: headline `Sys / CPU / GPU`, second line
    `SSDn ...` in the headline font via class `.sub.temp-line`, one labelled
    graph per sensor — CPU first in orange, then GPU in green, the same sensor
@@ -145,11 +151,15 @@
    `/api/stats` `token_totals`, printed through `fmtK` with the exact
    counts on the hover title. The totals are lifetime (process), kept in
    `RequestLog.totals`, not derived from the 60-row `recent` window.
-4. Two smoothed/sourced numbers are easy to re-break:
+4. Smoothed/sourced numbers are easy to re-break:
    - The CPU load slider shows `cpu_pct_avg`, a wall-clock mean over
      `[metrics] cpu_window` (default 30 s) kept in `Sampler._cpu_ring` with
      timestamps and pruned on read; `cpu_pct` itself stays instantaneous for
      the Load tile and its graph.
+   - The CPU temp slider mirrors it: `cpu_temp_avg`, a plain mean over
+     `[metrics] cpu_temp_window` (default 10 s) kept in
+     `Sampler._cpu_temp_ring`; `cpu_temp_c` stays instantaneous for the Temp
+     tile. Both sliders share `Sampler._ring_mean`.
    - Provider context windows come from `b["ctx_window"]`, keyed by model id:
      `/v1/models` card fields first, then `backend_metrics()` reading
      `max_model_len` out of vllm's `cache_config` labels in the same single
