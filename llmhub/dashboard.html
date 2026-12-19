@@ -104,23 +104,27 @@
   .tile .ctxfill .cbar > div { height: 100%; background: var(--accent);
                                border-radius: 2px; transition: width .5s; }
 
-  /* Row between the Disks box and the providers/services row: a CPU load
-     slider over the top 10 CPU consumers, a RAM slider over the top 10
-     memory consumers. */
+  /* Row between the Disks box and the provider row: one row with the CPU
+     load box on the left (top 10 CPU consumers, Services box underneath it)
+     and a stacked column on the right: System RAM slider over the top 10
+     memory consumers, GPU VRAM slider over the top 3 VRAM consumers. The
+     provider boxes flow left to right on the row below. */
   .procrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
-             margin-top: 16px; }
+             margin-top: 16px; align-items: start; }
   @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
   .pbox { background: var(--panel); border: 1px solid var(--border);
           border-radius: 8px; padding: 10px 12px; }
+  /* Right column: the two RAM boxes stacked as separate panels. */
+  .pstack { display: flex; flex-direction: column; gap: 16px; }
   .pbox .meter { margin-bottom: 8px; }
   .pbox caption { color: var(--dim); font-weight: normal; font-size: 12px; }
   .pbox th.pname, .pbox td.pname { text-align: left; }
   .pbox td.pname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 
-  .mid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 16px; margin-top: 16px; }
-  @media (max-width: 1100px) { .mid { grid-template-columns: 1fr; } }
-  .mid .backends { margin-top: 0; }
-  .mid .svcp { margin-top: 0; }
+  /* Left column of the process row: the CPU box with the Services box
+     underneath it; the provider boxes flow on their own row below. */
+  .pleft { display: flex; flex-direction: column; gap: 16px; }
+  .pleft .svcp { margin-top: 0; }
   /* Services panel turns red while any unit is down (see renderServices). */
   .svcp.down { border-color: var(--err);
                box-shadow: 0 0 0 1px var(--err) inset, 0 0 10px #e05f5f33; }
@@ -131,6 +135,7 @@
   .meter .mrow .name { font-weight: 700; }
   .meter .mrow .name.cpu { color: var(--accent); }
   .meter .mrow .name.ram { color: var(--accent); }
+  .meter .mrow .name.gpu { color: var(--accent); }
   .meter .mrow .vals { color: var(--text); }
   .meter .mrow .vals .pct { color: var(--dim); margin-left: 8px; }
   .bar { height: 18px; background: #232323; border-radius: 4px; overflow: hidden; }
@@ -153,7 +158,13 @@
   td.bad { color: var(--err); }
   tr:nth-child(odd) td { background: #101010; }
 
-  .backends { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
+  /* Provider row: two columns mirroring the process row above, providers
+     split between them preference-first (top of the left column, then the
+     right one). Each column wraps its chips. */
+  .backends { margin-top: 16px; display: grid; grid-template-columns: 1fr 1fr;
+              gap: 10px 16px; align-items: start; }
+  @media (max-width: 1100px) { .backends { grid-template-columns: 1fr; } }
+  .backends .bcol { display: flex; flex-direction: column; gap: 10px; }
   .backend {
     background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
     padding: 8px 12px; display: flex; align-items: center; gap: 10px;
@@ -213,54 +224,76 @@
 </div>
 
 <div class="procrow">
-  <div class="pbox">
-    <div class="meter">
-      <div class="mrow">
-        <span class="name cpu" id="cpu-name">CPU load</span>
-        <span class="vals"><span id="cpu-val">--</span>
-          <span class="pct" id="cpu-threads"></span></span>
+  <div class="pleft">
+    <div class="pbox">
+      <div class="meter">
+        <div class="mrow">
+          <span class="name cpu" id="cpu-name">CPU load</span>
+          <span class="vals"><span id="cpu-val">--</span>
+            <span class="pct" id="cpu-threads"></span></span>
+        </div>
+        <div class="bar"><div id="cpu-bar" style="width:0%"></div></div>
       </div>
-      <div class="bar"><div id="cpu-bar" style="width:0%"></div></div>
+      <table>
+        <caption>Top 10 by CPU</caption>
+        <thead><tr>
+          <th>PID</th><th class="pname">PROCESS</th><th>% CPU</th>
+        </tr></thead>
+        <tbody id="procs-cpu"></tbody>
+      </table>
     </div>
-    <table>
-      <caption>Top 10 by CPU</caption>
-      <thead><tr>
-        <th>PID</th><th class="pname">PROCESS</th><th>% CPU</th>
-      </tr></thead>
-      <tbody id="procs-cpu"></tbody>
-    </table>
+
+    <div class="svcp">
+      <div class="cap">
+        <span class="title">Services</span>
+        <span class="meta" id="svc-meta">loading...</span>
+      </div>
+      <div class="svcgrid" id="svcs"></div>
+      <div class="svcnote" id="svc-note"></div>
+    </div>
   </div>
 
-  <div class="pbox">
-    <div class="meter">
-      <div class="mrow">
-        <span class="name ram">System RAM</span>
-        <span class="vals"><span id="ram-val">--</span>
-          <span class="pct" id="ram-pct"></span></span>
+  <div class="pstack">
+    <div class="pbox">
+      <div class="meter">
+        <div class="mrow">
+          <span class="name ram">System RAM</span>
+          <span class="vals"><span id="ram-val">--</span>
+            <span class="pct" id="ram-pct"></span></span>
+        </div>
+        <div class="bar"><div id="ram-bar" style="width:0%"></div></div>
       </div>
-      <div class="bar"><div id="ram-bar" style="width:0%"></div></div>
+      <table>
+        <caption>Top 10 by memory</caption>
+        <thead><tr>
+          <th>PID</th><th class="pname">PROCESS</th><th>MEM</th>
+        </tr></thead>
+        <tbody id="procs-ram"></tbody>
+      </table>
     </div>
-    <table>
-      <caption>Top 10 by memory</caption>
-      <thead><tr>
-        <th>PID</th><th class="pname">PROCESS</th><th>MEM</th>
-      </tr></thead>
-      <tbody id="procs-ram"></tbody>
-    </table>
+    <div class="pbox">
+      <div class="meter">
+        <div class="mrow">
+          <span class="name gpu">GPU VRAM</span>
+          <span class="vals"><span id="vram-val">--</span>
+            <span class="pct" id="vram-pct"></span></span>
+        </div>
+        <div class="bar"><div id="vram-bar" style="width:0%"></div></div>
+      </div>
+      <table>
+        <caption>Top 3 by VRAM</caption>
+        <thead><tr>
+          <th>PID</th><th class="pname">PROCESS</th><th>VRAM</th>
+        </tr></thead>
+        <tbody id="procs-gpu"></tbody>
+      </table>
+    </div>
   </div>
 </div>
 
-<div class="mid">
-  <div class="backends" id="backends"></div>
-
-  <div class="svcp">
-    <div class="cap">
-      <span class="title">Services</span>
-      <span class="meta" id="svc-meta">loading...</span>
-    </div>
-    <div class="svcgrid" id="svcs"></div>
-    <div class="svcnote" id="svc-note"></div>
-  </div>
+<div class="backends" id="backends">
+  <div class="bcol" id="backends-l"></div>
+  <div class="bcol" id="backends-r"></div>
 </div>
 
 <div class="footer">
@@ -587,7 +620,7 @@ function renderProcs(id, rows, kind) {
     tr.append(el("td", null, String(r.pid)), name,
       el("td", null, kind === "cpu"
         ? (r.cpu_pct == null ? "--" : r.cpu_pct.toFixed(1) + " %")
-        : fmtMem(r.rss_mib)));
+        : fmtMem(kind === "gpu" ? r.vram_mib : r.rss_mib)));
     tb.append(tr);
   }
 }
@@ -873,6 +906,15 @@ async function tick() {
   document.getElementById("ctx-pct").className = "cv" + tier("load", pct);
   setBar("ctx-bar", pct != null ? pct : 0);
 
+  // GPU VRAM slider (bottom half of the RAM box), same tier language as the
+  // RAM slider above it: percent of the card's VRAM, used over total in GB.
+  if (s.vram_total_gb != null) {
+    const p = 100*s.vram_used_gb/s.vram_total_gb;
+    document.getElementById("vram-val").textContent = s.vram_used_gb.toFixed(1)+" / "+s.vram_total_gb.toFixed(1)+" GB";
+    document.getElementById("vram-pct").textContent = p.toFixed(0)+"%";
+    setBar("vram-bar", p);
+  }
+
   // system ram slider (right half of the process row)
   if (s.ram_total_gb != null) {
     const p = 100*s.ram_used_gb/s.ram_total_gb;
@@ -896,10 +938,12 @@ async function tick() {
     setBar("cpu-bar", cpuAvg);
   }
 
-  // top 10 process tables under the two sliders
+  // top 10 process tables under the two sliders, plus the top 3 VRAM
+  // consumers under the GPU slider in the RAM box
   const tp = s.top_procs || {};
   renderProcs("procs-cpu", tp.cpu, "cpu");
   renderProcs("procs-ram", tp.ram, "ram");
+  renderProcs("procs-gpu", s.gpu_procs, "gpu");
 
   // backends
   // d.backends arrives in provider preference order (llmhub's BACKEND_ORDER /
@@ -909,9 +953,17 @@ async function tick() {
   // so a dead GPU server is visible instead of silently missing.
   // rows are newest-first, so row 0 is the single last-used model overall:
   // it alone is highlighted, and switching provider unhighlights the rest.
+  // Two columns mirror the process row above: the first half of the
+  // preference-ordered list fills the left column, the rest the right one,
+  // so reading order stays preference-first (down the left, then the right).
   const lastReq = (d.requests||[])[0];
-  const bd = document.getElementById("backends"); bd.textContent = "";
-  for (const b of (d.backends||[])) {
+  const bdAll = d.backends || [];
+  const half = Math.ceil(bdAll.length / 2);
+  const bd = [document.getElementById("backends-l"),
+              document.getElementById("backends-r")];
+  bd[0].textContent = ""; bd[1].textContent = "";
+  for (const [i, b] of bdAll.entries()) {
+    const bdCol = bd[i < half ? 0 : 1];
     const e = el("div", "backend");
     e.append(el("span", "dot" + (b.online?" on":"")));
     const col = el("div");
@@ -950,7 +1002,7 @@ async function tick() {
     }
     col.append(meta);
     if (!b.online && b.error) col.append(el("div", "berr", b.error));
-    e.append(col); bd.append(e);
+    e.append(col); bdCol.append(e);
   }
 
   // services box (server runs scripts/check-services.sh on an interval)

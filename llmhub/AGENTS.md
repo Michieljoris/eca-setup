@@ -194,8 +194,9 @@
 3. New sampler fields: add to `Sampler.sample()` only; history keys flow
    into `/api/stats` automatically, and a tile shows one through its
    `TILES[].graphs` entry (`{histKey, label, color}`). Structured fields
-   (lists of rows, like `top_procs`) are skipped by `Sampler.run` when it
-   fills the history deques, so they stay out of `/api/stats` `hist`.
+   (lists of rows, like `top_procs` and `gpu_procs`) are skipped by
+   `Sampler.run` when it fills the history deques, so they stay out of
+   `/api/stats` `hist`.
 4. Backend additions are config-only (`[[backend]]` blocks); avoid
    hardcoding names other than in docs/tests and `BACKEND_ORDER`, which is the
    one name list on purpose: it is a preference, not a backend definition, and

@@ -107,7 +107,9 @@ same backend, and only the bare name is sent upstream.
   "/root"]`), system RAM, network rx/tx MB/s plus cumulative totals
   (loopback excluded), uptime, OS name, codename nickname, kernel and
   installed ROCm version, plus the top 10 processes by CPU and by resident
-  memory. The GPU card is auto-detected (largest
+  memory, and VRAM per compute client from the KFD sysfs table
+  (`/sys/class/kfd/kfd/proc/<pid>/vram_*`, summed per pid) for the top 3 by
+  VRAM. The GPU card is auto-detected (largest
   VRAM); override with `metrics.gpu_card`.
 - Process CPU reads `/proc/<pid>/stat` utime+stime deltas between samples and
   divides by the thread count, so a column sums to about the system CPU %
@@ -143,9 +145,11 @@ same backend, and only the bare name is sent upstream.
   `local  context limit: 500K  probe round trip: 12ms`; the probe figure is the time llmhub's own
   `/v1/models` request to that backend took, not a generation speed. The model
   line carries the url and the model names only.
-- A two-panel row sits under the Disks box: a CPU load slider over the top 10
-  processes by CPU, and a System RAM slider over the top 10 processes by
-  memory. The CPU slider shows the mean of the last 30 s of samples
+- A two-panel row sits under the Disks box: the CPU load panel on the left
+  (top 10 processes by CPU, empty space below it), and on the right a stacked
+  column of two panels: the System RAM slider over the top 10 processes by
+  memory, then the GPU VRAM slider over the top 3 processes by VRAM. The CPU
+  slider shows the mean of the last 30 s of samples
   (`[metrics] cpu_window`), named "CPU load (30 s avg)" the way the I/O tile
   names its averaging window; the Load tile keeps the instantaneous percent.
 - The Disks box reads SMART wear counters per physical disk (power-on

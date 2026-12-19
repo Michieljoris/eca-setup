@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import ssl
+import stat as statmod
 import struct
 import subprocess
 import sys
@@ -658,6 +659,55 @@ class Sampler:
         by_ram = sorted(rows, key=lambda r: -r["rss_mib"])[:limit]
         return {"cpu": by_cpu, "ram": by_ram, "procs": len(rows)}
 
+    def kfd_gpu_procs(self):
+        """VRAM per compute client from the KFD sysfs table, [(pid, vram_bytes)].
+
+        /sys/class/kfd/kfd/proc/<pid>/ holds one directory per compute client
+        with pasid, queues, and one suffixed counter file per queue group:
+        vram_<gid> is the VRAM that client has mapped in bytes. A client can
+        own several groups, so its total is the sum over vram_* files. Empty
+        when no compute process is attached, or when the directory is not
+        readable (the ECA sandbox cannot see the host's KFD table).
+        """
+        base = "/sys/class/kfd/kfd/proc"
+        out = []
+        try:
+            pids = os.listdir(base)
+        except OSError:
+            return out
+        for pid in pids:
+            d = f"{base}/{pid}"
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            total = 0
+            for n in names:
+                if not n.startswith("vram"):
+                    continue
+                v = read_first_line(f"{d}/{n}")
+                if v and v.isdigit():
+                    total += int(v)
+            if total:
+                out.append((int(pid), total))
+        return out
+
+    def gpu_procs(self):
+        """Top 3 processes by VRAM, attributed through the KFD client table.
+
+        The KFD table gives pid and vram bytes but no process name, so each
+        name is read back from /proc/<pid>/comm; a pid that already exited
+        keeps its "pid <n>" placeholder. vram_mib follows the same MiB/GB
+        rounding as the system-RAM rows, so one formatter renders both.
+        """
+        rows = []
+        for pid, vram in self.kfd_gpu_procs():
+            name = read_first_line(f"/proc/{pid}/comm") or f"pid {pid}"
+            rows.append({"pid": pid, "name": name,
+                         "vram_mib": round(vram / 1048576.0, 1)})
+        rows.sort(key=lambda r: -r["vram_mib"])
+        return rows[:3]
+
     def rocm_version(self):
         """Installed ROCm version, from the core package's version file."""
         for p in ("/opt/rocm/.info/version", "/opt/rocm/core/.info/version"):
@@ -960,6 +1010,9 @@ class Sampler:
         # ranked process tables for the CPU / RAM row; not a sparkline series,
         # so run() leaves it out of the history deques
         s["top_procs"] = self.top_procs()
+        # VRAM per compute client, for the GPU half of the RAM box; same
+        # structured-field rule as top_procs, so run() keeps it out of hist.
+        s["gpu_procs"] = self.gpu_procs()
         up = self.uptime()
         if up is not None:
             s["uptime_s"] = round(up)
