@@ -103,6 +103,12 @@
                          overflow: hidden; margin-top: 3px; }
   .tile .ctxfill .cbar > div { height: 100%; background: var(--accent);
                                border-radius: 2px; transition: width .5s; }
+  /* Speed tile token totals: cumulative generated tokens split by provider
+     group (local loopback providers vs internet providers), small and dim
+     just under the tile label; the hover title carries the exact counts,
+     the same auditability rule as the context window readout. */
+  .tile .toktotals { color: var(--dim); font-size: 11px; margin: 2px 0 4px;
+                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* Row between the Disks box and the provider row: one row with the CPU
      load box on the left (top 10 CPU consumers, Services box underneath it)
@@ -485,7 +491,7 @@ for (const t of TILES) {
     const wrap = el("div", "graph"); wrap.append(cap, c);
     return { wrap, cv: c, histKey: g.histKey, color: g.color, dual: g.dual, sw: sw };
   }) : null;
-  let unit = null, stat = null;
+  let unit = null, stat = null, tokTotals = null;
   if (spd) {
     // header row: tile label on the left, context fill on the right (the
     // meter that lived in the mid column moved up here)
@@ -503,11 +509,14 @@ for (const t of TILES) {
     cbar.append(cFill);
     ctx.append(ctop, ctok, cbar);
     head.append(lab, ctx);
+    // cumulative generated-token totals per provider group, just under the
+    // tile label; renderSpeedTile fills it from d.token_totals
+    tokTotals = el("div", "toktotals", "");
     const line = el("div", "spd");
     unit = el("span", "unit", "tok/s");
     line.append(val, unit);
     stat = el("div", "statrow");
-    d.append(head, line, stat);
+    d.append(head, tokTotals, line, stat);
   } else {
     d.append(lab);
     if (val) d.append(val, sub);
@@ -517,7 +526,7 @@ for (const t of TILES) {
   if (graphs) graphs.forEach(g => d.append(g.wrap));
   if (cv) d.append(cv);
   tilesDiv.append(d);
-  tileRefs[t.key] = { tile: d, val, sub, bars, cv, graphs, unit, stat, lab };
+  tileRefs[t.key] = { tile: d, val, sub, bars, cv, graphs, unit, stat, lab, tokTotals };
 }
 
 function sparkline(cv, data, color) {
@@ -817,6 +826,19 @@ function renderSpeedTile(ref, d) {
     ["e2e", e2e == null ? "--" : e2e.toFixed(1) + " tok/s", false],
     ["ttft", fmtDur(ttft), false],
   ]);
+
+  // Cumulative generated tokens per provider group: server-side lifetime
+  // totals (not the 60-row request window), local loopback providers vs
+  // internet providers, plus the total of both. fmtK keeps the figures
+  // compact like the other token readouts; the hover title carries the
+  // exact counts so the rounding stays auditable.
+  const tt = d.token_totals || {};
+  const loc = tt.local || 0, net = tt.internet || 0;
+  ref.tokTotals.textContent = "tokens inferred: local " + fmtK(loc) +
+    " \u00b7 internet " + fmtK(net) + " \u00b7 total " + fmtK(loc + net);
+  ref.tokTotals.title = loc.toLocaleString("en-US") + " local + " +
+    net.toLocaleString("en-US") + " internet = " +
+    (loc + net).toLocaleString("en-US") + " tokens";
 
   // Labelled graph (Load box style): decode speed of completed requests,
   // oldest first; the live estimate is appended so the trace moves during a

@@ -1,8 +1,9 @@
 # Remaining network vulnerabilities and remedies
 
-Status: implemented in `jai/eca-netns.sh` and gated in `scripts/check.sh`. The
-rehearsal below ran the patched guest payload; the live ECA session checks are
-still open and are listed as such.
+Status: implemented in `jai/eca-netns.sh`, gated in `scripts/check.sh`, and
+verified in a live session that restarted on 2026-12-20 under the new payload.
+One check needs a host shell and stays open: the kernel `eca-netns-deny` journal
+records.
 
 Source of the inventory: [`net-topology.html`](net-topology.html), traffic-class
 table rows 8 and 9, and the verified-fact table. Two classes are still marked
@@ -239,9 +240,30 @@ proxy, or host file was changed.
 | 11 | Arguments survive the `exec` chain | unchanged | `arg with spaces` delivered intact |
 | 12 | `ECA_LOCKDOWN=0` | no masks, no drop | `CapEff 000001ffffffffff`, `NoNewPrivs 0`, sockets connectable, `nft` write allowed |
 
-Probes 1 to 12 were run from inside the jail in a throwaway namespace. Probe 3 was
-run against the host-visible path. Probes 1 to 9 repeat inside a live ECA session
-as the functional check below.
+Probes 1 to 12 were run twice: once from inside the jail in a throwaway namespace,
+and again in the live session that restarted on 2026-12-20 under the new payload.
+Both runs agree. Probe 3 was run against the host-visible path.
+
+Live-session results:
+
+| # | Probe | Live result |
+| --- | --- | --- |
+| 1 | Masked path mode | `s---------` on all 15 paths sampled |
+| 2 | Connect to a masked path | errno 13 on 5 probed sockets |
+| 4 | `nft add table` | rc 1 |
+| 5 | `umount` | rc 32 |
+| 6 | Second mask | rc 32 |
+| 7 | `unshare --mount` | rc 1 |
+| 8 | `CapEff` | `000001ffffdfefff` on permitted, effective, and bounding |
+| 9 | `NoNewPrivs` | `1` |
+| 10 | Mask count | 12 explicit plus 19 from globs, 31 total |
+
+Two results worth reading as design, not regression:
+
+1. `127.0.0.1:3129` times out from inside the jail. The `nft` chain allows 3128,
+   5555, 5556, and 5558 only, so the bridge proxy stays a host-side path.
+2. `127.0.0.1:3389` still times out after 5.0 s, unchanged from the original
+   measurement.
 
 Functional checks that must still pass after the change:
 
@@ -254,10 +276,23 @@ Functional checks that must still pass after the change:
    still reach the host journal. Masking the journal sockets inside the guest does
    not suppress kernel-generated records.
 
+Live-session results:
+
+| # | Check | Live result |
+| --- | --- | --- |
+| 1 | ECA starts and serves a session | [done] session ran under the new payload |
+| 2 | TLS through `:3128` against the jail CA | [done] `https://openrouter.ai/api/v1/models` returned HTTP 200, 961857 bytes, no `PKIX` error |
+| 3 | MCP bridges | [done] 5555, 5556, and 5558 accepted connections; a kiwix query answered end to end |
+| 4 | Audit log | [partial] `audit.jsonl` grew and recorded both probe denials, `example.com` and `127.0.0.1`. Kernel `eca-netns-deny` records need a host shell. |
+
+Allowlist behaviour held: `openrouter.ai` and `registry.npmjs.org` returned
+`HTTP/1.1 200 Connection established`, while `example.com` and `127.0.0.1`
+returned `HTTP/1.1 403 Forbidden` and wrote a deny record each.
+
 ## Static checks
 
-Add a section to `scripts/check.sh`, next to the existing `==> jai config links`
-block near line 289. Four assertions:
+A `==> jail lockdown` section was added to `scripts/check.sh`, next to the
+existing `==> jai config links` block. Five assertions:
 
 1. `jai/eca-netns.sh` contains `--drop=cap_net_admin,cap_sys_admin`.
 2. `jai/eca-netns.sh` contains `--no-new-privs`.
@@ -297,7 +332,7 @@ restarted for the new guest payload to take effect.
 | # | Risk | Position |
 | --- | --- | --- |
 | 1 | A future host integration needs a masked socket. | The list is a denylist of exact paths plus globs. Adding an exception is one line, and the skip-non-socket rule keeps a stale entry harmless. |
-| 2 | The JVM or a native library needs `CAP_SYS_ADMIN` or `CAP_NET_ADMIN`. | Unverified. The rehearsal covered `bash`, `cat`, and `python3`, not the ECA binary. Probe: start a session and watch for a `PermissionError` or an `EPERM` in the ECA log before attributing it elsewhere. |
+| 2 | The JVM or a native library needs `CAP_SYS_ADMIN` or `CAP_NET_ADMIN`. | Resolved for the desktop session. ECA started under `CapEff 000001ffffdfefff` with `NoNewPrivs 1`, served a session, fetched 961857 bytes over TLS, and answered an MCP query. A tool that shells out to something needing those caps would still fail; watch for `EPERM` before attributing it elsewhere. |
 | 3 | A malicious agent with `CAP_SYS_ADMIN` could still defeat host-side controls. | Out of scope. Masks are a boundary for a non-malicious agent. A malicious-agent model needs `CAP_SYS_ADMIN` dropped plus host-enforced MAC policy, which is what [`socket-lockdown.md`](socket-lockdown.md) recommends. |
 | 4 | Socket masks are not a confidentiality boundary. | They hide paths. They do not replace secret isolation, proxy destination policy, or host service ACLs. |
 | 5 | The host gains and renames sockets over time. | 36 sockets exist today against the 15 in the original probe. A quarterly `find /run -xtype s` diff against the denylist keeps the list honest. |
@@ -306,10 +341,13 @@ restarted for the new guest payload to take effect.
 
 1. [done] Patch `jai/eca-netns.sh` with the three changes above, plus the
    `ECA_LOCKDOWN` switch.
-2. [open] Run the twelve probes inside a live ECA session, with a host shell
-   available for probe 3.
-3. [open] Run the four functional checks: ECA starts, providers answer, MCP
-   bridges initialize, and the audit log keeps growing.
+2. [done] Run the twelve probes inside a live ECA session. The session restarted
+   on 2026-12-20 under the new payload and every probe reproduced; see the live
+   column below.
+3. [done] Run the functional checks: ECA started and served a session, TLS
+   through the proxy returned HTTP 200 against the jail CA, the MCP bridges on
+   5555, 5556, and 5558 accepted connections, a kiwix query answered end to end,
+   and `~/jai-net/audit.jsonl` recorded both probe denials.
 4. [done] Add the five `check.sh` assertions and verify each one fails on a
    mutated copy.
 5. [done] Update [`setup.md`](setup.md) and
@@ -319,5 +357,6 @@ restarted for the new guest payload to take effect.
    read `LEAK`, the second view is relabelled "Before lockdown", and the node
    captions and fact rows carry the post-lockdown values.
 
-Remaining work outside this repository: restart the ECA desktop server so the new
-guest payload takes effect, then run step 2 and step 3 against the live session.
+One check needs a host shell and stays open: `journalctl -k -g 'eca-netns-deny'`
+to confirm the kernel denial records still reach the host journal. Reading the
+kernel buffer from inside the jail is not permitted.

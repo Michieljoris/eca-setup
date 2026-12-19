@@ -14,6 +14,7 @@ Stdlib only. Run: python3 llmhub.py [--config path]
 import argparse
 import asyncio
 import collections
+import ipaddress
 import json
 import os
 import re
@@ -1083,12 +1084,32 @@ class Sampler:
 
 # ------------------------------------------------------------ requests ----
 
+def backend_group(backend):
+    """Provider group for the token totals: "local" when the backend host is
+    a loopback or private-LAN address (paiton, strata, radiance, ...), else
+    "internet" (openrouter, moonshot, ...). Classified from the URL host,
+    not from a name list, so a backend added in config lands in the right
+    group with no code change."""
+    host = backend_hostport(backend)[1].lower()
+    if host == "localhost":
+        return "local"
+    try:
+        return "local" if ipaddress.ip_address(host).is_private else "internet"
+    except ValueError:
+        return "internet"
+
+
 class RequestLog:
-    """Tracks in-flight requests and a recent-request log."""
+    """Tracks in-flight requests, a recent-request log, and lifetime token
+    totals. The recent deque is a 60-row window; the totals never expire,
+    they reset only with the process."""
 
     def __init__(self):
         self.inflight = []          # list of dicts
         self.recent = collections.deque(maxlen=60)
+        # cumulative generated (output) tokens per provider group, grouped
+        # by backend_group(); published as /api/stats token_totals
+        self.totals = {"local": 0, "internet": 0}
         self.lock = __import__("threading").Lock()
         self._seq = 0
 
@@ -1098,6 +1119,7 @@ class RequestLog:
             "id": self._seq,
             "time": datetime.now().strftime("%H:%M:%S"),
             "backend": backend["name"], "model": model,
+            "group": backend_group(backend),
             "status": "running", "prompt": prompt_tokens, "reused": 0,
             "output": None, "tok_s": None, "duration": None,
             "t0": time.time(), "first_tok": None,
@@ -1119,9 +1141,17 @@ class RequestLog:
                    if isinstance(decode, (int, float)) else decode,
                    duration=round(time.time() - rec["t0"], 1))
         with self.lock:
+            if output:
+                # tokens this request generated count toward its group's
+                # lifetime total; error paths carry the partial output
+                self.totals[rec["group"]] += output
             if rec in self.inflight:
                 self.inflight.remove(rec)
             self.recent.appendleft(rec)
+
+    def totals_snapshot(self):
+        with self.lock:
+            return dict(self.totals)
 
     def snapshot(self):
         with self.lock:
@@ -1977,6 +2007,7 @@ def build_stats(cfg, log, shared):
         "requests": rows,
         "live": live,
         "ctx": ctx,
+        "token_totals": log.totals_snapshot(),
         "backends": [{
             "name": b["name"], "url": b["url"], "online": b["online"],
             "latency_ms": b["latency_ms"], "error": b["error"],

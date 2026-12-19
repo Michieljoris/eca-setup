@@ -32,7 +32,13 @@
    everything else under `/v1/` goes to `proxy_openai`.
 4. `proxy_openai` — forces `stream: true` + `stream_options.include_usage`
    upstream, decodes chunked SSE, timestamps tokens, reassembles a JSON
-   response for non-streaming clients, records a row in `RequestLog`.
+   response for non-streaming clients, records a row in `RequestLog`, and
+   accumulates lifetime generated-token totals per provider group
+   (`RequestLog.totals`, published as `/api/stats` `token_totals`). The group
+   comes from `backend_group()`: loopback or private-LAN host => `local`
+   (paiton, strata, radiance, ...), any other host => `internet` (openrouter,
+   moonshot, ...). Address-based, not name-based, so a backend added in
+   config lands in the right group without touching a list.
 5. Routing (`pick_backend`): request `"backend"` field, then `name/model`
    alias in the model string, then model-name match, then the highest
    preference online backend. Backends are matched by name from config, not
@@ -133,7 +139,12 @@
    swatch follows the curve colour while streaming; the server stores no
    speed history in the sampler. Live rows carry `output`, `ttft`,
    and `since_first_tok`, which is what makes the live decode estimate
-   `(output - 1) / since_first_tok` possible.
+   `(output - 1) / since_first_tok` possible. The tile also carries the
+   cumulative generated-token line (`.toktotals`, 11 px, just under the
+   tile label): local vs internet group totals and their sum from
+   `/api/stats` `token_totals`, printed through `fmtK` with the exact
+   counts on the hover title. The totals are lifetime (process), kept in
+   `RequestLog.totals`, not derived from the 60-row `recent` window.
 4. Two smoothed/sourced numbers are easy to re-break:
    - The CPU load slider shows `cpu_pct_avg`, a wall-clock mean over
      `[metrics] cpu_window` (default 30 s) kept in `Sampler._cpu_ring` with
