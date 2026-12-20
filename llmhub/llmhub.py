@@ -463,12 +463,14 @@ def read_gpu_metrics_bin(dev):
     out["mem_activity"] = umc_act
     out["power_w"] = power if power < 0xFFFE else None
     # walk forward for clocks / throttle / pcie link (v1 layout, 2-byte aligned)
-    # base-relative offsets: current clocks 54, throttle 68,
-    # fan 72, pcie width 74, pcie speed 76
-    if len(d) >= base + 78:
-        cur_gfx, cur_uclk = struct.unpack("<HH", d[base + 54:base + 58])
-        throttle = struct.unpack("<I", d[base + 68:base + 72])[0]
-        pcie_w, pcie_s = struct.unpack("<HH", d[base + 74:base + 78])
+    # base-relative offsets: current gfx clock 50, current mem clock 54,
+    # throttle 66, pcie width 70, pcie speed 72. The old offsets (54/58)
+    # landed one field late and reported the memory-clock minimums
+    # (96/25 MHz) instead of the live clocks, so the readout never moved.
+    if len(d) >= base + 74:
+        cur_gfx, cur_uclk = struct.unpack("<HH", d[base + 50:base + 54])
+        throttle = struct.unpack("<I", d[base + 66:base + 70])[0]
+        pcie_w, pcie_s = struct.unpack("<HH", d[base + 70:base + 74])
         out["gfxclk"] = cur_gfx if cur_gfx < 0xFFFE else None
         out["uclk"] = cur_uclk if cur_uclk < 0xFFFE else None
         out["throttling"] = bool(throttle)
@@ -1478,6 +1480,14 @@ def probe_backends(cfg, shared, log):
                 b["kv_usage"] = None
                 b["queue_running"] = None
                 b["queue_waiting"] = None
+        # kv-cache history for the dashboard's KV slider relief line: the
+        # newest reading of this cycle (first backend that reports one,
+        # else None), one entry per probe cycle
+        kv_hist = shared.setdefault("kv_hist",
+                                    collections.deque(maxlen=HISTORY))
+        kv = next((b["kv_usage"] for b in cfg["backends"]
+                   if b.get("kv_usage") is not None), None)
+        kv_hist.append(kv)
         time.sleep(max(5.0, interval * 5))
 
 
@@ -1801,6 +1811,12 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
     body = json.dumps(req).encode()
 
     rec = log.start(backend, model)
+    # every exit path must finish the record: the normal and error paths
+    # below call log.finish, and the finally guard catches the paths that
+    # never reach them (client disconnect mid-stream, task cancellation),
+    # which otherwise left the request in inflight forever and pinned the
+    # dashboard's "in flight" count at 1
+    finished = False
     prompt_tokens = None
     completion_tokens = 0
     reused = 0
@@ -1850,6 +1866,7 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
                 err_body += c
             await send_raw(writer, status_code, err_body, "application/json")
             log.finish(rec, f"error {status_code}", output=0)
+            finished = True
             return
 
         # stream the body, chunked decoding if needed
@@ -2013,11 +2030,22 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
         log.finish(rec, status, prompt=prompt_tokens, reused=reused,
                    output=p_out, tok_s=tok_s, ttft=ttft,
                    prefill=prefill, decode=decode)
+        finished = True
         cw.close()
     except (ConnectionError, asyncio.IncompleteReadError, OSError) as e:
         await send_json(writer, 502, {"error": f"backend {backend['name']}: {e}"})
         log.finish(rec, "error", output=completion_tokens)
+        finished = True
     finally:
+        if not finished:
+            # client went away (or the task was cancelled) before the stream
+            # completed: close the record so inflight does not keep it
+            try:
+                cw.close()
+            except NameError:
+                pass
+            log.finish(rec, "aborted", prompt=prompt_tokens, reused=reused,
+                       output=completion_tokens)
         try:
             writer.close()
         except OSError:
@@ -2209,17 +2237,30 @@ def build_stats(cfg, log, shared):
     inflight_prompt = sum(r["prompt"] or 0 for r in live)
     ctx = {"prompt_tokens": inflight_prompt or None,
            "inflight": len(live), "kv_usage": None, "ctx_window": None}
-    for b in cfg["backends"]:
-        if b.get("kv_usage") is not None:
-            ctx["kv_usage"] = b["kv_usage"]
-        if b["ctx_window"]:
-            ctx["ctx_window"] = list(b["ctx_window"].values())[0]
+    # the KV slider belongs to one backend: the one serving the live
+    # requests when any are in flight, else the one reporting kv_usage.
+    # The old loop took whichever backend came last in config order, so an
+    # unrelated online provider (unsloth, 1M context) overwrote paiton's
+    # 500K window on the readout.
+    kv_backend = next((b for b in cfg["backends"]
+                       if b.get("kv_usage") is not None), None)
+    for r in live:
+        b = next((b for b in cfg["backends"] if b["name"] == r["backend"]),
+                 None)
+        if b is not None and b.get("kv_usage") is not None:
+            kv_backend = b
+            break
+    if kv_backend is not None:
+        ctx["kv_usage"] = kv_backend["kv_usage"]
+        if kv_backend["ctx_window"]:
+            ctx["ctx_window"] = list(kv_backend["ctx_window"].values())[0]
     return {
         "sample": sample,
         "hist": hist,
         "requests": rows,
         "live": live,
         "ctx": ctx,
+        "kv_hist": list(shared.get("kv_hist") or []),
         "token_totals": log.totals_snapshot(),
         "backends": [{
             "name": b["name"], "url": b["url"], "online": b["online"],
@@ -2256,7 +2297,9 @@ def main():
     cfg = load_config(args.config)
     sampler = Sampler(cfg)
     shared = {"sample": {}, "hist": collections.defaultdict(
-        lambda: collections.deque(maxlen=HISTORY))}
+        lambda: collections.deque(maxlen=HISTORY)),
+        # kv-cache usage history, filled by probe_backends each cycle
+        "kv_hist": collections.deque(maxlen=HISTORY)}
     # token totals survive restarts through a state file next to the config
     persist_path = os.path.join(os.path.dirname(os.path.abspath(args.config)),
                                 "llmhub-tokens.json")

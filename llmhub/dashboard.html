@@ -25,14 +25,21 @@
   h1 #osinfo { position: absolute; left: 50%; transform: translateX(-50%); }
   h1 #uptime { position: absolute; right: 0; top: 0; }
 
+  /* Top row boxes stretch to the row height: every box matches the
+     tallest one (GPU + inference), so their bottoms line up. */
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
   @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
   .tile {
     background: var(--panel); border: 1px solid var(--border);
-    border-radius: 8px; padding: 10px 12px 6px; min-height: 118px;
+    border-radius: 8px; padding: 10px 12px 6px;
     display: flex; flex-direction: column;
   }
-  .tile .label { color: var(--dim); margin-bottom: 2px; }
+  /* tile head: label left, compact stat figures right (cache hit /
+     in flight), baseline aligned */
+  .tilehead { display: flex; justify-content: space-between;
+              align-items: baseline; gap: 12px; }
+  .tilehead .hdstat { margin: 0; }
+  .tile .label { color: var(--accent); font-weight: 700; margin-bottom: 2px; }
   .tile .value { font-size: 19px; font-weight: 700; line-height: 1.2; }
   /* Threshold tiers, one palette for the whole dashboard: white while the
      value is normal, orange at the warn mark, red at the critical mark.
@@ -53,6 +60,21 @@
   .statrow .k { color: var(--dim); }
   .statrow .v { color: var(--text); font-weight: 700; }
   .statrow .v.hi { color: var(--accent); }
+  /* same label/value look outside .statrow: the e2e figure in parens
+     after the Decode slider label */
+  .mrow .k { color: var(--dim); font-size: 12px; }
+  .mrow .v { color: var(--text); font-weight: 700; font-size: 12px; }
+  /* decode label row: the left cluster (Decode (e2e xx tok/s)) anchors
+     left, the speed figure right. The e2e slot holds a fixed min-width
+     with tabular numerals, so a figure update never shifts the row;
+     white-space: pre keeps the space inside the "(e2e " span, which
+     flex would otherwise collapse. */
+  .mrow .lblgrp { display: flex; align-items: baseline; flex: 1;
+                  min-width: 0; }
+  .mrow .lblgrp .name { margin-right: 4px; }
+  .mrow .lblgrp .k { white-space: pre; }
+  .mrow .lblgrp .e2e-slot { min-width: 10ch; font-variant-numeric:
+                            tabular-nums; white-space: pre; }
   /* Capacity bars: the Disk space panel in the top row (the old Disk space
      tile), rendered by renderDiskTile. */
   .dbars { margin-top: 4px; }
@@ -74,19 +96,6 @@
                 align-items: center; gap: 5px; }
   .tile .gcap .swatch { width: 8px; height: 8px; border-radius: 2px;
                         display: inline-block; }
-  /* Speed tile header: tile label left, context fill right (moved here from
-     the old meter in the mid column). */
-  .tile .tilehead { display: flex; justify-content: space-between;
-                    align-items: flex-start; gap: 10px; }
-  .tile .ctxfill { flex: none; text-align: right; font-size: 11px;
-                   color: var(--dim); min-width: 140px; }
-  .tile .ctxfill .ctop { display: flex; justify-content: flex-end; gap: 5px; }
-  .tile .ctxfill .cv { color: var(--accent); font-weight: 700; font-size: 13px; }
-  .tile .ctxfill .ctok { white-space: nowrap; margin-top: 1px; }
-  .tile .ctxfill .cbar { height: 4px; background: #232323; border-radius: 2px;
-                         overflow: hidden; margin-top: 3px; }
-  .tile .ctxfill .cbar > div { height: 100%; background: var(--accent);
-                               border-radius: 2px; transition: width .5s; }
   /* Speed tile token totals: cumulative generated tokens split by provider
      group (local loopback providers vs internet providers), small and dim
      just under the tile label; the hover title carries the exact counts,
@@ -144,6 +153,31 @@
   .graphbar .relief { position: absolute; left: 0; top: 0; width: 100%;
                       height: 100%; pointer-events: none; }
   .bar.light { background: #d8d8d8; }
+  /* Combined clock slider: one box, one standard 18px bar split into
+     two 9px horizontal bands. The gfx clock fill moves in the top band,
+     the memory-controller clock in the bottom band; a hairline splits
+     the bands. The label row carries both values. */
+  .clockslider .bar.double { position: relative; }
+  /* compact one-line readout: no gap before the /max figure, no wrap */
+  .clockslider .mrow .vals { white-space: nowrap; }
+  .clockslider .mrow .vals .pct { margin-left: 0; }
+  .clockslider .bar.double > div {
+    position: absolute; left: 0; border-radius: 0;
+    transition: width .5s, background .3s;
+  }
+  .clockslider .bar.double > #gfx-bar { top: 0; height: 50%; }
+  .clockslider .bar.double > #uclk-bar { bottom: 0; height: 50%; }
+  /* the band split: a full-width hairline at the 50% mark, drawn over
+     both fills left to right regardless of their widths */
+  .clockslider .bar.double::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 50%;
+    height: 1px; margin-top: -0.5px; background: #232323;
+    pointer-events: none;
+  }
+  .clockslider .bar.double > #gfx-bar.t-warn { background: var(--orange); }
+  .clockslider .bar.double > #gfx-bar.t-crit { background: var(--err); }
+  .clockslider .bar.double > #uclk-bar.t-warn { background: var(--orange); }
+  .clockslider .bar.double > #uclk-bar.t-crit { background: var(--err); }
 
   table { border-collapse: collapse; width: 100%; }
   caption { text-align: left; color: var(--accent); font-weight: 700;
@@ -190,6 +224,10 @@
      other box shows live here: the Recent window aggregates and the two GPU
      facts (mem busy, clocks); provider rows and GPU power/VRAM/temp live in
      the backends box and the gpu-box below. */
+  /* inside the top-row grid the panel boxes must not pick up .svcp's
+     16px section margin: that offset is what dropped them below the
+     Speed tile; specificity beats the later .svcp rule */
+  .tiles .infrow { margin-top: 0; }
   .infrow { margin-top: 0; }
   .infrow .igrid { display: grid; grid-template-columns: repeat(2, 1fr);
                    gap: 8px 24px; margin-top: 8px; align-items: start; }
@@ -231,19 +269,32 @@
     <div class="cap">
       <span class="title">GPU + inference</span>
     </div>
-    <div class="igrid">
-      <div>
-        <div class="icap">Recent window</div>
-        <div class="irow"><span class="k">ttft p50 / p95</span><span class="v" id="ir-ttft-p">--</span></div>
-        <div class="irow"><span class="k">decode p50 / p95</span><span class="v" id="ir-decode-p">--</span></div>
-        <div class="irow"><span class="k">cache hit</span><span class="v" id="ir-hit">--</span></div>
-        <div class="irow"><span class="k">in flight</span><span class="v" id="ir-inflight">--</span></div>
+    <!-- sliders stacked in the order the panel reads top-down: the VRAM
+         slider (moved here from the GPU box), the mem busy slider over the
+         mem_activity history, and the kv-cache usage slider over the
+         server's kv_hist; the recent-window figures sit underneath -->
+    <div class="meter">
+      <div class="mrow">
+        <span class="name gpu">GPU VRAM</span>
+        <span class="vals"><span id="vram-val">--</span>
+          <span class="pct" id="vram-pct"></span></span>
       </div>
-      <div>
-        <div class="icap">GPU</div>
-        <div class="irow"><span class="k">mem busy</span><span class="v" id="ir-mem">--</span></div>
-        <div class="irow"><span class="k">clocks gfx / uclk</span><span class="v" id="ir-clk">--</span></div>
+      <div class="bar graphbar light"><div id="vram-bar" style="width:0%"></div><canvas class="relief" id="vram-bar-relief" width="260" height="18"></canvas></div>
+    </div>
+    <div class="meter">
+      <div class="mrow">
+        <span class="name gpu">Mem busy</span>
+        <span class="vals"><span id="mem-busy-val">--</span></span>
       </div>
+      <div class="bar graphbar light"><div id="mem-busy-bar" style="width:0%"></div><canvas class="relief" id="mem-busy-relief" width="260" height="18"></canvas></div>
+    </div>
+    <div class="meter">
+      <div class="mrow">
+        <span class="name gpu">KV cache</span>
+        <span class="vals"><span id="kv-val">--</span>
+          <span class="pct" id="kv-win"></span></span>
+      </div>
+      <div class="bar graphbar light"><div id="kv-bar" style="width:0%"></div><canvas class="relief" id="kv-bar-relief" width="260" height="18"></canvas></div>
     </div>
   </div>
   <div class="svcp infrow tile">
@@ -356,14 +407,8 @@
         </div>
         <div class="bar graphbar light"><div id="gpu-power-bar" style="width:0%"></div><canvas class="relief" id="gpu-power-relief" width="260" height="18"></canvas></div>
       </div>
-      <div class="meter">
-        <div class="mrow">
-          <span class="name gpu">GPU VRAM</span>
-          <span class="vals"><span id="vram-val">--</span>
-            <span class="pct" id="vram-pct"></span></span>
-        </div>
-        <div class="bar graphbar light"><div id="vram-bar" style="width:0%"></div><canvas class="relief" id="vram-bar-relief" width="260" height="18"></canvas></div>
-      </div>
+      <!-- the VRAM slider moved to the GPU + inference panel in the top
+           row; the top-3 VRAM clients table stays here -->
       <table>
         <caption>Top 3 by VRAM</caption>
         <thead><tr>
@@ -494,11 +539,10 @@
 // SSD temps, CPU fan, fans average). renderDiskTile feeds the Disk space
 // box directly.
 const TILES = [
-  // speed has its own renderer (renderSpeedTile): decode headline, unit and
-  // figure row built at tile-creation time. Its graph is drawn by that
-  // renderer (the decode series comes from the request log, not from hist).
-  { key: "speed",  label: "Speed",
-    graphs: [{ label: "decode (tok/s)", color: "#3fe0a5" }] },
+  // speed has its own renderer (renderSpeedTile): decode slider, the
+  // prefill / e2e / ttft stat row and the cache hit / in flight / clocks
+  // row, built at tile-creation time. No graph: the graph was removed.
+  { key: "speed",  label: "Speed", nograph: true },
 ];
 
 function renderBars(ref, rows, kind) {
@@ -583,30 +627,79 @@ for (const t of TILES) {
   }) : null;
   let unit = null, stat = null, tokTotals = null;
   if (spd) {
-    // header row: tile label on the left, context fill on the right (the
-    // meter that lived in the mid column moved up here)
-    const head = el("div", "tilehead");
-    const ctx = el("div", "ctxfill");
-    const cPct = el("span", "cv", "--"); cPct.id = "ctx-pct";
-    const ctop = el("div", "ctop");
-    ctop.append(el("span", null, "ctx"), cPct);
-    const cTok = el("span"); cTok.id = "ctx-tok";
-    const cWin = el("span"); cWin.id = "ctx-win";
-    const ctok = el("div", "ctok");
-    ctok.append(cTok, cWin);
-    const cFill = el("div"); cFill.id = "ctx-bar"; cFill.style.width = "0%";
-    const cbar = el("div", "cbar");
-    cbar.append(cFill);
-    ctx.append(ctop, ctok, cbar);
-    head.append(lab, ctx);
-    // cumulative generated-token totals per provider group, just under the
-    // tile label; renderSpeedTile fills it from d.token_totals
+    // decode slider: the big tok/s number stays the headline; the bar fill
+    // traces it against the recent-window maximum (renderSpeedTile picks the
+    // scale). The context fill moved out of the tile header earlier.
+    const meter = el("div", "meter");
+    const mrow = el("div", "mrow");
+    const dVal = el("span"); dVal.id = "spd-val"; dVal.textContent = "--";
+    const dPct = el("span", "pct"); dPct.id = "spd-scale";
+    const vals = el("span", "vals");
+    vals.append(dVal, dPct);
+    // e2e figure right after the Decode label, in parens, stat-row styling
+    // (dim label, white bold value) so it matches the figures row below.
+    // The left cluster wraps in one flex group so the label row anchors
+    // Decode on the left and the speed figure on the right; the e2e slot
+    // absorbs value-width changes, so updating the figure no longer
+    // shifts the row.
+    const left = el("span", "lblgrp");
+    const dE2e = el("span", "k", "(e2e ");
+    const dE2eV = el("span", "v e2e-slot"); dE2eV.id = "spd-e2e-big";
+    dE2eV.textContent = "--";
+    const dE2eClose = el("span", "k", ")");
+    left.append(el("span", "name gpu", "Decode"), dE2e, dE2eV, dE2eClose);
+    mrow.append(left, vals);
+    const bar = el("div", "bar graphbar light");
+    const dBar = el("div"); dBar.id = "spd-bar"; dBar.style.width = "0%";
+    bar.append(dBar);
+    meter.append(mrow, bar);
+    // one combined clock slider under the decode slider: a single 18px
+    // bar split into two bands, the compute-engine clock (gfx) fill in
+    // the top band and the memory-controller clock (uclk) in the bottom
+    // band. The label row is one compact line: Gfx cur/max · Mem
+    // cur/max MHz, each fill against its own recent-window maximum
+    // (renderSpeedTile)
+    const clkMeter = el("div", "meter clockslider");
+    const row = el("div", "mrow");
+    const gV = el("span"); gV.id = "gfx-val"; gV.textContent = "--";
+    const gS = el("span", "pct"); gS.id = "gfx-scale";
+    const uV = el("span"); uV.id = "uclk-val"; uV.textContent = "--";
+    const uS = el("span", "pct"); uS.id = "uclk-scale";
+    const clkVals = el("span", "vals");
+    clkVals.append(document.createTextNode("Gfx "), gV, gS,
+                document.createTextNode(" \u00b7 Mem "), uV, uS,
+                document.createTextNode(" MHz"));
+    row.append(el("span", "name gpu", "Clocks"), clkVals);
+    const wrap = el("div", "bar light double");
+    const gBar = el("div"); gBar.id = "gfx-bar"; gBar.style.width = "0%";
+    const uBar = el("div"); uBar.id = "uclk-bar"; uBar.style.width = "0%";
+    wrap.append(gBar, uBar);
+    clkMeter.append(row, wrap);
+    // prefill / e2e / ttft stat row: figures of the last completed request
+    // (or the live estimate while streaming)
+    const figures = el("div", "statrow");
+    const pF = el("span"); pF.id = "spd-prefill"; pF.textContent = "--";
+    const eF = el("span"); eF.id = "spd-e2e"; eF.textContent = "--";
+    const tF = el("span"); tF.id = "spd-ttft"; tF.textContent = "--";
+    figures.append(el("span", "k", "prefill"), pF,
+                   el("span", "k", "e2e"), eF,
+                   el("span", "k", "ttft"), tF);
+    // cache hit / in flight: the tile head carries them top right, next
+    // to the Speed label; ids unchanged so renderInfRow still fills them
+    stat = el("div", "statrow hdstat");
+    const hit = el("span"); hit.id = "ir-hit"; hit.textContent = "--";
+    const inflight = el("span"); inflight.id = "ir-inflight"; inflight.textContent = "--";
+    stat.append(el("span", "k", "cache hit"), hit,
+                el("span", "k", "in flight"), inflight);
+    // cumulative generated-token totals per provider group; renderSpeedTile
+    // fills it from d.token_totals. Sits right under the figures row now
+    // that the head takes the cache figures; no auto pin, the box ends
+    // at its content.
     tokTotals = el("div", "toktotals", "");
-    const line = el("div", "spd");
-    unit = el("span", "unit", "tok/s");
-    line.append(val, unit);
-    stat = el("div", "statrow");
-    d.append(head, tokTotals, line, stat);
+    // tile head: Speed label left, cache hit / in flight right
+    const head = el("div", "tilehead");
+    head.append(lab, stat);
+    d.append(head, meter, clkMeter, figures, tokTotals);
   } else {
     d.append(lab);
     if (val) d.append(val, sub);
@@ -964,15 +1057,6 @@ function speedStats(d) {
 }
 
 // decode series for graphs: completed requests oldest first, live estimate
-// appended so the trace moves during a long generation. The "inf" sentinel
-// has no plot point.
-function decodeSeries(st) {
-  const hist = st.done.map(r => r.decode)
-    .filter(v => typeof v === "number").reverse();
-  if (st.streaming && st.decode != null) hist.push(st.decode);
-  return hist;
-}
-
 // percentile of a numeric array, sorted; null when empty
 function pctile(arr, p) {
   if (!arr.length) return null;
@@ -987,23 +1071,75 @@ function cacheHit(rows) {
   return 100 * rows.reduce((a, r) => a + (r.reused || 0), 0) / prompt;
 }
 
-// Speed tile: decode speed is the headline number, the end-to-end rate is a
-// supporting figure, and prefill is listed before any decode figure.
+// Speed tile: the decode slider (headline tok/s over a bar whose full scale
+// is the recent-window maximum), the prefill / e2e / ttft figures, and the
+// cache hit / in flight / clocks row. The decode graph was removed.
 function renderSpeedTile(ref, d) {
   const st = speedStats(d);
   const decode = st.decode;
 
   // decode may be the "inf" sentinel: whole response arrived in one
   // chunk, so there is no per-token interval to report
+  const inf = decode === "inf";
   ref.val.textContent = decode == null ? "--"
-    : (decode === "inf" ? "\u221e" : decode.toFixed(1));
-  ref.unit.textContent = st.streaming ? "tok/s \u00b7 live" : "tok/s";
-  ref.unit.className = "unit" + (st.streaming ? " live" : "");
-  statRow(ref, [
-    ["prefill", fmtTps(st.prefill) + " tok/s", false],
-    ["e2e", st.e2e == null ? "--" : st.e2e.toFixed(1) + " tok/s", false],
-    ["ttft", fmtDur(st.ttft), false],
-  ]);
+    : (inf ? "\u221e" : decode.toFixed(1));
+
+  // slider scale: the highest numeric decode in the recent window, floored
+  // at 100 tok/s so short runs do not make the bar jitter at full; "inf"
+  // fills the bar to the end
+  const vals = st.done.map(r => r.decode).filter(v => typeof v === "number");
+  const scale = Math.max(100, ...vals);
+  const pct = inf ? 100 : (decode != null ? Math.min(100, 100 * decode / scale) : 0);
+  const bar = document.getElementById("spd-bar");
+  if (bar) {
+    bar.style.width = pct + "%";
+    bar.className = tier("load", st.streaming ? 60 : pct).trim();
+  }
+  const valEl = document.getElementById("spd-val");
+  if (valEl) valEl.textContent = ref.val.textContent + " tok/s"
+    + (st.streaming ? " \u00b7 live" : "");
+  const scaleEl = document.getElementById("spd-scale");
+  if (scaleEl) scaleEl.textContent = "of " + Math.round(scale).toLocaleString("en-US") + " max";
+
+  // prefill / e2e / ttft figures of the last completed request (live
+  // estimates while streaming, same source as the old stat row)
+  const setF = (id, txt) => {
+    const e = document.getElementById(id);
+    if (e) e.textContent = txt;
+  };
+  setF("spd-prefill", fmtTps(st.prefill) + " tok/s");
+  // e2e appears twice: the paren figure next to the Decode label and the
+  // figures row below, both from the same number
+  const e2eTxt = st.e2e == null ? "--" : st.e2e.toFixed(1) + " tok/s";
+  setF("spd-e2e-big", e2eTxt);
+  setF("spd-e2e", e2eTxt);
+  setF("spd-ttft", fmtDur(st.ttft));
+
+  // combined clock slider: one bar, two bands; the gfx fill rides the
+  // top band, the uclk fill the bottom; each fill is against its own
+  // recent-window maximum, no floor, so an idle window scales to the
+  // idle clock and a loaded one to boost
+  const s = d.sample || {};
+  const hist = d.hist || {};
+  const clkSlider = (id, cur, histKey) => {
+    const vals = (hist[histKey] || []).filter(v => v != null);
+    const mx = vals.length ? Math.max(...vals) : null;
+    const valEl = document.getElementById(id + "-val");
+    if (valEl) valEl.textContent = cur != null ? cur : "--";
+    const scaleEl = document.getElementById(id + "-scale");
+    if (scaleEl) scaleEl.textContent = mx
+      ? "/" + Math.round(mx).toLocaleString("en-US") : "";
+    const bar = document.getElementById(id + "-bar");
+    if (bar) {
+      const pct = (cur != null && mx) ? Math.min(100, 100 * cur / mx) : 0;
+      bar.style.width = pct + "%";
+      const t = tier("load", pct).trim();
+      bar.classList.remove("t-warn", "t-crit");
+      if (t) bar.classList.add(t);
+    }
+  };
+  clkSlider("gfx", s.gfxclk, "gfxclk");
+  clkSlider("uclk", s.uclk, "uclk");
 
   // Cumulative generated tokens per provider group: server-side lifetime
   // totals (not the 60-row request window), local loopback providers vs
@@ -1017,54 +1153,67 @@ function renderSpeedTile(ref, d) {
   ref.tokTotals.title = loc.toLocaleString("en-US") + " local + " +
     net.toLocaleString("en-US") + " internet = " +
     (loc + net).toLocaleString("en-US") + " tokens";
-
-  // Labelled graph (Load box style): decode speed of completed requests,
-  // oldest first; the live estimate is appended so the trace moves during a
-  // long generation. The swatch follows the curve colour while streaming.
-  const g = (ref.graphs || [])[0];
-  if (g) {
-    const hist = decodeSeries(st);
-    const color = st.streaming ? "#f2b04c" : (g.color || "#3fe0a5");
-    if (g.sw) g.sw.style.background = color;
-    sparkline(g.cv, hist, color);
-  }
 }
 
-// GPU + inference panel beside the Speed tile: the recent-window aggregates
-// over the request log plus the two GPU facts (mem busy, clocks) that no
-// other box shows. The Speed box figures (decode, e2e, prefill, ttft, token
-// totals, ctx) stay in the Speed tile; provider rows and GPU power/VRAM/
-// temp live in the backends box and the gpu-box below. Read-only view: the
-// Speed tile and every other box keep their own renderings.
+// GPU + inference panel beside the Speed tile: the VRAM, mem busy and
+// kv-cache sliders stacked top-down. The cache hit / in flight figures and
+// the GPU clocks moved to the Speed tile's stat row; GPU temp, load and
+// power stay in the gpu-box below, together with the top-3 VRAM clients
+// table. Read-only view: the Speed tile and every other box keep their own
+// renderings.
 function renderInfRow(d) {
   const s = d.sample || {};
   const st = speedStats(d);
-  const set = (id, txt, cls) => {
+  const set = (id, txt) => {
     const e = document.getElementById(id);
     if (!e) return;
     e.textContent = txt;
-    e.className = "v" + (cls ? " " + cls : "");
   };
-  // recent window over the completed request log
+  // cache hit, in flight and clocks: the three spans live in the Speed
+  // tile's stat row now; values come from the recent request log here
   const done = st.done;
-  const ttfts = done.map(r => r.ttft).filter(v => typeof v === "number");
-  const decs = done.map(r => r.decode).filter(v => typeof v === "number");
-  set("ir-ttft-p", ttfts.length
-    ? fmtDur(pctile(ttfts, 0.5)) + " / " + fmtDur(pctile(ttfts, 0.95))
-    : "--");
-  set("ir-decode-p", decs.length
-    ? pctile(decs, 0.5).toFixed(1) + " / " + pctile(decs, 0.95).toFixed(1)
-    : "--");
   const hit = cacheHit(done);
   set("ir-hit", hit == null ? "--" : hit.toFixed(0) + "%");
   set("ir-inflight", String((d.live || []).length));
-  // GPU facts: VRAM bandwidth busy and the two clock domains. Compute load,
-  // temp and power are not repeated here: the gpu-box below already carries
-  // the load graph, the temp slider and the power slider.
-  set("ir-mem", s.mem_activity == null ? "--" : s.mem_activity + " %");
-  set("ir-clk", s.gfxclk == null && s.uclk == null ? "--"
-    : (s.gfxclk == null ? "--" : s.gfxclk) + " / "
-      + (s.uclk == null ? "--" : s.uclk) + " MHz");
+
+  // GPU VRAM slider (top of this panel), same tier language as the RAM
+  // slider: percent of the card's VRAM, used over total in GB. The relief
+  // line traces the server's vram_pct history on the 0-100 % scale.
+  if (s.vram_total_gb != null) {
+    const p = 100*s.vram_used_gb/s.vram_total_gb;
+    document.getElementById("vram-val").textContent = s.vram_used_gb.toFixed(1)+" / "+s.vram_total_gb.toFixed(1)+" GB";
+    document.getElementById("vram-pct").textContent = p.toFixed(0)+"%";
+    setBar("vram-bar", p);
+    reliefLine(document.getElementById("vram-bar-relief"),
+      (d.hist || {}).vram_pct || [], "#000", 100);
+  }
+
+  // mem busy slider: VRAM bandwidth activity percent from gpu_metrics,
+  // relief traces the server's mem_activity history on 0-100 %
+  if (s.mem_activity != null) {
+    document.getElementById("mem-busy-val").textContent = s.mem_activity + " %";
+    setBar("mem-busy-bar", s.mem_activity);
+    reliefLine(document.getElementById("mem-busy-relief"),
+      (d.hist || {}).mem_activity || [], "#000", 100);
+  }
+
+  // kv-cache usage slider (moved here from the old Speed-tile header
+  // readout): percent of the model's KV cache in use, relief traces the
+  // server's kv_hist (one reading per probe cycle, 0-100 % scale). The
+  // context window rides along in the pct slot when known.
+  const ctx = d.ctx || {};
+  let kvPct = null;
+  if (ctx.kv_usage != null)
+    kvPct = ctx.kv_usage <= 1 ? ctx.kv_usage*100 : ctx.kv_usage;
+  document.getElementById("kv-val").textContent =
+    kvPct != null ? kvPct.toFixed(0) + "%" : "--";
+  document.getElementById("kv-val").className = tier("load", kvPct);
+  const win = ctx.ctx_window && (ctx.ctx_window.max_model_len
+    || ctx.ctx_window.context_length || ctx.ctx_window.max_context_length);
+  document.getElementById("kv-win").textContent = win ? " / "+fmtK(win) : "";
+  setBar("kv-bar", kvPct != null ? kvPct : 0);
+  reliefLine(document.getElementById("kv-bar-relief"),
+    d.kv_hist || [], "#000", 100);
 }
 
 async function tick() {
@@ -1098,31 +1247,8 @@ async function tick() {
     for (const g of ref.graphs) sparkline(g.cv, hd[g.histKey] || [], g.color);
   }
 
-  // context fill: prompt tokens in flight, or kv-cache percentage
-  const ctx = d.ctx || {};
-  const win = ctx.ctx_window && (ctx.ctx_window.max_model_len || ctx.ctx_window.context_length || ctx.ctx_window.max_context_length);
-  document.getElementById("ctx-tok").textContent =
-    ctx.prompt_tokens ? fmtK(ctx.prompt_tokens) + (ctx.inflight ? "  ("+ctx.inflight+" in flight)" : "") :
-    (ctx.kv_usage != null ? "kv " + (ctx.kv_usage<=1?(ctx.kv_usage*100).toFixed(0):(ctx.kv_usage).toFixed(0)) + "%" : "--");
-  document.getElementById("ctx-win").textContent = win ? " / "+fmtK(win) : "";
-  let pct = null;
-  if (ctx.kv_usage != null) pct = ctx.kv_usage <= 1 ? ctx.kv_usage*100 : ctx.kv_usage;
-  else if (ctx.prompt_tokens && win) pct = 100*ctx.prompt_tokens/win;
-  document.getElementById("ctx-pct").textContent = pct!=null ? pct.toFixed(0)+"%" : "";
-  document.getElementById("ctx-pct").className = "cv" + tier("load", pct);
-  setBar("ctx-bar", pct != null ? pct : 0);
-
-  // GPU VRAM slider (bottom of the GPU box), same tier language as the RAM
-  // slider: percent of the card's VRAM, used over total in GB. The relief
-  // line traces the server's vram_pct history on the 0-100 % scale.
-  if (s.vram_total_gb != null) {
-    const p = 100*s.vram_used_gb/s.vram_total_gb;
-    document.getElementById("vram-val").textContent = s.vram_used_gb.toFixed(1)+" / "+s.vram_total_gb.toFixed(1)+" GB";
-    document.getElementById("vram-pct").textContent = p.toFixed(0)+"%";
-    setBar("vram-bar", p);
-    reliefLine(document.getElementById("vram-bar-relief"),
-      (d.hist || {}).vram_pct || [], "#000", 100);
-  }
+  // context fill and the GPU VRAM slider moved into renderInfRow (the GPU +
+  // inference panel): the kv-cache slider and the VRAM slider live there now
 
   // system ram slider (left column, under the CPU box); relief traces the
   // server's ram_pct history on the same 0-100 % scale
@@ -1408,10 +1534,11 @@ async function tick() {
   for (const r of (d.requests||[])) {
     const tr = el("tr");
     const st = r.status === "done" ? "Done" : (r.status === "empty" ? "Empty"
-      : (r.status.startsWith("error") ? "Error" : r.status));
+      : (r.status === "aborted" ? "Abort"
+         : (r.status.startsWith("error") ? "Error" : r.status)));
     tr.append(
       el("td", null, r.time),
-      el("td", "status" + (r.status==="done"||r.status==="empty"?"":r.status.startsWith("error")?" err":" run"), st),
+      el("td", "status" + (r.status==="done"||r.status==="empty"?"":(r.status.startsWith("error")||r.status==="aborted")?" err":" run"), st),
       el("td", null, r.backend),
       el("td", null, fmtK(r.prompt)),
       el("td", null, fmtK(r.reused)),
