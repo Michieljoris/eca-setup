@@ -8,26 +8,26 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 echo "==> repo: $REPO"
 
 echo "==> config.json parses"
-python3 -m json.tool "$REPO/eca-config/config.json" > /dev/null
+python3 -m json.tool "$REPO/eca-config/config.json" >/dev/null
 echo "  ok"
 
 echo "==> desktop preferences parse"
-python3 -m json.tool "$REPO/eca-config/eca-desktop/preferences.json" > /dev/null
+python3 -m json.tool "$REPO/eca-config/eca-desktop/preferences.json" >/dev/null
 echo "  ok"
 
 echo "==> overrides parse"
-python3 -m json.tool "$REPO/images/eca-sandbox-overrides.json" > /dev/null
+python3 -m json.tool "$REPO/images/eca-sandbox-overrides.json" >/dev/null
 echo "  ok"
 
 echo "==> no credential values in the tracked config"
-if grep -E 'sk-[A-Za-z0-9]|Bearer[[:space:]]' "$REPO/eca-config/config.json" > /dev/null; then
+if grep -E 'sk-[A-Za-z0-9]|Bearer[[:space:]]' "$REPO/eca-config/config.json" >/dev/null; then
 	echo "check: suspicious credential-looking content in config.json" >&2
 	exit 1
 fi
 echo "  ok"
 
 echo "==> the secrets example has no values"
-if grep -v -E '^\s*#|^\s*$' "$REPO/.env.example" | grep -vE '^[A-Z0-9_]+=$' > /dev/null; then
+if grep -v -E '^\s*#|^\s*$' "$REPO/.env.example" | grep -vE '^[A-Z0-9_]+=$' >/dev/null; then
 	echo "check: .env.example contains a value — must be empty" >&2
 	exit 1
 fi
@@ -67,7 +67,7 @@ if ! grep -Fq 'http://localhost:5558/mcp' "$REPO/eca-config/config.json"; then
 	echo "check: config.json does not expose the fetch MCP endpoint" >&2
 	exit 1
 fi
-if ! grep -Fq 'HOST_PORTS="47831 47832 8000 8377 8888 3128 5555 5556 5558"' "$REPO/bin/eca-msb"; then
+if ! grep -Fq 'HOST_PORTS="47831 47832 8000 8377 8888 5555 5556 5558"' "$REPO/bin/eca-msb"; then
 	echo "check: eca-msb HOST_PORTS does not match the provider/MCP/proxy set" >&2
 	exit 1
 fi
@@ -378,7 +378,7 @@ echo "==> no secrets/env files reachable in the repo"
 # Prune .git rather than filtering with -not -path: pruning skips the object
 # database entirely, so a dangling overlayfs entry there cannot leak a
 # "No such file or directory" into the log.
-if find "$REPO" -name .git -prune -o -name "*.env" ! -name ".env.example" -print | grep . > /dev/null; then
+if find "$REPO" -name .git -prune -o -name "*.env" ! -name ".env.example" -print | grep . >/dev/null; then
 	echo "check: found .env files in the repo" >&2
 	exit 1
 fi
@@ -402,7 +402,10 @@ echo "==> clj-surgeon toolchain"
 # bin/clj-surgeon execs the clone with native bb; the analyzer gate and
 # clj-kondo live beside it in ~/.local/bin. All must be present or the
 # structural ops fail inside the ECA jail.
-bash -n "$REPO/bin/clj-surgeon" || { echo "check: bin/clj-surgeon syntax" >&2; exit 1; }
+bash -n "$REPO/bin/clj-surgeon" || {
+	echo "check: bin/clj-surgeon syntax" >&2
+	exit 1
+}
 for tool in bb clj-kondo clj-kondo-admission; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "check: $tool not on PATH — clj-surgeon needs it (see scripts/install.sh notes)" >&2

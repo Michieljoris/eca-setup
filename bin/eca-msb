@@ -58,8 +58,7 @@ IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
 # (Host: localhost only). The forward preserves the Host header.
 # Provider ports come from eca-config/config.json (paiton 8000, unsloth 8888,
 # llmhub 8377, radiance 47832, strata 47831). redshift 8005 was removed.
-# 3128 is the jai-net proxy itself; see the proxy note below.
-# 8042 = paiton (vLLM, local LLM — inkling-2-mini).
+# 8000 = paiton (vLLM, local LLM — inkling-2-mini).
 # 5555 = kagi (MCP, stdio kagimcp behind the host-side supergateway bridge).
 # 5556 = kiwix (MCP, openzim-mcp behind the host-side supergateway bridge).
 # 5558 = fetch (web->markdown MCP, native streamable HTTP on the host).
