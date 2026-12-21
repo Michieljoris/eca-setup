@@ -29,7 +29,8 @@ repo, so this file describes what is actually running.
   `-Duser.home` and `-Duser.name` properties so namespace root cannot redirect
   ECA state to `/root`, then execs the real binary under `jai -j eca`),
   `kagi-mcp-bridge` (host-side kagi shim),
-  `eca-repl` (guest dev JVM), `eca-flowstorm` (host debug UI), `eca-reveal`
+  `eca-repl` (guest dev JVM), `eca-clj-repl` (standalone long-running dev
+  JVM in its own msb sandbox), `eca-flowstorm` (host debug UI), `eca-reveal`
   (host Reveal GUI), and the jai stack: `jai-monitoring-start` (supervisor for
   the watch/audit viewers), `jai-watch` (overlay-write desktop notifications),
   `jai-watch-view` (watch-log page on 127.0.0.1:8737), `audit-view` (proxy
@@ -66,7 +67,15 @@ repo, so this file describes what is actually running.
   ports 5555, 5556 and 5558). Denied output is counted and
   rate-limited into the host kernel journal with the `eca-netns-deny` prefix;
   inspect it on the host with `journalctl -k -g 'eca-netns-deny'`. These records
-  are packet metadata, not payloads, and do not appear in `audit-view`.
+  are packet metadata, not payloads, and do not appear in `audit-view`. The
+  records depend on one host sysctl: netfilter keeps a logger only for the init
+  network namespace unless `net.netfilter.nf_log_all_netns` is `1`, and `pasta`
+  puts the chain in a child namespace. With the kernel default of `0` the packets
+  are still dropped and still counted, but nothing is logged and the command
+  above returns nothing. Persist it with
+  `echo 'net.netfilter.nf_log_all_netns=1' | sudo tee /etc/sysctl.d/99-eca-netns-logging.conf >/dev/null && sudo sysctl --system`,
+  or apply it for one boot with `sudo sysctl -w net.netfilter.nf_log_all_netns=1`.
+  `scripts/install.sh` and `scripts/check.sh` both report the current value.
   `eca.jail` (`mode casual`, `nocwd`; read after the `.conf`), and
   `.jairc` (shell functions sourced into every jail by `.defaults`). jai reads
   all of them on the host, because a casual jail masks `~/.jai` with a private
@@ -178,6 +187,47 @@ inside the guest on first run.
 - `~/.config/xi/**` — the xi tool's own config (plaintext openrouter key).
 - `.nrepl-port` / `.eca-ports.edn` — project-local runtime files.
 
+## Emacs client + msb dev-JVM workflow
+
+The Emacs side of the split architecture (see `docs/msb-repl-topology.html`):
+the ECA server runs in the jai file+net jail; the Clojure dev JVM runs in an
+msb microsandbox with opt-in mounts and an allowlisted egress policy.
+
+Two dev-JVM paths, both reading the project's `.eca-ports.edn` for host
+ports (defaults nrepl 7889, remontoire 7888, portal 17777, reveal 7890,
+flow-storm ws 7722):
+
+- **Paired** — `eca-msb` (the editor launches the ECA server inside a
+  sandbox named `eca-<project>`) plus `eca-repl` (dev JVM in that same
+  sandbox). Everything dies with the editor session.
+- **Standalone** — `eca-clj-repl [project-dir]` starts a LONG-RUNNING
+  sandbox named `clj-<project>` (a distinct name, so `eca-msb --replace`
+  cannot clobber it); it survives ECA session restarts. Stop with
+  `eca-clj-repl stop`, inspect with `eca-clj-repl status`.
+
+Per-project session setup, all manual:
+
+1. Start the Emacs ECA client with the server binary set to
+   `~/.local/bin/eca-jailed` (jai jail path) — or `eca-msb` for the paired
+   path.
+2. Grant the repo directory to the ECA jail session. `eca-jailed` does not
+   grant extra dirs itself; add a `dir` line to `jai/eca.conf` (for example
+   `dir ${PWD}` grants the launch directory transparently — reads and
+   writes land on host files) or launch jai directly with `-d "$REPO"`.
+   The grant is what makes agent edits visible to the msb sandbox and the
+   host GUIs without a sync step.
+3. Start the project's dev box: `eca-clj-repl [project-dir]` (standalone)
+   or `eca-repl` inside a paired session.
+4. Connect: CIDER via `.nrepl-port` auto-discovery or `cider-connect`
+   localhost + the `.eca-ports.edn` nrepl port; the ECA agent reaches
+   remontoire at `localhost:<remontoire>/mcp` and nREPL through pasta's
+   loopback mirror. The nft chain in `jai/eca-netns.sh` allows 7888–7889;
+   per-project port overrides must stay on those numbers or the chain must
+   be extended.
+5. GUIs (native on the host): `eca-flowstorm` (debugger UI; guest callback
+   via `host.microsandbox.internal:7722`) and `eca-reveal` (io-prepl
+   socket). Both check the listener before launching.
+
 ## Source control hygiene
 
 - Commit after each deliberate change to the setup; no stray temp files.
@@ -226,8 +276,10 @@ SSH or native-Git protocol metadata without storing protocol payloads.
 the `grouped` button or the `g` key, to expand the steps or to switch the whole
 table to one row per record. Groups with a failed step expand on their own.
 Denied IP output is
-counted and logged with the `eca-netns-deny` prefix in the host kernel journal;
-inspect it on the host with `journalctl -k -g 'eca-netns-deny'`. Kernel logging
+counted and logged with the `eca-netns-deny` prefix in the host kernel journal,
+provided `net.netfilter.nf_log_all_netns` is `1`; inspect it on the host with
+`journalctl -k -g 'eca-netns-deny'`. The sysctl dependency is documented in the
+layout section above. Kernel logging
 is rate-limited to 10 messages per second with a 20-packet burst, while the
 final `nft` drop counter counts every denied packet. Denials do not appear in
 `audit-view`, and reading the kernel buffer inside the jail is not permitted.

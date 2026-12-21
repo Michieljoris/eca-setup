@@ -76,10 +76,22 @@ TIERS_DEFAULT = {
     "store": {"warn": 85, "crit": 95},
     "temp":  {"warn": 60, "crit": 85},
 }
-# Full scale of the fan sliders ([metrics] fan_max_rpm): the bar fill is
-# rpm / fan_max_rpm, so one number sets both fan sliders' scale. A typical
-# chassis/CPU fan peaks near 2000-3000 rpm; pick a round ceiling above it.
-FAN_MAX_RPM = 2500.0
+# Full scales of the fan sliders ([metrics] fan_max_cpu_rpm /
+# fan_max_system / fan_max_gpu_rpm): each bar fill is rpm against its
+# own ceiling. Defaults are this machine's hardware specs: CPU fan 1250,
+# the system fans average 1850, GPU fan 3000 (R9700).
+FAN_MAX_CPU_RPM = 1250.0
+FAN_MAX_SYSTEM_RPM = 1850.0
+FAN_MAX_GPU_RPM = 3000.0
+# Full scale of the Speed tile's Clocks slider ([metrics] gfx_max_mhz /
+# mem_max_mhz): the gfx fill is gfxclk / gfx_max_mhz and the mem fill is
+# uclk / mem_max_mhz, both against the card's known clocks instead of the
+# recent-window maximum. Defaults are the Radeon AI PRO R9700 spec: 2920
+# MHz boost and a 1280 MHz memory-controller clock (the raw uclk the
+# driver publishes; the 2518 MHz "memory clock" in marketing tables is the
+# effective data rate, not the controller frequency).
+GPU_CLK_MAX_MHZ = 2920.0
+GPU_MEM_CLK_MAX_MHZ = 1280.0
 # Trend arrows on the I/O tile: "up"/"down" when the windowed EWMA moved
 # more than this many percentage points since the window started, "flat"
 # otherwise; no arrow until the window is full.
@@ -277,7 +289,11 @@ def load_config(path):
         "cpu_temp_window": float(metrics.get("cpu_temp_window", CPU_TEMP_WINDOW_S)),
         "cpu_power_window": float(metrics.get("cpu_power_window", CPU_POWER_WINDOW_S)),
         "gpu_card": metrics.get("gpu_card", ""),
-        "fan_max_rpm": float(metrics.get("fan_max_rpm", FAN_MAX_RPM)),
+        "fan_max_cpu_rpm": float(metrics.get("fan_max_cpu_rpm", FAN_MAX_CPU_RPM)),
+        "fan_max_system": float(metrics.get("fan_max_system", FAN_MAX_SYSTEM_RPM)),
+        "fan_max_gpu_rpm": float(metrics.get("fan_max_gpu_rpm", FAN_MAX_GPU_RPM)),
+        "gfx_max_mhz": float(metrics.get("gfx_max_mhz", GPU_CLK_MAX_MHZ)),
+        "mem_max_mhz": float(metrics.get("mem_max_mhz", GPU_MEM_CLK_MAX_MHZ)),
         "disks": list(metrics.get("disks", ["/home", "/root"])),
         "svc_script": services.get("script") or SERVICES_SCRIPT,
         "svc_interval": float(services.get("interval", SERVICES_INTERVAL)),
@@ -472,6 +488,10 @@ def read_gpu_metrics_bin(dev):
         throttle = struct.unpack("<I", d[base + 66:base + 70])[0]
         pcie_w, pcie_s = struct.unpack("<HH", d[base + 70:base + 74])
         out["gfxclk"] = cur_gfx if cur_gfx < 0xFFFE else None
+        # raw uclk is the memory-controller clock in real MHz: idle 417,
+        # loaded 1280 (20.1 Gbps effective GDDR6 = 1280 x 4 transfers per
+        # cycle / bus math aside, 1280 is the controller ceiling, not the
+        # 2518 "effective" marketing figure). No scaling.
         out["uclk"] = cur_uclk if cur_uclk < 0xFFFE else None
         out["throttling"] = bool(throttle)
         out["pcie_width"] = pcie_w if pcie_w < 0xFFFE else None
@@ -604,14 +624,15 @@ class Sampler:
                                self.cfg["cpu_power_window"], power)
 
     def fan_rpms(self):
-        """(CPU fan RPM, average RPM of the remaining fans, GPU fan RPM) for
+        """(CPU fan RPM, average RPM of the system fans, GPU fan RPM) for
         the Sensors box. The CPU fan is the fan input whose label contains
-        "cpu"; the rest are every other fan input (chassis, pump, GPU),
-        zeros included: empty headers read 0 and drag the average down,
-        which is the literal reading of "the average of the rest". The GPU
-        fan is the first fan input whose hwmon name matches the GPU card's
-        hwmon (amdgpu), None when the card has no fan input. All None when
-        no fan reports."""
+        "cpu". The GPU fan is the first fan input whose hwmon name matches
+        the GPU card's hwmon (amdgpu), None when the card has no fan input;
+        every input of the card's hwmon stays out of the average. The
+        average — read out as "System fans avg" — covers the remaining fan
+        inputs (chassis, pump) with 0 rpm excluded: stopped or empty
+        headers would drag the mean down. Unreadable inputs are skipped.
+        All None when no fan reports."""
         cpu, rest, gpu = None, [], None
         gpu_hwmon_name = None
         if self.hwmon:
@@ -624,10 +645,14 @@ class Sampler:
             if is_cpu:
                 if cpu is None:
                     cpu = rpm
-            else:
-                rest.append(rpm)
-                if gpu is None and gpu_hwmon_name and hwmon_name == gpu_hwmon_name:
+                continue
+            if gpu_hwmon_name and hwmon_name == gpu_hwmon_name:
+                # the card's own fan inputs never join the average
+                if gpu is None:
                     gpu = rpm
+                continue
+            if rpm > 0:
+                rest.append(rpm)
         avg = round(sum(rest) / len(rest)) if rest else None
         return cpu, avg, gpu
 
@@ -720,11 +745,16 @@ class Sampler:
             return None
 
     def proc_snapshot(self):
-        """{pid: (name, cpu_ticks, rss_bytes)} for every readable process.
+        """{pid: (name, cpu_ticks, rss_bytes, io_bytes, ppid)} for every
+        readable process.
 
         /proc/<pid>/stat fields start at index 3 after the ')' that closes
-        comm, so utime/stime are fields[11]/[12] and the resident page count
-        comes from statm's second field.
+        comm, so utime/stime are fields[11]/[12], the parent pid is
+        fields[1] and the resident page count comes from statm's second
+        field. io_bytes is rchar+wchar from
+        /proc/<pid>/io (bytes read/written over every channel: sockets,
+        disks, pipes), None when the file is unreadable — only the service's
+        own processes expose it, so the I/O ranking covers user processes.
         """
         out = {}
         try:
@@ -748,16 +778,35 @@ class Sampler:
             try:
                 ticks = int(fields[11]) + int(fields[12])
                 rss = int(fields[21]) * self._page_size
+                ppid = int(fields[1])
             except ValueError:
                 continue
-            out[pid] = (stat[lp + 1:rp], ticks, rss)
+            io = None
+            try:
+                with open(f"/proc/{pid}/io") as f:
+                    io_txt = f.read()
+                rchar = wchar = 0
+                for line in io_txt.splitlines():
+                    key, _, val = line.partition(":")
+                    if key == "rchar":
+                        rchar = int(val)
+                    elif key == "wchar":
+                        wchar = int(val)
+                io = rchar + wchar
+            except (OSError, ValueError):
+                io = None        # not our process, or it raced an exit
+            out[pid] = (stat[lp + 1:rp], ticks, rss, io, ppid)
         return out
 
     def top_procs(self, limit=10):
-        """Two ranked lists over the process table: cpu_pct is each process's
+        """Ranked lists over the process table: cpu_pct is each process's
         share of TOTAL cpu capacity (so the column sums to about s["cpu_pct"]
-        rather than to nproc x 100 %), rss_mib is resident memory. The first
-        sample after start has no previous tick counts, so cpu_pct is None."""
+        rather than to nproc x 100 %), rss_mib is resident memory, and io_mbs
+        is the per-process read+write byte rate in MB/s (rchar+wchar deltas
+        from /proc/<pid>/io — mixed I/O: sockets, disks and pipes, not
+        network-only, and only the service's own processes expose it). The
+        first sample after start has no previous tick counts, so cpu_pct and
+        io_mbs are None."""
         cur = self.proc_snapshot()
         prev, prev_at = self._prev_proc or ({}, None)
         at = time.time()
@@ -765,18 +814,44 @@ class Sampler:
         self._prev_proc = (cur, at)
         n = self.nproc() or 1
         rows = []
-        for pid, (name, ticks, rss) in cur.items():
+        for pid, (name, ticks, rss, io, ppid) in cur.items():
             pct = None
             if dt and dt > 0 and pid in prev:
                 pct = max(0.0, 100.0 * ((ticks - prev[pid][1]) / self._clk_tck)
                           / dt / n)
                 pct = round(pct, 1)
-            rows.append({"pid": int(pid), "name": name,
-                         "cpu_pct": pct, "rss_mib": round(rss / 1048576.0, 1)})
+            mbs = None
+            if (dt and dt > 0 and pid in prev and io is not None
+                    and prev[pid][3] is not None):
+                mbs = round(max(0.0, (io - prev[pid][3]) / 1e6 / dt), 2)
+            rows.append({"pid": int(pid), "name": name, "ppid": ppid,
+                         "cpu_pct": pct, "rss_mib": round(rss / 1048576.0, 1),
+                         "io_mbs": mbs})
         by_cpu = sorted((r for r in rows if r["cpu_pct"] is not None),
                         key=lambda r: -r["cpu_pct"])[:limit]
         by_ram = sorted(rows, key=lambda r: -r["rss_mib"])[:limit]
-        return {"cpu": by_cpu, "ram": by_ram, "procs": len(rows)}
+        # top 4 by byte rate for the Net I/O panel's table
+        by_io = sorted((r for r in rows if r["io_mbs"] is not None),
+                       key=lambda r: -r["io_mbs"])[:4]
+        # identification fields for every ranked row: comm alone ("python")
+        # says little, so each row also carries the full command line from
+        # /proc/<pid>/cmdline (readable for own processes, None otherwise)
+        # and the parent process name from the same snapshot; the I/O
+        # tooltip and the snapshot dialogs show them
+        def identify(r):
+            try:
+                with open(f"/proc/{r['pid']}/cmdline", "rb") as f:
+                    raw = f.read()
+                cmd = raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()
+                r["cmd"] = cmd[:200] or None
+            except OSError:
+                r["cmd"] = None
+            parent = cur.get(str(r["ppid"]))
+            r["parent"] = parent[0] if parent else None
+        for r in by_cpu + by_ram + by_io:
+            identify(r)
+        return {"cpu": by_cpu, "ram": by_ram, "io": by_io,
+                "procs": len(rows)}
 
     def kfd_gpu_procs(self):
         """VRAM per compute client from the KFD sysfs table, [(pid, vram_bytes)].
@@ -1137,7 +1212,13 @@ class Sampler:
         s["cpu_fan_rpm"] = cpu_fan
         s["fan_avg_rpm"] = fan_avg
         s["gpu_fan_rpm"] = gpu_fan
-        s["fan_max_rpm"] = self.cfg["fan_max_rpm"]
+        s["fan_max_cpu_rpm"] = self.cfg["fan_max_cpu_rpm"]
+        s["fan_max_system"] = self.cfg["fan_max_system"]
+        s["fan_max_gpu_rpm"] = self.cfg["fan_max_gpu_rpm"]
+        # full scale of the Speed tile's Clocks slider: the card's known
+        # clocks, the same constant-scale pattern as the fan maxima
+        s["gfx_clk_max_mhz"] = self.cfg["gfx_max_mhz"]
+        s["uclk_clk_max_mhz"] = self.cfg["mem_max_mhz"]
         s["cpu_power_w"] = self.cpu_power_w()
         s["cpu_power_cap_w"] = self.cpu_power_cap_w()
         # smoothed twin of cpu_power_w: the CPU power slider shows this one,
@@ -1156,7 +1237,8 @@ class Sampler:
             # slider); run() carries it into hist automatically
             if mi[0]:
                 s["ram_pct"] = round(100.0 * mi[1] / mi[0], 1)
-        # ranked process tables for the CPU / RAM row; not a sparkline series,
+        # ranked process tables for the CPU / RAM row plus the top-3-by-I/O
+        # table under the Net I/O slider; not a sparkline series,
         # so run() leaves it out of the history deques
         s["top_procs"] = self.top_procs()
         # VRAM per compute client, for the GPU half of the RAM box; same

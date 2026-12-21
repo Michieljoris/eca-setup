@@ -52,6 +52,75 @@ default-deny network policy.
 - `~/.bun/bin/xi` (the `xi` tool) + `~/.config/xi/` — a separate host-side local-LLM
   tool; its own config is intentionally omitted from the doc (see §11/§12 of the HTML).
 
+## Key decisions (2026-12-21) — supersede the 2026-12-20 REPL-jail entries
+
+- **The parallel jai REPL jail is abandoned.** A filesystem-only jai instance
+  for the dev JVM let the agent reach an unrestricted host network through
+  eval (brepl/remontoire/nREPL), defeating the ECA jail's pasta+nft egress
+  policy; pasta `-a` (the isolation-preserving alternative) does not work
+  unprivileged, and the workarounds (reverse tunnels, overlay sync) added
+  complexity for less isolation than msb already provides.
+- **Split architecture (final):** the ECA server stays in the jai file+net
+  jail (`eca-jailed`); the Clojure dev JVM and future toolchains run in msb
+  microsandboxes — exact per-language dev envs, opt-in mounts, allowlisted
+  egress, per-msb database grants, published repl ports.
+- **`bin/eca-clj-repl`** (new): standalone LONG-RUNNING dev-JVM sandbox named
+  `clj-<project>` (distinct from `eca-msb`'s `eca-<project>`, so `--replace`
+  cannot clobber it); start/stop/status subcommands; survives ECA restarts.
+  The paired `eca-msb` + `eca-repl` path stays for the all-in-one session.
+- **`ports.edn` (tracked) removed.** Host ports come from the per-project
+  `.eca-ports.edn` runtime files again (msb convention).
+- **io-prepl `:accept` fix ported** to `bin/eca-repl` and `eca-clj-repl`:
+  `(quote clojure.core.server/io-prepl)` — the value form and the alias both
+  throw ClassCastException per connection.
+- **processId finding:** the ECA server liveness-probes `params.processId`
+  inside msb guests too; a client sending a host PID (desktop behavior) kills
+  the server in the sandbox. The emacs client path omits processId (verified).
+  `eca-msb` does not strip it; `eca-jailed` does (jai path unaffected).
+- **Dir grants are manually managed** (user decision): grant the repo dir to
+  the ECA jail session via a `dir` line in `jai/eca.conf` (e.g. `dir ${PWD}`)
+  or a direct jai `-d` launch; `eca-jailed` itself grants nothing extra.
+- **nft 7888–7889 allow stays**: the ECA jail reaches msb-published remontoire
+  and nREPL through pasta's loopback mirror; per-project port overrides must
+  stay on those numbers or extend `jai/eca-netns.sh`.
+- **msb-era `eca-flowstorm`/`eca-reveal` restored** (`host.microsandbox.internal`
+  callback, `.eca-ports.edn`); `eca-reveal` now checks the listener port
+  instead of the paired sandbox name (works for both paths).
+
+## Key decisions (2026-12-20)
+
+(The REPL-jail entries below are superseded by "Key decisions (2026-12-21)"
+above; kept as the decision log of what was tried and why it was abandoned.)
+
+- **REPL jail is filesystem-only** (no netns): pasta `-a` was tested and does not
+  work unprivileged (no guest interface appears, and it broke the guest loopback
+  probe). `bin/eca-repl-jail` runs the dev JVM under `jai -j eca-repl` with
+  `jai/eca-repl.conf` (overlay + masks, no `eca_netns` hook), so its listeners
+  are plain host loopback ports. No publisher/relay exists; the earlier
+  `:host-*` port-offset scheme was removed.
+- **`ports.edn` (repo root) is the tracked port convention**: nrepl 7889,
+  remontoire 7888, reveal 7890, portal 7778 (7777 = ECA remote listener),
+  flow-storm ws 7722. `.eca-ports.edn` stays the untracked runtime file.
+- **nft**: the ECA jail chain allows loopback 7888–7889 (remontoire + nREPL via
+  pasta's mirror). The 7722 callback rule is unnecessary now — the JVM shares
+  the host netns, so FlowStorm's `:debugger-host` is plain `127.0.0.1`.
+- **io-prepl `:accept`** must be the symbol `(quote clojure.core.server/io-prepl)`;
+  a fn value or the `core-server` alias throws ClassCastException (or a
+  FileNotFoundException on the alias) in `accept_connection`. Verified:
+  `(+ 1 2)` evaluates over the socket.
+- **clj-surgeon on the host**: native `bb` + `clj-kondo` + `clj-kondo-admission`
+  in `~/.local/bin`, clone at `~/src/clojure/clj-surgeon`, wrapper
+  `bin/clj-surgeon`. The wrapper passes `-Duser.home=$HOME` as a bb argument:
+  jailed processes run as namespace root, native-image bb derives `user.home`
+  from passwd (`/root`), and `JAVA_TOOL_OPTIONS`/`BB_OPTS` are ignored by
+  Substrate VM builds. Analyzer-gated ops (`:ls`, `:forward-refs`) work inside
+  the jail with this; large-file analyzer output can exceed the 1MB visible
+  byte limit and surface as "returned invalid JSON".
+- **Overlay freshness**: `jai -u` clears stale dentry views that hide newly
+  installed host binaries (seen with `bb` in `~/.local/bin`).
+- **`eca-flowstorm`/`eca-reveal`** rewritten for the jai era: they read
+  `ports.edn`, check the listener is up, and use `127.0.0.1` callbacks.
+
 ## Key decisions (2026-12-02)
 
 - **Reveal GUI on the host for the sandboxed dev JVM** (2026-12-03): the guest

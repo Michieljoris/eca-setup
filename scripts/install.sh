@@ -76,10 +76,38 @@ for tool in pasta nft; do
 	fi
 done
 
+# The jail's nft chain logs denied packets with the eca-netns-deny prefix, but
+# netfilter only keeps a logger for the init network namespace unless
+# nf_log_all_netns is set. pasta puts the chain in a child namespace, so with
+# the default 0 the log verdict is inert: packets are still dropped and still
+# counted, but journalctl -k -g 'eca-netns-deny' returns nothing.
+if [ "$(cat /proc/sys/net/netfilter/nf_log_all_netns 2>/dev/null)" = 1 ]; then
+	info "nf_log_all_netns: 1 (denial records reach the journal)"
+elif [ -e /etc/sysctl.d/99-eca-netns-logging.conf ]; then
+	info "note: nf_log_all_netns is $(cat /proc/sys/net/netfilter/nf_log_all_netns 2>/dev/null) — /etc/sysctl.d/99-eca-netns-logging.conf exists but has not been applied; run: sudo sysctl --system"
+else
+	fail "nf_log_all_netns is $(cat /proc/sys/net/netfilter/nf_log_all_netns 2>/dev/null) — denied packets in the jail namespace are dropped silently. Persist it: echo 'net.netfilter.nf_log_all_netns=1' | sudo tee /etc/sysctl.d/99-eca-netns-logging.conf >/dev/null && sudo sysctl --system"
+fi
+
 if [ -x "$HOME/.local/bin/mitmdump" ]; then
 	info "mitmdump: present (jai-net proxy)"
 else
 	info "note: mitmdump binary not at ~/.local/bin/mitmdump — jai-net.service needs it (pip/uv install; mitmproxy ships mitmdump, mitmweb and mitmproxy together)"
+fi
+
+# clj-surgeon toolchain (bin/clj-surgeon wrapper): native bb + clj-kondo +
+# the analyzer gate in ~/.local/bin, and the clone the wrapper execs.
+for tool in bb clj-kondo clj-kondo-admission; do
+	if command -v "$tool" >/dev/null 2>&1; then
+		info "$tool: $(command -v "$tool")"
+	else
+		info "note: $tool not on PATH — clj-surgeon structural ops will fail (install: GitHub release binaries + resources/clj-kondo-admission.py from the clone)"
+	fi
+done
+if [ -d "$HOME/src/clojure/clj-surgeon/src" ]; then
+	info "clj-surgeon clone: ~/src/clojure/clj-surgeon"
+else
+	info "note: clj-surgeon clone missing — git clone https://github.com/realgenekim/clj-surgeon ~/src/clojure/clj-surgeon"
 fi
 
 # --- 2. links -----------------------------------------------------------
@@ -124,6 +152,8 @@ link "$HOME/.local/bin/eca-msb"                        "$REPO/bin/eca-msb"      
 link "$HOME/.local/bin/eca-secret-get"                 "$REPO/bin/eca-secret-get"    || true
 link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-bridge"    || true
 link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
+link "$HOME/.local/bin/eca-clj-repl"                   "$REPO/bin/eca-clj-repl"       || true
+link "$HOME/.local/bin/clj-surgeon"                    "$REPO/bin/clj-surgeon"         || true
 link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true
 link "$HOME/.local/bin/eca-reveal"                     "$REPO/bin/eca-reveal"          || true
 link "$HOME/.local/bin/eca-changes"                    "$REPO/bin/eca-changes"         || true

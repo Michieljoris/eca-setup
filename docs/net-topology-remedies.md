@@ -2,8 +2,8 @@
 
 Status: implemented in `jai/eca-netns.sh`, gated in `scripts/check.sh`, and
 verified in a live session that restarted on 2026-12-20 under the new payload.
-One check needs a host shell and stays open: the kernel `eca-netns-deny` journal
-records.
+Denial logging needed one host sysctl, which is recorded in
+[the logging section](#denial-logging-needs-one-host-sysctl) below.
 
 Source of the inventory: [`net-topology.html`](net-topology.html), traffic-class
 table rows 8 and 9, and the verified-fact table. Two classes are still marked
@@ -218,6 +218,35 @@ would also drop `CAP_SYS_PTRACE`, `CAP_DAC_OVERRIDE`, `CAP_SETUID`, `CAP_SETGID`
 JVM hits something unexpected, so the two-capability drop lands first and the rest
 is measured afterwards.
 
+## Denial logging needs one host sysctl
+
+The `eca-netns-deny` log verdict in `eca_netns_guest_main` produced nothing until
+`net.netfilter.nf_log_all_netns` was set to `1`. Cause: netfilter keeps a logger
+only for the init network namespace unless that sysctl is `1`, and `pasta` puts
+the chain in a child namespace. The packets were still dropped and still counted;
+only the record was missing.
+
+1. Runtime-only fix, valid for one boot: `sudo sysctl -w net.netfilter.nf_log_all_netns=1`.
+2. Persistent fix, preferred: write `/etc/sysctl.d/99-eca-netns-logging.conf`
+   containing `net.netfilter.nf_log_all_netns=1`, then run `sudo sysctl --system`.
+   `systemd-sysctl.service` applies it at every boot.
+3. `sysctl -w` alone does not survive a reboot, and the failure is silent: the
+   chain keeps dropping, so nothing reports the missing records.
+
+Evidence for the cause: before the change the whole journal held zero
+`eca-netns-deny` records, while a root-built chain in the init namespace logged
+one record with prefix `eca-ctl` and `DPT=9` at 01:37:11. After the change, a
+jailed `eca-repl` dev JVM that started at 05:22:10 produced four records by
+05:23:22, all `OUT=lo DST=127.0.0.1 DPT=7889 SYN`, which is the nREPL listener
+probe the JVM makes at startup and which the chain does not allow.
+
+Detection landed in both scripts:
+
+| # | Script | Behaviour |
+| --- | --- | --- |
+| 1 | `scripts/check.sh` | Prints a warning on stderr when the value is not `1`, then still reports `ok`. Denial logging is observability, not a policy control, so it does not fail the run. |
+| 2 | `scripts/install.sh` | Reports the value. `MISSING` when the value is `0` and no drop-in exists; a note plus `sudo sysctl --system` when the drop-in exists but has not been applied. |
+
 ## Verification
 
 Every control below was rehearsed against the patched `jai/eca-netns.sh`. The
@@ -283,7 +312,7 @@ Live-session results:
 | 1 | ECA starts and serves a session | [done] session ran under the new payload |
 | 2 | TLS through `:3128` against the jail CA | [done] `https://openrouter.ai/api/v1/models` returned HTTP 200, 961857 bytes, no `PKIX` error |
 | 3 | MCP bridges | [done] 5555, 5556, and 5558 accepted connections; a kiwix query answered end to end |
-| 4 | Audit log | [partial] `audit.jsonl` grew and recorded both probe denials, `example.com` and `127.0.0.1`. Kernel `eca-netns-deny` records need a host shell. |
+| 4 | Audit log | [done] `audit.jsonl` grew and recorded both probe denials, `example.com` and `127.0.0.1`. Kernel `eca-netns-deny` records confirmed separately below, once the sysctl was set. |
 
 Allowlist behaviour held: `openrouter.ai` and `registry.npmjs.org` returned
 `HTTP/1.1 200 Connection established`, while `example.com` and `127.0.0.1`
@@ -356,7 +385,11 @@ restarted for the new guest payload to take effect.
 6. [done] Update [`net-topology.html`](net-topology.html): rows 8 and 9 no longer
    read `LEAK`, the second view is relabelled "Before lockdown", and the node
    captions and fact rows carry the post-lockdown values.
+7. [done] Set `net.netfilter.nf_log_all_netns` and persist it in
+   `/etc/sysctl.d/99-eca-netns-logging.conf`, then add the detection to
+   `scripts/check.sh` and `scripts/install.sh` and the dependency note to
+   [`setup.md`](setup.md). See the logging section above.
 
-One check needs a host shell and stays open: `journalctl -k -g 'eca-netns-deny'`
-to confirm the kernel denial records still reach the host journal. Reading the
-kernel buffer from inside the jail is not permitted.
+Nothing stays open. The one remaining caveat is that the sysctl lives outside the
+repository: a host rebuilt without it drops denial records silently, which is what
+the two script checks exist to catch.

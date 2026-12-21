@@ -134,7 +134,7 @@ fi
 echo "  ok ($unit_repo_paths paths)"
 
 echo "==> wrapper scripts syntax"
-for f in "$REPO/bin/eca-msb" "$REPO/bin/eca-jailed" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/eca-changes" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
+for f in "$REPO/bin/eca-msb" "$REPO/bin/eca-jailed" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-clj-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/eca-changes" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
 	bash -n "$f"
 done
 bash -n "$REPO/jai/eca-netns.sh"
@@ -361,7 +361,18 @@ if ! grep -Fq 'declare -f eca_netns_mask_and_exec' "$REPO/jai/eca-netns.sh"; the
 	echo "check: jai/eca-netns.sh does not ship eca_netns_mask_and_exec into the namespace" >&2
 	exit 1
 fi
-echo "  ok"
+# The log verdict above only emits when netfilter keeps a logger outside the
+# init namespace. That is a host sysctl, not something the repo controls, so a
+# 0 is a warning rather than a failure: the chain still drops and still counts,
+# only journalctl -k -g 'eca-netns-deny' stays empty.
+nf_log_all_netns="$(cat /proc/sys/net/netfilter/nf_log_all_netns 2>/dev/null)"
+if [ "$nf_log_all_netns" = 1 ]; then
+	echo "  ok"
+else
+	echo "  warning: net.netfilter.nf_log_all_netns is ${nf_log_all_netns:-unreadable}, so the eca-netns-deny log verdict is inert and denied packets leave no journal record" >&2
+	echo "  warning: persist it with: echo 'net.netfilter.nf_log_all_netns=1' | sudo tee /etc/sysctl.d/99-eca-netns-logging.conf >/dev/null && sudo sysctl --system" >&2
+	echo "  ok"
+fi
 
 echo "==> no secrets/env files reachable in the repo"
 # Prune .git rather than filtering with -not -path: pruning skips the object
@@ -369,6 +380,37 @@ echo "==> no secrets/env files reachable in the repo"
 # "No such file or directory" into the log.
 if find "$REPO" -name .git -prune -o -name "*.env" ! -name ".env.example" -print | grep . > /dev/null; then
 	echo "check: found .env files in the repo" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "==> nft allow entries for msb REPL ports"
+# The ECA jail reaches the msb-published dev-JVM remontoire (:7888) and
+# nREPL (:7889) through pasta's loopback mirror; the default-drop chain
+# needs explicit allows, and the drop policy must stay.
+if ! grep -Fq 'tcp dport 7888-7889 accept' "$REPO/jai/eca-netns.sh"; then
+	echo "check: jai/eca-netns.sh does not allow loopback 7888-7889 (REPL-jail ports)" >&2
+	exit 1
+fi
+if ! grep -Fq 'policy drop' "$REPO/jai/eca-netns.sh"; then
+	echo "check: jai/eca-netns.sh lost its default-drop policy" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "==> clj-surgeon toolchain"
+# bin/clj-surgeon execs the clone with native bb; the analyzer gate and
+# clj-kondo live beside it in ~/.local/bin. All must be present or the
+# structural ops fail inside the ECA jail.
+bash -n "$REPO/bin/clj-surgeon" || { echo "check: bin/clj-surgeon syntax" >&2; exit 1; }
+for tool in bb clj-kondo clj-kondo-admission; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		echo "check: $tool not on PATH — clj-surgeon needs it (see scripts/install.sh notes)" >&2
+		exit 1
+	fi
+done
+if [ ! -d "$HOME/src/clojure/clj-surgeon/src" ]; then
+	echo "check: clj-surgeon clone missing at ~/src/clojure/clj-surgeon" >&2
 	exit 1
 fi
 echo "  ok"

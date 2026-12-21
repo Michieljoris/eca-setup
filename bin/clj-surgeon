@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# clj-surgeon — structural Clojure CLI (babashka), ECA-setup wrapper.
+#
+# The clone lives at ~/src/clojure/clj-surgeon (shallow); bb and clj-kondo
+# come from ~/.local/bin (GitHub releases, no sudo). Caller surface is
+# `:op <name>` plus key-value pairs — see
+# eca-config/skills/clj-surgeon/SKILL.md and the clone's README.
+#
+# Env overrides:
+#   CLJ_SURGEON_HOME  path to the clone   [default: ~/src/clojure/clj-surgeon]
+set -uo pipefail
+
+SURGEON_HOME="${CLJ_SURGEON_HOME:-$HOME/src/clojure/clj-surgeon}"
+if [ ! -d "$SURGEON_HOME/src" ]; then
+	echo "clj-surgeon: clone not found at $SURGEON_HOME (set CLJ_SURGEON_HOME)" >&2
+	exit 1
+fi
+command -v bb >/dev/null 2>&1 || {
+	echo "clj-surgeon: bb (babashka) not on PATH" >&2
+	exit 1
+}
+
+# The analyzer-authority gate lives beside bb/clj-kondo in ~/.local/bin
+# (upstream's make default is ~/bin, which is not on this machine's PATH).
+# clj-surgeon.core resolves it via this env var first, then ~/bin.
+export CLJ_SURGEON_CLJ_KONDO_ADMISSION="${CLJ_SURGEON_CLJ_KONDO_ADMISSION:-$HOME/.local/bin/clj-kondo-admission}"
+
+# Inside a jai jail the process runs as namespace root, so a native-image bb
+# derives user.home from passwd and lands on /root; clj-surgeon then builds
+# /root/.local/state lock paths the gate cannot create. eca-jailed passes the
+# same -Duser.home to the (also native) ECA binary for the same reason; this
+# bb build is Substrate VM, so JAVA_TOOL_OPTIONS/BB_OPTS do not apply — the
+# property goes as a program argument.
+exec bb -Duser.home="${HOME}" \
+	--classpath "$SURGEON_HOME/src:$SURGEON_HOME/test" -m clj-surgeon.core "$@"

@@ -61,6 +61,14 @@ eca_netns_guest_main() {
 	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
 		oif lo ip daddr 127.0.0.1 tcp dport 5558 accept
 
+	# Dev-JVM REPL sandbox (msb) published ports. The ECA jail reaches the
+	# msb-published remontoire (:7888) and nREPL (:7889) through pasta's
+	# loopback mirror; the default-drop chain needs the explicit allows.
+	# Per-project .eca-ports.edn overrides must stay on these numbers or the
+	# chain must be extended to match.
+	"$nft_bin" add rule "$nft_family" "$nft_table" "$nft_chain" \
+		oif lo ip daddr 127.0.0.1 tcp dport 7888-7889 accept
+
 	# Log packet metadata, not payloads. Rate-limit journal noise, but count and
 	# drop every denied packet with the final rule.
 	#

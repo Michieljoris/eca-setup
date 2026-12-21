@@ -34,9 +34,19 @@ order = ["paiton", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
 # cpu_power_window = 10
 # mounts shown in the Disk space box (plus the auto-detected second disk).
 # disks = ["/home", "/root"]
-# full scale of the fan sliders (rpm): the CPU fan, Fans avg and GPU fan
-# bars fill rpm / fan_max_rpm.
-# fan_max_rpm = 2500
+# full scales of the fan sliders (rpm), defaults are this machine's
+# hardware specs: the CPU fan, Fans avg and GPU fan bars each fill
+# rpm against their own ceiling.
+# fan_max_cpu_rpm = 1250
+# fan_max_system = 1850
+# fan_max_gpu_rpm = 3000
+# full scale of the Speed tile's Clocks slider (MHz): the gfx bar fills
+# gfxclk / gfx_max_mhz, the mem bar uclk / mem_max_mhz, against the
+# card's known clocks. Defaults match the Radeon AI PRO R9700: 2920 MHz
+# boost, 1280 MHz memory-controller clock (the raw uclk the driver
+# publishes; not the 2518 effective-data-rate figure).
+# gfx_max_mhz = 2920
+# mem_max_mhz = 1280
 
 # warn/crit bands for the dashboard's green/yellow/red marks, one pair per
 # metric family: white below warn, orange from warn, red from crit. The

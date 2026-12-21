@@ -746,6 +746,25 @@ granted to the agent (search tools remain available).</p>
 </ul>
 
 <!-- ===================== 9. NETWORK ===================== -->
+<h3>7.6 Split architecture — jai for ECA, msb for the JVM (2026-12-21, supersedes the 2026-12-20 REPL-jail note)</h3>
+<div class="callout ok">
+  <p>The parallel jai REPL jail (<code>eca-repl-jail</code>, filesystem-only) was removed: a host-netns JVM
+  let the agent reach unrestricted network through eval (brepl/remontoire/nREPL), defeating the ECA
+  jail's pasta+nft egress policy, and pasta <code>-a</code> — the isolating alternative — does not work
+  unprivileged. Final shape: the ECA server stays in the jai file+net jail (<code>eca-jailed</code>);
+  the dev JVM and future toolchains run in <strong>msb microsandboxes</strong> — exact per-language
+  dev envs, opt-in mounts, allowlisted egress, published repl ports, per-msb database grants.
+  <code>bin/eca-clj-repl</code> starts a standalone long-running sandbox (<code>clj-&lt;project&gt;</code>;
+  start/stop/status; survives ECA restarts); the paired <code>eca-msb</code> + <code>eca-repl</code>
+  path (§7.2–§7.5) stays for all-in-one sessions. Host ports come from the per-project
+  <code>.eca-ports.edn</code> again; the ECA jail reaches msb-published remontoire/nREPL through
+  pasta's loopback mirror (nft allows 7888–7889). The io-prepl <code>:accept</code> must be the
+  symbol <code>(quote clojure.core.server/io-prepl)</code>. Repo dirs are granted to the ECA jail
+  manually (<code>dir</code> line in <code>jai/eca.conf</code> or jai <code>-d</code>), which is what
+  makes agent edits visible to the msb mount and the host GUIs. Full picture:
+  <code>docs/msb-repl-topology.html</code>.</p>
+</div>
+
 <h2 id="network"><span class="n">09</span>Network policy — default-deny</h2>
 
 <p>

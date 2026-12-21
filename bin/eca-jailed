@@ -27,8 +27,21 @@
 #   4. Re-emits the rewritten frame, then tees the remainder of stdin through
 #      the jai jail, which execs the real ECA. The config is in ~/.config/eca/config.json
 #
+# Arguments:
+#   --dir DIR, --dir=DIR   Grant the jail full access to DIR (repeatable),
+#                          translated to jai -d. The Emacs client's
+#                          eca-process-wrapper-function passes one per
+#                          workspace folder:
+#                            (lambda (cmd roots)
+#                              (append cmd (cl-loop for d in roots
+#                                                   append (list "--dir" d))))
+#                          Options may appear before or after "server".
+#                          Any other argument is a non-session call and
+#                          goes to the real binary unjailed.
+#
 # Env overrides:
-#   ECA_SERVER_BIN  path to the real ECA binary [default: ~/.eca-desktop/eca]
+#   ECA_SERVER_BIN  path to the real ECA binary
+#                   [default: ~/.eca-desktop/versions/<eca-version>/eca]
 #   JAI_BIN         path to the jai binary          [default: jai on PATH]
 #
 # State:
@@ -37,11 +50,36 @@
 set -uo pipefail
 export LC_ALL=C
 
-ECA="${ECA_SERVER_BIN:-$HOME/.eca-desktop/eca}"
+# The desktop keeps versioned binaries: ~/.eca-desktop/versions/<ver>/eca with
+# the current version in ~/.eca-desktop/eca-version. ECA_SERVER_BIN overrides.
+if [ -n "${ECA_SERVER_BIN:-}" ]; then
+	ECA="$ECA_SERVER_BIN"
+else
+	ECA_VER="$(cat "$HOME/.eca-desktop/eca-version" 2>/dev/null)"
+	ECA="$HOME/.eca-desktop/versions/$ECA_VER/eca"
+	[ -x "$ECA" ] || ECA="$HOME/.eca-desktop/eca"
+fi
 JAI="${JAI_BIN:-$(command -v jai || echo "$HOME/bin/jai")}"
 # pasta maps the jailed command to namespace root, which makes native ECA
 # default to /root for its database. JAVA_TOOL_OPTIONS is ignored by the binary.
 ECA_HOST_USER="${USER:-${LOGNAME:-$(id -un)}}"
+
+# ---- 0. Collect --dir grants --------------------------------------------------
+# --dir DIR / --dir=DIR (repeatable) become jai -d arguments. Position is
+# free: the desktop spawns `<path> server`, and the Emacs wrapper appends
+# --dir after it. Everything else is kept for the gate below.
+JAI_DIR_ARGS=()
+ARGS=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--dir)
+		[ $# -ge 2 ] || { printf 'eca-jailed: --dir needs an argument\n' >&2; exit 1; }
+		JAI_DIR_ARGS+=(-d "$2"); shift 2 ;;
+	--dir=*) JAI_DIR_ARGS+=(-d "${1#--dir=}"); shift ;;
+	*) ARGS+=("$1"); shift ;;
+	esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
 
 # ---- 1. Gate: only "server" is jailed ------------------------------------------
 # The desktop always spawns `<path> server`. With no args, assume server.

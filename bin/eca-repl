@@ -64,7 +64,12 @@ BOOT='(require (quote [clojure.core.server :as core-server])
        (portal/open {:host "0.0.0.0" :port 7777 :launcher false})
        (core-server/start-server
         {:name "reveal" :address "0.0.0.0" :port 7890
-         :accept core-server/io-prepl})
+         ;; :accept must be a symbol in its REAL namespace
+         ;; (clojure.core.server, not the core-server alias): accept_connection
+         ;; requires the namespace of the symbol and resolves the fn in it.
+         ;; The value form (and the alias) throw ClassCastException per
+         ;; connection — verified 2026-12-20.
+         :accept (quote clojure.core.server/io-prepl)})
        (add-tap portal/submit)
        (println :reveal-ready)
        (println :dev-jvm-ready)

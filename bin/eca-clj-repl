@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# eca-clj-repl — start the Clojure dev JVM in a DEDICATED, LONG-RUNNING msb
+# sandbox for the project. Independent of any ECA session: start it by hand,
+# it keeps running until stopped, and ECA session restarts do not touch it.
+#
+# Relationship to the paired path:
+#   eca-msb    — the editor launches the ECA server inside a sandbox named
+#                eca-<project>; eca-repl then starts the dev JVM in that
+#                same sandbox. Everything dies with the editor session.
+#   this script — its OWN sandbox named clj-<project> (a distinct name, so
+#                eca-msb's --replace can never clobber it), same image, same
+#                mounts, same published dev ports, same boot block (including
+#                the io-prepl :accept fix). No ECA server, no LLM rules, no
+#                secrets inside: egress is allowlisted to the deps repos only.
+#
+# Usage:
+#   eca-clj-repl [project-dir]        start (idempotent: a running box is kept)
+#   eca-clj-repl stop [project-dir]   stop and remove the box
+#   eca-clj-repl status [project-dir] sandbox status + port probes
+#
+# Ports: host loopback ports come from the project's .eca-ports.edn (same
+# file eca-msb/eca-repl read); the ECA jail reaches remontoire/nREPL through
+# pasta's loopback mirror on the default 7888/7889 — per-project overrides
+# must stay on those numbers or extend the nft allow chain (jai/eca-netns.sh).
+#
+# Env overrides:
+#   ECA_MSB_IMAGE  sandbox image   [default: eca-clojure:latest]
+set -euo pipefail
+
+CMD="start"
+if [ "${1:-}" = "stop" ] || [ "${1:-}" = "status" ]; then
+	CMD="$1"
+	shift
+fi
+
+DIR="${1:-$PWD}"
+ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
+NAME="clj-$(basename "$ROOT")"
+IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
+
+# The guest reads the dev-JVM deps file baked into the image by the
+# Dockerfile (single source: images/clojure/eca-dev-jvm.edn in the repo).
+DEPS="/usr/local/share/eca-dev-jvm.edn"
+
+# Host-side published ports (per-project .eca-ports.edn, same as eca-msb).
+port_of() {
+	local v=""
+	if [ -r "$ROOT/.eca-ports.edn" ]; then
+		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
+	fi
+	printf '%s' "${v:-$2}"
+}
+P_NREPL=$(port_of nrepl 7889)
+P_REMONTOIRE=$(port_of remontoire 7888)
+P_PORTAL=$(port_of portal 17777)
+P_REVEAL=$(port_of reveal 7890)
+P_FLOWSTORM=$(port_of flowstorm 7722)
+
+command -v msb >/dev/null 2>&1 || {
+	echo "eca-clj-repl: msb not on PATH" >&2
+	exit 1
+}
+
+# ---- stop / status ---------------------------------------------------------------
+if [ "$CMD" = "stop" ]; then
+	msb stop "$NAME" >/dev/null 2>&1 || true
+	msb rm "$NAME" >/dev/null 2>&1 || true
+	echo "eca-clj-repl: sandbox '$NAME' stopped and removed"
+	exit 0
+fi
+
+if [ "$CMD" = "status" ]; then
+	msb status "$NAME" 2>/dev/null || echo "sandbox '$NAME' does not exist"
+	for p in "$P_NREPL:nrepl" "$P_REMONTOIRE:remontoire" "$P_REVEAL:reveal" "$P_PORTAL:portal"; do
+		hp="${p%%:*}"; name="${p##*:}"
+		if (exec 3<>/dev/tcp/127.0.0.1/"$hp") 2>/dev/null; then
+			echo "  $name localhost:$hp OK"
+		else
+			echo "  $name localhost:$hp DOWN"
+		fi
+	done
+	exit 0
+fi
+
+# ---- start -------------------------------------------------------------------------
+if msb status "$NAME" 2>/dev/null | grep -qi running; then
+	echo "eca-clj-repl: sandbox '$NAME' is already running — leaving it alone"
+	echo "  nREPL localhost:$P_NREPL, remontoire localhost:$P_REMONTOIRE/mcp,"
+	echo "  Portal http://localhost:$P_PORTAL, io-prepl localhost:$P_REVEAL"
+	exit 0
+fi
+
+# A stale (created-but-not-running) box would block create; remove it first.
+msb rm "$NAME" >/dev/null 2>&1 || true
+
+# Egress-only deny (ingress stays allow so published ports work), DNS, and
+# the deps allowlist. No LLM rules and no secrets: this box runs no ECA
+# server. --net-strict=false matches hostname rules on DNS/SNI (the JDK
+# truststore does not know msb's CA; interception would break dep downloads).
+NET_ARGS=(
+	--net-default-egress deny
+	--net-rule "allow@dns"
+	--net-strict=false
+	--net-rule "allow@repo1.maven.org:tcp:443"
+	--net-rule "allow@repo.clojars.org:tcp:443"
+	--net-rule "allow@github.com:tcp:443"
+	--net-rule "allow@codeload.github.com:tcp:443"
+	--net-rule "allow@*.githubusercontent.com:tcp:443"
+	--net-rule "allow@host:tcp:$P_FLOWSTORM"
+)
+
+# The FlowStorm callback: the guest runtime connects back to the host UI's
+# websocket via host.microsandbox.internal (eca-flowstorm passes that as
+# :debugger-host); the host rule above allows the port.
+
+DEV_PORT_ARGS=(-p "$P_NREPL:7889" -p "$P_REMONTOIRE:7888" -p "$P_PORTAL:7777" -p "$P_REVEAL:7890")
+
+msb create --quiet \
+	--name "$NAME" \
+	--pull never \
+	"${NET_ARGS[@]}" \
+	--tls-bypass repo1.maven.org \
+	--tls-bypass repo.clojars.org \
+	--tls-bypass github.com \
+	--tls-bypass codeload.github.com \
+	--tls-bypass '*.githubusercontent.com' \
+	"${DEV_PORT_ARGS[@]}" \
+	-c 2 -m 4G \
+	-v "$ROOT:$ROOT" -w "$ROOT" \
+	-v "$HOME/.cache/eca-sandbox:/root/.cache/eca" \
+	-v "$HOME/.cache/eca-sandbox-m2:/root/.m2" \
+	-v "$HOME/.cache/eca-sandbox-gitlibs:/root/.gitlibs" \
+	"$IMAGE"
+
+# -d: runtime-owned detached job; it keeps running after this script exits
+# and dies only with the sandbox (manual stop).
+BOOT='(require (quote [clojure.core.server :as core-server])
+               (quote [nrepl.server :as nrepl])
+               (quote [refactor-nrepl.middleware :as refactor])
+               (quote [co.multiply.remontoire :as remontoire])
+               (quote [portal.api :as portal]))
+       (nrepl/start-server :bind "0.0.0.0" :port 7889
+                           :handler (nrepl/default-handler
+                                      (var refactor/wrap-refactor)))
+       (remontoire/init! {:bind "0.0.0.0"
+                          :describe "standalone dev JVM (eca-clj-repl)"})
+       (portal/open {:host "0.0.0.0" :port 7777 :launcher false})
+       (core-server/start-server
+        {:name "reveal" :address "0.0.0.0" :port 7890
+         ;; :accept must be a symbol in its REAL namespace
+         ;; (clojure.core.server, not the core-server alias): accept_connection
+         ;; requires the namespace of the symbol and resolves the fn in it.
+         ;; The value form (and the alias) throw ClassCastException per
+         ;; connection — verified 2026-12-20.
+         :accept (quote clojure.core.server/io-prepl)})
+       (add-tap portal/submit)
+       (println :reveal-ready)
+       (println :dev-jvm-ready)
+       @(promise)'
+
+msb exec --quiet -d "$NAME" -w "$ROOT" -- \
+	clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
+
+# CIDER auto-discovery: point .nrepl-port at the HOST published port.
+printf '%s\n' "$P_NREPL" > "$ROOT/.nrepl-port"
+
+cat <<EOF
+eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:
+  eca-clj-repl stop $DIR)
+  Check progress:  msb jobs $NAME
+  Once ready:
+    CIDER:      M-x cider-connect-clj  host localhost  port $P_NREPL
+                (.nrepl-port written — cider-connect auto-discovery works)
+    Portal:     http://localhost:$P_PORTAL  (tap> values land here)
+    Remontoire: the ECA jail connects via localhost:$P_REMONTOIRE/mcp
+                (nft allow chain covers 7888-7889)
+    FlowStorm:  run eca-flowstorm on the host
+    Reveal:     run eca-reveal on the host
+EOF

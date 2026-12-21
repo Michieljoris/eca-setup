@@ -26,7 +26,7 @@
   h1 #uptime { position: absolute; right: 0; top: 0; }
 
   /* Top row boxes stretch to the row height: every box matches the
-     tallest one (GPU + inference), so their bottoms line up. */
+     tallest one), so their bottoms line up. */
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
   @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
   .tile {
@@ -50,6 +50,25 @@
   .t-warn { color: var(--orange); }
   .t-crit { color: var(--err); }
   .tile .value.big { font-size: 25px; letter-spacing: -0.5px; }
+  /* centered headline: the Inference tile's big decode figure */
+  .tile .value.mid { text-align: center; }
+  /* headline zone: absorbs the flex slack between the tile head and the
+     bottom rows, centering its contents both ways (column: the provider /
+     model line stacks above the decode headline) and pinning the figures +
+     token totals rows to the box bottom */
+  .tile .midwrap { flex: 1; display: flex; flex-direction: column;
+                   align-items: center; justify-content: center; }
+  /* last request line: provider · model of the most recent request, small
+     and dim, centered above the decode headline */
+  .tile .lastmodel { color: var(--dim); font-size: 12px; text-align: center;
+                     max-width: 100%; white-space: nowrap; overflow: hidden;
+                     text-overflow: ellipsis; margin-bottom: 2px; }
+  /* the "of N max" half of the headline: smaller and dim */
+  .tile .value .maxnote { font-size: 0.55em; font-weight: normal;
+                          letter-spacing: normal; color: var(--dim); }
+  /* decode bar under the headline: no label row (the headline carries the
+     figures), the bare bar spans the tile width */
+  .tile .midwrap .meter { width: 100%; margin: 6px 0 0; }
   .tile .unit { color: var(--dim); font-size: 12px; font-weight: normal; }
   .tile .live { color: var(--orange); font-size: 11px; }
   .tile .live::before { content: "\25cf"; margin-right: 4px; }
@@ -60,21 +79,6 @@
   .statrow .k { color: var(--dim); }
   .statrow .v { color: var(--text); font-weight: 700; }
   .statrow .v.hi { color: var(--accent); }
-  /* same label/value look outside .statrow: the e2e figure in parens
-     after the Decode slider label */
-  .mrow .k { color: var(--dim); font-size: 12px; }
-  .mrow .v { color: var(--text); font-weight: 700; font-size: 12px; }
-  /* decode label row: the left cluster (Decode (e2e xx tok/s)) anchors
-     left, the speed figure right. The e2e slot holds a fixed min-width
-     with tabular numerals, so a figure update never shifts the row;
-     white-space: pre keeps the space inside the "(e2e " span, which
-     flex would otherwise collapse. */
-  .mrow .lblgrp { display: flex; align-items: baseline; flex: 1;
-                  min-width: 0; }
-  .mrow .lblgrp .name { margin-right: 4px; }
-  .mrow .lblgrp .k { white-space: pre; }
-  .mrow .lblgrp .e2e-slot { min-width: 10ch; font-variant-numeric:
-                            tabular-nums; white-space: pre; }
   /* Capacity bars: the Disk space panel in the top row (the old Disk space
      tile), rendered by renderDiskTile. */
   .dbars { margin-top: 4px; }
@@ -96,40 +100,93 @@
                 align-items: center; gap: 5px; }
   .tile .gcap .swatch { width: 8px; height: 8px; border-radius: 2px;
                         display: inline-block; }
-  /* Speed tile token totals: cumulative generated tokens split by provider
+  /* Inference tile token totals: cumulative generated tokens split by provider
      group (local loopback providers vs internet providers), small and dim
      just under the tile label; the hover title carries the exact counts,
      the same auditability rule as the context window readout. */
   .tile .toktotals { color: var(--dim); font-size: 11px; margin: 2px 0 4px;
                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Row between the Disks box and the Services row, two stacked columns.
-     Left: the CPU box (temp, load, power, top 10 consumers) over the System RAM
-     box (slider, top 10 consumers). Right: the GPU box (temp, load,
-     power, VRAM, top 3 VRAM clients), the I/O box (disk and network percent
-     sliders) and the Sensors box. The disk storage capacity bars live in
-     the top row's third panel, beside the Speed tile. The Services box takes
-     its own row below, and the provider boxes flow on the row below that.
-     Every slider bar carries the banded black relief line; the disk
-     storage capacity bars are the exception. */
+  /* Two rows of boxes between the top row and the Services row. Row one:
+     the CPU box left, the GPU box right. Row two: the System RAM box left,
+     the Disks box over the Sensors box right (both moved here; the Disks
+     box came from the top row). The top row's third slot carries the Net
+     I/O panel (slider plus the top-4-by-I/O table). The .pgroup wrappers
+     are dissolved (display: contents) so every box is a direct grid item;
+     the order rules place CPU, GPU, RAM, the Disks/Sensors stack into the
+     two rows. Boxes stretch to their row height, the same bottom-aligned
+     language as the top row. The Services box takes its own row below,
+     and the provider boxes flow on the row below that. Every slider bar
+     carries the banded black relief line; the disk storage capacity bars
+     and the SSD temp bars are the exception. */
   .procrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
-             margin-top: 16px; align-items: start; }
+             margin-top: 16px; }
   @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
+  /* wrapper dissolved: the boxes inside are direct grid items of .procrow */
+  .pgroup { display: contents; }
+  /* row placement: CPU | GPU, then the Disks-over-Sensors stack | (row two
+     right is one grid item holding both boxes) */
+  #cpu-box { order: 1; }
+  #gpu-box { order: 2; }
+  #ram-box { order: 3; }
+  /* the Disks box and the Sensors box below it share row two's right cell */
+  .pstack { order: 4; display: flex; flex-direction: column; gap: 16px; }
   .pbox { background: var(--panel); border: 1px solid var(--border);
           border-radius: 8px; padding: 10px 12px; }
-  /* Each column of the process row stacks its boxes vertically. */
-  .pcol { display: flex; flex-direction: column; gap: 16px; }
   .pbox .meter { margin-bottom: 8px; }
   /* the last meter in a box sits flush with the bottom padding */
   .pbox .meter:last-child { margin-bottom: 0; }
   .pbox caption { color: var(--dim); font-weight: normal; font-size: 12px; }
-  .pbox th.pname, .pbox td.pname { text-align: left; }
-  .pbox td.pname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  /* Box label: the box's own name (CPU, GPU) above its sliders, in the
+     same bold accent language as a table caption. */
+  .pbox .boxlabel { color: var(--accent); font-weight: 700; margin-bottom: 8px; }
+  /* process-column styling reaches the top-row panels too: the VRAM and
+     I/O client tables live there now */
+  .pbox th.pname, .svcp th.pname,
+  .pbox td.pname, .svcp td.pname { text-align: left; }
+  .pbox td.pname, .svcp td.pname {
+    max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  /* I/O process table: fixed PID and value columns, so the PROCESS column
+     keeps its width. Auto layout lets the one flexible column absorb every
+     digit-count change in its neighbours; the I/O values swing from
+     "1.7 MB/s" to "1234.5 MB/s" and PIDs range up to seven digits, both of
+     which used to shove the process names sideways. */
+  .io-tab th:first-child, .io-tab td:first-child { width: 68px; }
+  .io-tab th:last-child, .io-tab td:last-child { width: 96px; }
+  /* caption row: the label left, the snapshot button anchored right */
+  caption .caprow { display: flex; justify-content: space-between;
+                    align-items: baseline; gap: 12px; }
+  .snapbtn { background: none; border: 1px solid var(--border);
+             color: var(--dim); border-radius: 4px; font-size: 10px;
+             padding: 1px 7px; cursor: pointer; }
+  .snapbtn:hover { color: var(--accent); border-color: var(--accent); }
+  /* snapshot dialog: a tooltip-style temporary box anchored to the
+     snapshot button (right edges aligned, opened below; flipped above
+     when the space under the button is too short). The overlay is
+     transparent and only catches outside clicks; the close button too */
+  .snapov { position: fixed; inset: 0; z-index: 10; }
+  .snapbox { position: fixed; background: var(--panel);
+             border: 1px solid var(--border);
+             border-radius: 8px; padding: 12px 14px;
+             max-width: min(860px, 92vw); overflow: auto; }
+  .snapbox .caprow { margin-bottom: 6px; }
+  .snapbox .snaptitle { font-weight: 700; color: var(--accent); }
+  .snapbox th.pname, .snapbox td.pname { text-align: left; }
+  .snapbox td.pname { max-width: 180px; overflow: hidden;
+                      text-overflow: ellipsis; }
+  .snapbox td.snapcmd { text-align: left; max-width: 420px;
+                        overflow: hidden; text-overflow: ellipsis; }
+  .snapbox td.snappar { text-align: left; color: var(--dim); }
 
   /* Services panel turns red while any unit is down (see renderServices). */
   .svcp.down { border-color: var(--err);
                box-shadow: 0 0 0 1px var(--err) inset, 0 0 10px #e05f5f33; }
   .svcp.down .cap .title { color: var(--err); }
+  /* Disks panel turns red while any disk wears (spare below 100 %) or its
+     media error count rises (see renderDiskHealth). */
+  .svcp.diskwarn { border-color: var(--err);
+                   box-shadow: 0 0 0 1px var(--err) inset, 0 0 10px #e05f5f33; }
+  .svcp.diskwarn .cap .title { color: var(--err); }
 
   .meter { margin-bottom: 14px; }
   .meter .mrow { display: flex; justify-content: space-between; margin-bottom: 4px; }
@@ -182,6 +239,8 @@
   table { border-collapse: collapse; width: 100%; }
   caption { text-align: left; color: var(--accent); font-weight: 700;
             padding-bottom: 6px; caption-side: top; }
+  /* grayed-out table: the Top 3 by VRAM clients list, caption and cells */
+  table.dimtab, table.dimtab caption { color: var(--dim); }
   th { color: var(--dim); font-weight: normal; text-align: right;
        padding: 2px 8px; border-bottom: 1px solid var(--border); }
   th:first-child, td:first-child { text-align: left; }
@@ -218,15 +277,15 @@
      font-weight: normal; font-size: 12px; }
   .backend .berr { color: var(--err); font-size: 12px; }
 
-  /* GPU + inference panel beside the Speed tile: the tiles grid carries it
+  /* GPU RAM panel beside the Inference tile: the tiles grid carries it
      as a second column item, wrapping under the tile on narrow screens.
      Rows are label/value pairs in the statrow language. Only figures no
-     other box shows live here: the Recent window aggregates and the two GPU
-     facts (mem busy, clocks); provider rows and GPU power/VRAM/temp live in
-     the backends box and the gpu-box below. */
+     other box shows live here: the Recent window aggregates, the GPU VRAM
+     / KV cache sliders and the top-3 VRAM clients table; provider rows and
+     GPU power/VRAM/temp live in the backends box and the gpu-box below. */
   /* inside the top-row grid the panel boxes must not pick up .svcp's
      16px section margin: that offset is what dropped them below the
-     Speed tile; specificity beats the later .svcp rule */
+     Inference tile; specificity beats the later .svcp rule */
   .tiles .infrow { margin-top: 0; }
   .infrow { margin-top: 0; }
   .infrow .igrid { display: grid; grid-template-columns: repeat(2, 1fr);
@@ -267,12 +326,12 @@
 <div class="tiles" id="tiles">
   <div class="svcp infrow tile">
     <div class="cap">
-      <span class="title">GPU + inference</span>
+      <span class="title">GPU RAM</span>
     </div>
-    <!-- sliders stacked in the order the panel reads top-down: the VRAM
-         slider (moved here from the GPU box), the mem busy slider over the
-         mem_activity history, and the kv-cache usage slider over the
-         server's kv_hist; the recent-window figures sit underneath -->
+    <!-- rows stacked in the order the panel reads top-down: the VRAM
+         slider (moved here from the GPU box), the top 3 VRAM clients table
+         (moved here from the GPU box), and the kv-cache usage slider over
+         the server's kv_hist; the mem busy slider moved down to the GPU box -->
     <div class="meter">
       <div class="mrow">
         <span class="name gpu">GPU VRAM</span>
@@ -281,13 +340,15 @@
       </div>
       <div class="bar graphbar light"><div id="vram-bar" style="width:0%"></div><canvas class="relief" id="vram-bar-relief" width="260" height="18"></canvas></div>
     </div>
-    <div class="meter">
-      <div class="mrow">
-        <span class="name gpu">Mem busy</span>
-        <span class="vals"><span id="mem-busy-val">--</span></span>
-      </div>
-      <div class="bar graphbar light"><div id="mem-busy-bar" style="width:0%"></div><canvas class="relief" id="mem-busy-relief" width="260" height="18"></canvas></div>
-    </div>
+    <!-- the top-3 VRAM clients table, moved here from the GPU box; grayed
+         out (dimtab) as a low-priority readout -->
+    <table class="dimtab" style="margin-bottom:14px">
+      <caption>Top 3 by VRAM</caption>
+      <thead><tr>
+        <th>PID</th><th class="pname">PROCESS</th><th>VRAM</th>
+      </tr></thead>
+      <tbody id="procs-gpu"></tbody>
+    </table>
     <div class="meter">
       <div class="mrow">
         <span class="name gpu">KV cache</span>
@@ -299,12 +360,37 @@
   </div>
   <div class="svcp infrow tile">
     <div class="cap">
-      <span class="title">Disk space</span>
+      <span class="title">Net I/O</span>
     </div>
-    <!-- storage capacity bars (the old Disk space tile) alone, no sliders:
-         renderDiskTile feeds #disk-bars, the bars carry the store tier
-         marks and no relief line -->
-    <div class="dbars" id="disk-bars"></div>
+    <!-- the net percent slider (the disk percent slider moved to the Disks
+         box in the process row): reads the server's windowed EWMA percent
+         of capacity; the fill follows the server's hysteresis hot flag
+         (orange "over", red "crit") and the bar carries the banded black
+         relief line over its raw per-second util. -->
+    <div class="meter">
+      <div class="mrow">
+        <span class="name" id="net-io-name">Net I/O</span>
+        <span class="vals"><span id="net-io-val">--</span>
+          <span class="pct" id="net-io-meta"></span></span>
+      </div>
+      <div class="bar graphbar light"><div id="net-io-bar" style="width:0%"></div><canvas class="relief" id="net-io-relief" width="260" height="18"></canvas></div>
+    </div>
+    <!-- top 4 processes by I/O: the server's per-process rchar+wchar byte
+         rate (mixed I/O: sockets, disks and pipes; own processes only),
+         same PID / PROCESS / value pattern as the VRAM clients table -->
+    <table class="io-tab" style="margin-bottom:14px">
+      <caption>
+        <div class="caprow"><span>Top 4 by I/O</span>
+          <button class="snapbtn" data-procs="procs-io"
+                  title="snapshot of the current list">snapshot</button></div>
+      </caption>
+      <thead><tr>
+        <th>PID</th><th class="pname">PROCESS</th><th>I/O</th>
+      </tr></thead>
+      <tbody id="procs-io"></tbody>
+    </table>
+    <!-- the sys temp and fans avg sliders moved to the Sensors box under
+         the Disks box in the process row -->
   </div>
 </div>
 
@@ -324,14 +410,26 @@
 </div>
 
 <div class="procrow">
-  <div class="pcol">
-    <div class="pbox">
+  <div class="pgroup">
+    <div class="pbox" id="cpu-box">
+      <div class="boxlabel">CPU</div>
       <div class="meter">
         <div class="mrow">
           <span class="name cpu" id="cpu-temp-name">CPU temp</span>
           <span class="vals"><span id="cpu-temp-val">--</span></span>
         </div>
         <div class="bar graphbar light"><div id="cpu-temp-bar" style="width:0%"></div><canvas class="relief" id="cpu-temp-relief" width="260" height="18"></canvas></div>
+      </div>
+      <!-- CPU fan (moved here from the Sensors box): rpm on its own
+           configured rpm full scale ([metrics] fan_max_cpu_rpm), filled by
+           id from the tick's fanSlider -->
+      <div class="meter">
+        <div class="mrow">
+          <span class="name" id="cpu-fan-name">CPU fan</span>
+          <span class="vals"><span id="cpu-fan-val">--</span>
+            <span class="pct" id="cpu-fan-pct"></span></span>
+        </div>
+        <div class="bar graphbar light"><div id="cpu-fan-bar" style="width:0%"></div><canvas class="relief" id="cpu-fan-relief" width="260" height="18"></canvas></div>
       </div>
       <div class="meter">
         <div class="mrow">
@@ -350,7 +448,11 @@
         <div class="bar graphbar light"><div id="cpu-power-bar" style="width:0%"></div><canvas class="relief" id="cpu-power-relief" width="260" height="18"></canvas></div>
       </div>
       <table>
-        <caption>Top 10 by CPU</caption>
+        <caption>
+          <div class="caprow"><span>Top 10 by CPU</span>
+            <button class="snapbtn" data-procs="procs-cpu"
+                    title="snapshot of the current list">snapshot</button></div>
+        </caption>
         <thead><tr>
           <th>PID</th><th class="pname">PROCESS</th><th>% CPU</th>
         </tr></thead>
@@ -358,7 +460,7 @@
       </table>
     </div>
 
-    <div class="pbox">
+    <div class="pbox" id="ram-box">
       <div class="meter">
         <div class="mrow">
           <span class="name ram">System RAM</span>
@@ -368,7 +470,11 @@
         <div class="bar graphbar light"><div id="ram-bar" style="width:0%"></div><canvas class="relief" id="ram-bar-relief" width="260" height="18"></canvas></div>
       </div>
       <table>
-        <caption>Top 10 by memory</caption>
+        <caption>
+          <div class="caprow"><span>Top 10 by memory</span>
+            <button class="snapbtn" data-procs="procs-ram"
+                    title="snapshot of the current list">snapshot</button></div>
+        </caption>
         <thead><tr>
           <th>PID</th><th class="pname">PROCESS</th><th>MEM</th>
         </tr></thead>
@@ -377,20 +483,34 @@
     </div>
   </div>
 
-  <div class="pcol">
-    <!-- GPU temp, load, power and VRAM sliders with the top 3 VRAM clients.
-         The temp bar reads degrees on a 0-100 °C scale (fill percent equals
-         the temperature, 60/85 °C tier marks); load and power read percent
-         of capacity. Every bar carries the banded black relief line. The box
-         hides itself until the card reports, so a host without a GPU shows
-         no empty panel. -->
+  <div class="pgroup">
+    <!-- the GPU temp, fan, load and power sliders lead, then the clocks
+         slider (moved in from the Inference tile) and the mem busy slider
+         (moved in from the GPU RAM panel) under GPU power. The temp bar reads degrees on a 0-100 °C scale
+         (fill percent equals the temperature, 60/85 °C tier marks); load
+         and power read percent of capacity. Every bar carries the banded
+         black relief line. The box hides itself until the card reports,
+         so a host without a GPU shows no empty panel. -->
     <div class="pbox" id="gpu-box" hidden>
+      <div class="boxlabel">GPU</div>
       <div class="meter">
         <div class="mrow">
           <span class="name gpu">GPU temp</span>
           <span class="vals"><span id="gpu-temp-val">--</span></span>
         </div>
         <div class="bar graphbar light"><div id="gpu-temp-bar" style="width:0%"></div><canvas class="relief" id="gpu-temp-relief" width="260" height="18"></canvas></div>
+      </div>
+      <!-- GPU fan (moved here from the Sensors box): the card's own fan
+           input (amdgpu hwmon), rpm on its configured full scale
+           ([metrics] fan_max_gpu_rpm), filled
+           by id from the tick's fanSlider -->
+      <div class="meter">
+        <div class="mrow">
+          <span class="name" id="gpu-fan-name">GPU fan</span>
+          <span class="vals"><span id="gpu-fan-val">--</span>
+            <span class="pct" id="gpu-fan-pct"></span></span>
+        </div>
+        <div class="bar graphbar light"><div id="gpu-fan-bar" style="width:0%"></div><canvas class="relief" id="gpu-fan-relief" width="260" height="18"></canvas></div>
       </div>
       <div class="meter">
         <div class="mrow">
@@ -407,93 +527,101 @@
         </div>
         <div class="bar graphbar light"><div id="gpu-power-bar" style="width:0%"></div><canvas class="relief" id="gpu-power-relief" width="260" height="18"></canvas></div>
       </div>
-      <!-- the VRAM slider moved to the GPU + inference panel in the top
-           row; the top-3 VRAM clients table stays here -->
+      <!-- combined clock slider (moved in from the Inference tile): one bar,
+           two bands; the gfx fill rides the top band, the uclk fill the
+           bottom; label row: Gfx cur/max · Mem cur/max MHz, each against
+           the card's known clock (renderSpeedTile) -->
+      <div class="meter clockslider">
+        <div class="mrow">
+          <span class="name gpu">Clocks</span>
+          <span class="vals">Gfx <span id="gfx-val">--</span><span class="pct" id="gfx-scale"></span>
+            · Mem <span id="uclk-val">--</span><span class="pct" id="uclk-scale"></span> MHz</span>
+        </div>
+        <div class="bar light double"><div id="gfx-bar" style="width:0%"></div><div id="uclk-bar" style="width:0%"></div></div>
+      </div>
+      <!-- mem busy slider (moved in from the GPU RAM panel): VRAM
+           bandwidth activity percent from gpu_metrics, relief traces the
+           server's mem_activity history on 0-100 % -->
+      <div class="meter">
+        <div class="mrow">
+          <span class="name gpu">Mem busy</span>
+          <span class="vals"><span id="mem-busy-val">--</span></span>
+        </div>
+        <div class="bar graphbar light"><div id="mem-busy-bar" style="width:0%"></div><canvas class="relief" id="mem-busy-relief" width="260" height="18"></canvas></div>
+      </div>
+      <!-- recent requests (moved here from the page-bottom panel), last 6
+           rows only; the tick slices d.requests to 6 -->
       <table>
-        <caption>Top 3 by VRAM</caption>
+        <caption>Recent requests</caption>
         <thead><tr>
-          <th>PID</th><th class="pname">PROCESS</th><th>VRAM</th>
+          <th>TIME</th><th>STATUS</th><th>BACKEND</th><th>PROMPT</th>
+          <th>REUSED</th><th>OUTPUT</th><th>E2E</th><th>TTFT</th>
+          <th>PREFILL</th><th>DECODE</th><th>DURATION</th>
         </tr></thead>
-        <tbody id="procs-gpu"></tbody>
+        <tbody id="reqs"></tbody>
       </table>
+      <!-- the VRAM slider and the top-3 VRAM clients table moved to the
+           GPU RAM panel in the top row -->
     </div>
 
-    <!-- I/O box: the disk and network percent sliders together. Both read
-         the server's windowed EWMA percent of capacity; the fill follows
-         the server's hysteresis hot flag (orange "over", red "crit") and
-         each bar carries the banded black relief line over its raw
-         per-second util. -->
-    <div class="pbox">
-      <div class="meter">
-        <div class="mrow">
-          <span class="name" id="disk-io-name">Disk I/O</span>
-          <span class="vals"><span id="disk-io-val">--</span>
-            <span class="pct" id="disk-io-meta"></span></span>
+    <!-- Disks box over the Sensors box: row two's right cell, one stack -->
+    <div class="pstack">
+      <!-- Disks box (moved here from the top row): storage capacity bars
+           (the old Disk space tile): renderDiskTile feeds #disk-bars, the
+           bars carry the store tier marks and no relief line; the SSD1 and
+           SSD2 temps use the same disk-bar layout (label row plus the thin
+           5px bar, tier-colored, no relief line), and the Disk I/O percent
+           slider sits on the server's windowed EWMA percent of capacity,
+           fill following the hysteresis hot flag -->
+      <div class="pbox" id="disks-box">
+        <div class="boxlabel">Disks</div>
+        <div class="dbars" id="disk-bars"></div>
+        <!-- SSD1/SSD2 temps: disk-bar layout, filled by id from the tick's
+             tempSlider (the tier class rides the thin bar) -->
+        <div class="dm">
+          <span class="dl" id="ssd1-temp-name">SSD1</span>
+          <span class="dv" id="ssd1-temp-val">--</span>
         </div>
-        <div class="bar graphbar light"><div id="disk-io-bar" style="width:0%"></div><canvas class="relief" id="disk-io-relief" width="260" height="18"></canvas></div>
+        <div class="dbar"><div id="ssd1-temp-bar" style="width:0%"></div></div>
+        <div class="dm">
+          <span class="dl" id="ssd2-temp-name">SSD2</span>
+          <span class="dv" id="ssd2-temp-val">--</span>
+        </div>
+        <div class="dbar"><div id="ssd2-temp-bar" style="width:0%"></div></div>
+        <div class="meter">
+          <div class="mrow">
+            <span class="name" id="disk-io-name">Disk I/O</span>
+            <span class="vals"><span id="disk-io-val">--</span>
+              <span class="pct" id="disk-io-meta"></span></span>
+          </div>
+          <div class="bar graphbar light"><div id="disk-io-bar" style="width:0%"></div><canvas class="relief" id="disk-io-relief" width="260" height="18"></canvas></div>
+        </div>
       </div>
-      <div class="meter">
-        <div class="mrow">
-          <span class="name" id="net-io-name">Net I/O</span>
-          <span class="vals"><span id="net-io-val">--</span>
-            <span class="pct" id="net-io-meta"></span></span>
+      <!-- Sensors box (moved here from the top row's Net I/O panel): the
+           sys temp as a slider on the 0-100 °C scale with the temp tier
+           colors (the same language as the CPU and GPU temp sliders), then
+           the "System fans avg" of the chassis and pump fans on its
+           configured full scale ([metrics] fan_max_system): the server
+           excludes the cpu fan, every input of the GPU card's hwmon and
+           any 0 rpm fan from the mean. Every bar carries the banded
+           black relief line. -->
+      <div class="pbox" id="sensors-box">
+        <div class="boxlabel">Sensors</div>
+        <div class="meter">
+          <div class="mrow">
+            <span class="name" id="sys-temp-name">Sys temp</span>
+            <span class="vals"><span id="sys-temp-val">--</span></span>
+          </div>
+          <div class="bar graphbar light"><div id="sys-temp-bar" style="width:0%"></div><canvas class="relief" id="sys-temp-relief" width="260" height="18"></canvas></div>
         </div>
-        <div class="bar graphbar light"><div id="net-io-bar" style="width:0%"></div><canvas class="relief" id="net-io-relief" width="260" height="18"></canvas></div>
-      </div>
-    </div>
-
-    <!-- Sensors box: the sys and the first two SSD temps as sliders on the
-         0-100 °C scale with the temp tier colors (the same language as the
-         CPU and GPU temp sliders), then the CPU fan, the average of the
-         remaining fans and the GPU fan as sliders on the fan_max_rpm scale
-         (the server picks the fan labeled "cpu"; the rest include chassis,
-         pump and GPU fans, zeros included). Every bar carries the banded
-         black relief line. -->
-    <div class="pbox">
-      <div class="meter">
-        <div class="mrow">
-          <span class="name" id="sys-temp-name">Sys temp</span>
-          <span class="vals"><span id="sys-temp-val">--</span></span>
+        <div class="meter">
+          <div class="mrow">
+            <span class="name" id="fan-avg-name">System fans avg</span>
+            <span class="vals"><span id="fan-avg-val">--</span>
+              <span class="pct" id="fan-avg-pct"></span></span>
+          </div>
+          <div class="bar graphbar light"><div id="fan-avg-bar" style="width:0%"></div><canvas class="relief" id="fan-avg-relief" width="260" height="18"></canvas></div>
         </div>
-        <div class="bar graphbar light"><div id="sys-temp-bar" style="width:0%"></div><canvas class="relief" id="sys-temp-relief" width="260" height="18"></canvas></div>
-      </div>
-      <div class="meter">
-        <div class="mrow">
-          <span class="name" id="ssd1-temp-name">SSD1</span>
-          <span class="vals"><span id="ssd1-temp-val">--</span></span>
-        </div>
-        <div class="bar graphbar light"><div id="ssd1-temp-bar" style="width:0%"></div><canvas class="relief" id="ssd1-temp-relief" width="260" height="18"></canvas></div>
-      </div>
-      <div class="meter">
-        <div class="mrow">
-          <span class="name" id="ssd2-temp-name">SSD2</span>
-          <span class="vals"><span id="ssd2-temp-val">--</span></span>
-        </div>
-        <div class="bar graphbar light"><div id="ssd2-temp-bar" style="width:0%"></div><canvas class="relief" id="ssd2-temp-relief" width="260" height="18"></canvas></div>
-      </div>
-      <div class="meter" style="margin-top:10px">
-        <div class="mrow">
-          <span class="name" id="cpu-fan-name">CPU fan</span>
-          <span class="vals"><span id="cpu-fan-val">--</span>
-            <span class="pct" id="cpu-fan-pct"></span></span>
-        </div>
-        <div class="bar graphbar light"><div id="cpu-fan-bar" style="width:0%"></div><canvas class="relief" id="cpu-fan-relief" width="260" height="18"></canvas></div>
-      </div>
-      <div class="meter">
-        <div class="mrow">
-          <span class="name" id="fan-avg-name">Fans avg</span>
-          <span class="vals"><span id="fan-avg-val">--</span>
-            <span class="pct" id="fan-avg-pct"></span></span>
-        </div>
-        <div class="bar graphbar light"><div id="fan-avg-bar" style="width:0%"></div><canvas class="relief" id="fan-avg-relief" width="260" height="18"></canvas></div>
-      </div>
-      <div class="meter">
-        <div class="mrow">
-          <span class="name" id="gpu-fan-name">GPU fan</span>
-          <span class="vals"><span id="gpu-fan-val">--</span>
-            <span class="pct" id="gpu-fan-pct"></span></span>
-        </div>
-        <div class="bar graphbar light"><div id="gpu-fan-bar" style="width:0%"></div><canvas class="relief" id="gpu-fan-relief" width="260" height="18"></canvas></div>
       </div>
     </div>
   </div>
@@ -519,30 +647,18 @@
   &nbsp;backends: <code id="backendlist"></code>
 </div>
 
-<div class="svcp">
-  <table>
-    <caption>Recent requests</caption>
-    <thead><tr>
-      <th>TIME</th><th>STATUS</th><th>BACKEND</th><th>PROMPT</th>
-      <th>REUSED</th><th>OUTPUT</th><th>E2E</th><th>TTFT</th>
-      <th>PREFILL</th><th>DECODE</th><th>DURATION</th>
-    </tr></thead>
-    <tbody id="reqs"></tbody>
-  </table>
-</div>
-
 <script>
 "use strict";
-// One row: Speed only. The Power, Temp, Load and I/O tiles were dropped and
-// their readouts moved into the process row: the CPU/GPU sliders, the Disk
-// space and Net I/O percent sliders, and the Sensors box (sys + first two
-// SSD temps, CPU fan, fans average). renderDiskTile feeds the Disk space
-// box directly.
+// One row: Inference only. The Power, Temp, Load and I/O tiles were dropped and
+// their readouts moved into the process row: the CPU/GPU sliders, the Net
+// I/O percent sliders, and the Sensors box (sys temp, CPU fan, fans
+// average). renderDiskTile feeds the Disks box directly.
 const TILES = [
-  // speed has its own renderer (renderSpeedTile): decode slider, the
-  // prefill / e2e / ttft stat row and the cache hit / in flight / clocks
-  // row, built at tile-creation time. No graph: the graph was removed.
-  { key: "speed",  label: "Speed", nograph: true },
+  // speed has its own renderer (renderSpeedTile): the prefill / e2e / ttft
+  // stat row and the cache hit / in flight head, built at tile-creation
+  // time. The clocks slider it fills lives in the GPU box; the decode bar
+  // sits under the headline in this tile. No graph: the graph was removed.
+  { key: "speed",  label: "Inference", nograph: true },
 ];
 
 function renderBars(ref, rows, kind) {
@@ -603,7 +719,7 @@ function setBar(id, pct, kind) {
   bar.className = tier(kind || "load", pct).trim();
 }
 
-// I/O tile dropped: its percent-of-capacity readouts live in the Disk space
+// I/O tile dropped: its percent-of-capacity readouts live in the Disk I/O
 // and Net I/O sliders (server EWMA hot flags, ioRateUnit for the MB/s meta),
 // and its read/write + rx/tx graphs were removed with it.
 
@@ -613,7 +729,7 @@ for (const t of TILES) {
   const spd = t.key === "speed";           // headline + unit + figure row
   const d = el("div", "tile");
   const lab = el("div", "label", t.label);
-  const val = el("div", "value" + (spd ? " big" : ""), "--");
+  const val = el("div", "value" + (spd ? " big mid" : ""), "--");
   const sub = spd ? null : el("div", "sub", "");
   const cv = (t.nograph || t.graphs) ? null : el("canvas");
   if (cv) { cv.width = 260; cv.height = 42; }
@@ -625,56 +741,12 @@ for (const t of TILES) {
     const wrap = el("div", "graph"); wrap.append(cap, c);
     return { wrap, cv: c, histKey: g.histKey, color: g.color, dual: g.dual, sw: sw };
   }) : null;
-  let unit = null, stat = null, tokTotals = null;
+  let unit = null, stat = null, tokTotals = null, lastModel = null;
   if (spd) {
-    // decode slider: the big tok/s number stays the headline; the bar fill
-    // traces it against the recent-window maximum (renderSpeedTile picks the
-    // scale). The context fill moved out of the tile header earlier.
-    const meter = el("div", "meter");
-    const mrow = el("div", "mrow");
-    const dVal = el("span"); dVal.id = "spd-val"; dVal.textContent = "--";
-    const dPct = el("span", "pct"); dPct.id = "spd-scale";
-    const vals = el("span", "vals");
-    vals.append(dVal, dPct);
-    // e2e figure right after the Decode label, in parens, stat-row styling
-    // (dim label, white bold value) so it matches the figures row below.
-    // The left cluster wraps in one flex group so the label row anchors
-    // Decode on the left and the speed figure on the right; the e2e slot
-    // absorbs value-width changes, so updating the figure no longer
-    // shifts the row.
-    const left = el("span", "lblgrp");
-    const dE2e = el("span", "k", "(e2e ");
-    const dE2eV = el("span", "v e2e-slot"); dE2eV.id = "spd-e2e-big";
-    dE2eV.textContent = "--";
-    const dE2eClose = el("span", "k", ")");
-    left.append(el("span", "name gpu", "Decode"), dE2e, dE2eV, dE2eClose);
-    mrow.append(left, vals);
-    const bar = el("div", "bar graphbar light");
-    const dBar = el("div"); dBar.id = "spd-bar"; dBar.style.width = "0%";
-    bar.append(dBar);
-    meter.append(mrow, bar);
-    // one combined clock slider under the decode slider: a single 18px
-    // bar split into two bands, the compute-engine clock (gfx) fill in
-    // the top band and the memory-controller clock (uclk) in the bottom
-    // band. The label row is one compact line: Gfx cur/max · Mem
-    // cur/max MHz, each fill against its own recent-window maximum
-    // (renderSpeedTile)
-    const clkMeter = el("div", "meter clockslider");
-    const row = el("div", "mrow");
-    const gV = el("span"); gV.id = "gfx-val"; gV.textContent = "--";
-    const gS = el("span", "pct"); gS.id = "gfx-scale";
-    const uV = el("span"); uV.id = "uclk-val"; uV.textContent = "--";
-    const uS = el("span", "pct"); uS.id = "uclk-scale";
-    const clkVals = el("span", "vals");
-    clkVals.append(document.createTextNode("Gfx "), gV, gS,
-                document.createTextNode(" \u00b7 Mem "), uV, uS,
-                document.createTextNode(" MHz"));
-    row.append(el("span", "name gpu", "Clocks"), clkVals);
-    const wrap = el("div", "bar light double");
-    const gBar = el("div"); gBar.id = "gfx-bar"; gBar.style.width = "0%";
-    const uBar = el("div"); uBar.id = "uclk-bar"; uBar.style.width = "0%";
-    wrap.append(gBar, uBar);
-    clkMeter.append(row, wrap);
+    // the clocks slider moved to the GPU box as static markup
+    // there (gfx-*, uclk-* ids); renderSpeedTile still fills
+    // it by id, and this tile keeps the headline, the decode bar, the
+    // figures row, the cache-hit / in-flight head and the token totals
     // prefill / e2e / ttft stat row: figures of the last completed request
     // (or the live estimate while streaming)
     const figures = el("div", "statrow");
@@ -685,21 +757,36 @@ for (const t of TILES) {
                    el("span", "k", "e2e"), eF,
                    el("span", "k", "ttft"), tF);
     // cache hit / in flight: the tile head carries them top right, next
-    // to the Speed label; ids unchanged so renderInfRow still fills them
+    // to the Inference label; ids unchanged so renderInfRow still fills them
     stat = el("div", "statrow hdstat");
     const hit = el("span"); hit.id = "ir-hit"; hit.textContent = "--";
     const inflight = el("span"); inflight.id = "ir-inflight"; inflight.textContent = "--";
     stat.append(el("span", "k", "cache hit"), hit,
                 el("span", "k", "in flight"), inflight);
     // cumulative generated-token totals per provider group; renderSpeedTile
-    // fills it from d.token_totals. Sits right under the figures row now
-    // that the head takes the cache figures; no auto pin, the box ends
-    // at its content.
+    // fills it from d.token_totals. Bottom-anchored: the headline zone's
+    // flex slack pushes it and the figures row to the box bottom.
     tokTotals = el("div", "toktotals", "");
-    // tile head: Speed label left, cache hit / in flight right
+    // tile head: Inference label left, cache hit / in flight right
     const head = el("div", "tilehead");
     head.append(lab, stat);
-    d.append(head, meter, clkMeter, figures, tokTotals);
+    // headline zone between the head and the bottom rows: flex:1, so the
+    // contents center both ways and the figures + token totals
+    // rows ride the box bottom (renderSpeedTile fills the headline by
+    // ref.val). Stacked: the provider · model line of the last request
+    // (ref.lastModel), the big decode headline, then the decode bar
+    // (moved back here from the GPU box): label row dropped since the
+    // headline already carries the figures, the fill traces decode
+    // against the recent-window maximum (renderSpeedTile picks the scale)
+    lastModel = el("div", "lastmodel", "--");
+    const decMeter = el("div", "meter");
+    const decTrack = el("div", "bar graphbar light");
+    const decBar = el("div"); decBar.id = "spd-bar"; decBar.style.width = "0%";
+    decTrack.append(decBar);
+    decMeter.append(decTrack);
+    const mid = el("div", "midwrap");
+    mid.append(lastModel, val, decMeter);
+    d.append(head, mid, figures, tokTotals);
   } else {
     d.append(lab);
     if (val) d.append(val, sub);
@@ -707,13 +794,13 @@ for (const t of TILES) {
   }
   if (graphs) graphs.forEach(g => d.append(g.wrap));
   if (cv) d.append(cv);
-  // The top row reads Speed, then the static GPU + inference and Disk space
-  // panels that live in the #tiles markup, so the generated tile goes in
+  // The top row reads Inference, then the static GPU RAM and Disks panels that
+  // live in the #tiles markup, so the generated tile goes in
   // front of them rather than after.
   const firstPanel = tilesDiv.querySelector(".infrow");
   if (firstPanel) tilesDiv.insertBefore(d, firstPanel);
   else tilesDiv.append(d);
-  tileRefs[t.key] = { tile: d, val, sub, cv, graphs, unit, stat, lab, tokTotals };
+  tileRefs[t.key] = { tile: d, val, sub, cv, graphs, unit, stat, lab, tokTotals, lastModel };
 }
 
 function sparkline(cv, data, color) {
@@ -837,14 +924,20 @@ function fmtMem(mib) {
   return Math.round(mib) + " MiB";
 }
 
-// Top-10 tables under the CPU and RAM sliders. cpu_pct is the process share of
+// Top-10 tables under the CPU and RAM sliders, plus the top-3 VRAM clients
+// table and the top-4 by I/O table. cpu_pct is the process share of
 // total cpu capacity (the server divides by the thread count), so a busy
-// multi-threaded process never shows a number above 100 %.
+// multi-threaded process never shows a number above 100 %. The io kind
+// reads io_mbs, the server's rchar+wchar byte rate in MB/s (mixed I/O).
+// Every render also stores the rows in lastProcs, the capture the caption
+// snapshot buttons open as a dialog (see showProcSnapshot).
+const lastProcs = {};
 function renderProcs(id, rows, kind) {
   const tb = document.getElementById(id);
   if (!tb) return;
   tb.textContent = "";
   const list = rows || [];
+  lastProcs[id] = { rows: list, kind: kind };
   if (!list.length) {
     const td = el("td", null, "--");
     td.colSpan = 3;
@@ -856,15 +949,98 @@ function renderProcs(id, rows, kind) {
   }
   for (const r of list) {
     const name = el("td", "pname", r.name);
-    name.title = r.name;
+    // I/O rows carry the full command line and the parent process name
+    // from the server, so hovering a bare "python" reveals the script and
+    // who spawned it
+    name.title = kind === "io" && r.cmd
+      ? r.name + " \u00b7 " + r.cmd
+        + (r.parent ? "  (parent: " + r.parent + ")" : "")
+      : r.name;
     const tr = el("tr");
     tr.append(el("td", null, String(r.pid)), name,
       el("td", null, kind === "cpu"
         ? (r.cpu_pct == null ? "--" : r.cpu_pct.toFixed(1) + " %")
-        : fmtMem(kind === "gpu" ? r.vram_mib : r.rss_mib)));
+        : (kind === "io"
+           ? (r.io_mbs == null ? "--" : r.io_mbs.toFixed(1) + " MB/s")
+           : fmtMem(kind === "gpu" ? r.vram_mib : r.rss_mib))));
     tb.append(tr);
   }
 }
+
+// Snapshot dialog: the caption buttons open a tooltip-style temporary box
+// anchored to the button (rows captured in lastProcs by renderProcs, so
+// the dialog reflects the list as of the click) with the COMMAND and
+// PARENT columns added. Dismiss: backdrop click or the close button.
+const SNAP_TITLES = { "procs-cpu": "Top 10 by CPU",
+                      "procs-ram": "Top 10 by memory",
+                      "procs-io": "Top 4 by I/O" };
+function showProcSnapshot(id, btn) {
+  const data = lastProcs[id];
+  if (!data) return;
+  const valHead = data.kind === "cpu" ? "% CPU"
+    : data.kind === "io" ? "I/O" : "MEM";
+  const ov = el("div", "snapov");
+  const box = el("div", "snapbox");
+  const row = el("div", "caprow");
+  const close = el("button", "snapbtn", "close");
+  close.onclick = () => ov.remove();
+  row.append(el("span", "snaptitle", SNAP_TITLES[id] || id), close);
+  box.append(row);
+  const t = el("table");
+  const tr = el("tr");
+  tr.append(el("th", null, "PID"), el("th", "pname", "PROCESS"),
+            el("th", "pname", "COMMAND"), el("th", null, "PARENT"),
+            el("th", null, valHead));
+  const thead = el("thead");
+  thead.append(tr);
+  t.append(thead);
+  const tb = el("tbody");
+  for (const r of data.rows) {
+    const nm = el("td", "pname", r.name);
+    nm.title = r.cmd || r.name;
+    const rr = el("tr");
+    rr.append(el("td", null, String(r.pid)), nm,
+      el("td", "snapcmd", r.cmd || "--"),
+      el("td", "snappar", r.parent || "--"),
+      el("td", null, data.kind === "cpu"
+        ? (r.cpu_pct == null ? "--" : r.cpu_pct.toFixed(1) + " %")
+        : data.kind === "io"
+        ? (r.io_mbs == null ? "--" : r.io_mbs.toFixed(1) + " MB/s")
+        : fmtMem(r.rss_mib)));
+    tb.append(rr);
+  }
+  t.append(tb);
+  box.append(t);
+  ov.append(box);
+  ov.addEventListener("click", ev => { if (ev.target === ov) ov.remove(); });
+  // tooltip-style placement: hidden first so the box can be measured,
+  // then anchored below the button with right edges aligned; flips above
+  // when the space under the button is the shorter side
+  ov.style.visibility = "hidden";
+  document.body.append(ov);
+  const rect = btn.getBoundingClientRect();
+  const below = window.innerHeight - rect.bottom - 10;
+  const above = rect.top - 10;
+  box.style.maxHeight = Math.min(window.innerHeight * 0.82,
+                                 Math.max(120, Math.max(below, above))) + "px";
+  const h = box.getBoundingClientRect().height;
+  const w = box.getBoundingClientRect().width;
+  box.style.top = (below >= h || below >= above
+                   ? rect.bottom + 6
+                   : Math.max(8, rect.top - h - 6)) + "px";
+  let right = Math.max(8, window.innerWidth - rect.right);
+  // keep the left edge on screen: a wide dialog anchored to a mid-page
+  // button (the CPU and memory tables sit in the left column) could hang
+  // off the left, so pull the right edge in until left = 8px
+  if (window.innerWidth - right - w < 8)
+    right = Math.max(8, window.innerWidth - w - 8);
+  box.style.right = right + "px";
+  ov.style.visibility = "";
+}
+document.addEventListener("click", ev => {
+  const b = ev.target.closest(".snapbtn");
+  if (b && b.dataset.procs) showProcSnapshot(b.dataset.procs, b);
+});
 
 let lastSvcSig = null;
 function renderServices(svc) {
@@ -936,10 +1112,15 @@ function fmtHours(h) {
   return Math.round(h) + " h";
 }
 
+// media-error baseline for the Disks box alarm: disk name -> the count at
+// first sight since page load; a rise above the baseline keeps the alarm
+// on (media errors never count down)
+const mediaBaseline = {};
 function renderDiskHealth(dh) {
   const box = document.getElementById("dh");
   const meta = document.getElementById("dh-meta");
   const note = document.getElementById("dh-note");
+  const panel = box.closest(".svcp");
   box.textContent = ""; note.textContent = "";
   if (!dh || !(dh.disks || []).length) {
     meta.textContent = dh ? "no disks" : "loading...";
@@ -976,6 +1157,19 @@ function renderDiskHealth(dh) {
       el("td", null, r.temp_c == null ? "--" : r.temp_c.toFixed(0) + " \u00b0"));
     box.append(tr);
   }
+  // box alarm: a red line around the panel while any disk's spare sits
+  // below 100 % (wear has started) or a disk's media error count rose
+  // above its first-seen baseline; the first sight only sets the
+  // baseline, so pre-existing errors light the cell, not the box
+  let alarm = false;
+  for (const r of rows) {
+    if (r.spare != null && r.spare < 100) alarm = true;
+    if (r.media_errors != null) {
+      if (!(r.name in mediaBaseline)) mediaBaseline[r.name] = r.media_errors;
+      else if (r.media_errors > mediaBaseline[r.name]) alarm = true;
+    }
+  }
+  if (panel) panel.classList.toggle("diskwarn", alarm);
 }
 
 // Durations read in milliseconds below a second and in seconds at or above
@@ -1033,7 +1227,7 @@ function statRow(ref, pairs) {
   }
 }
 
-// Figures the Speed tile and the wide GPU+inference row share: the decode
+// Figures the Inference tile and the GPU RAM panel share: the decode
 // speed of the last completed request, or the live estimate while one is in
 // flight; prefill and ttft stay the previous completed request's while
 // streaming, because the live ones are not final.
@@ -1071,9 +1265,11 @@ function cacheHit(rows) {
   return 100 * rows.reduce((a, r) => a + (r.reused || 0), 0) / prompt;
 }
 
-// Speed tile: the decode slider (headline tok/s over a bar whose full scale
-// is the recent-window maximum), the prefill / e2e / ttft figures, and the
-// cache hit / in flight / clocks row. The decode graph was removed.
+// Inference tile: the big centered decode headline, the decode bar under
+// it (full scale = the recent-window maximum), the prefill / e2e / ttft
+// figures, the cache hit / in flight head and the token totals. The clocks
+// slider lives in the GPU box; this function still fills it by id. The
+// decode graph was removed.
 function renderSpeedTile(ref, d) {
   const st = speedStats(d);
   const decode = st.decode;
@@ -1081,8 +1277,7 @@ function renderSpeedTile(ref, d) {
   // decode may be the "inf" sentinel: whole response arrived in one
   // chunk, so there is no per-token interval to report
   const inf = decode === "inf";
-  ref.val.textContent = decode == null ? "--"
-    : (inf ? "\u221e" : decode.toFixed(1));
+  const numTxt = decode == null ? "--" : (inf ? "\u221e" : decode.toFixed(1));
 
   // slider scale: the highest numeric decode in the recent window, floored
   // at 100 tok/s so short runs do not make the bar jitter at full; "inf"
@@ -1095,11 +1290,26 @@ function renderSpeedTile(ref, d) {
     bar.style.width = pct + "%";
     bar.className = tier("load", st.streaming ? 60 : pct).trim();
   }
-  const valEl = document.getElementById("spd-val");
-  if (valEl) valEl.textContent = ref.val.textContent + " tok/s"
-    + (st.streaming ? " \u00b7 live" : "");
-  const scaleEl = document.getElementById("spd-scale");
-  if (scaleEl) scaleEl.textContent = "of " + Math.round(scale).toLocaleString("en-US") + " max";
+  const scaleTxt = "of " + Math.round(scale).toLocaleString("en-US") + " max";
+  // big centered headline in the tile: the decode figure in "42.3 tok/s of
+  // 1,500 max" form; the "of N max" half rides in a dim smaller maxnote
+  // span. "inf" carries no max (whole response in one chunk), "--" when
+  // nothing has completed
+  ref.val.textContent = "";
+  if (decode == null) {
+    ref.val.textContent = "--";
+  } else {
+    ref.val.append(document.createTextNode(numTxt + " tok/s"));
+    if (!inf) ref.val.append(el("span", "maxnote", " " + scaleTxt));
+  }
+
+  // provider · model of the last request (requests[0], newest first, same
+  // row the provider hot-mark reads), centered above the headline; "--"
+  // until a request has been made or a field is missing
+  const lr = (d.requests || [])[0];
+  ref.lastModel.textContent = lr
+    ? ([lr.backend, lr.model].filter(Boolean).join(" \u00b7 ") || "--")
+    : "--";
 
   // prefill / e2e / ttft figures of the last completed request (live
   // estimates while streaming, same source as the old stat row)
@@ -1108,22 +1318,26 @@ function renderSpeedTile(ref, d) {
     if (e) e.textContent = txt;
   };
   setF("spd-prefill", fmtTps(st.prefill) + " tok/s");
-  // e2e appears twice: the paren figure next to the Decode label and the
-  // figures row below, both from the same number
-  const e2eTxt = st.e2e == null ? "--" : st.e2e.toFixed(1) + " tok/s";
-  setF("spd-e2e-big", e2eTxt);
-  setF("spd-e2e", e2eTxt);
+  // e2e figure in the figures row (the old paren figure beside the Decode
+  // label went away with the slider's label row)
+  setF("spd-e2e", st.e2e == null ? "--" : st.e2e.toFixed(1) + " tok/s");
   setF("spd-ttft", fmtDur(st.ttft));
 
   // combined clock slider: one bar, two bands; the gfx fill rides the
-  // top band, the uclk fill the bottom; each fill is against its own
-  // recent-window maximum, no floor, so an idle window scales to the
-  // idle clock and a loaded one to boost
+  // top band, the uclk fill the bottom; the scale is the card's known
+  // clock (server gfx_clk_max_mhz / uclk_clk_max_mhz, R9700: 2920 /
+  // 1280 MHz) as a floor, lifted only when the recent window peaks
+  // above it (the card boosts past spec, gfx 3181 MHz), so idle reads
+  // against the spec ceiling, never against the idle clock
   const s = d.sample || {};
   const hist = d.hist || {};
-  const clkSlider = (id, cur, histKey) => {
+  const clkSlider = (id, cur, maxKey, histKey) => {
+    const spec = s[maxKey];
     const vals = (hist[histKey] || []).filter(v => v != null);
-    const mx = vals.length ? Math.max(...vals) : null;
+    const actual = vals.length ? Math.max(...vals) : null;
+    // spec as floor; the actual peak wins only when it exceeds spec
+    const mx = (actual != null && actual > spec) ? actual
+      : (spec != null ? spec : actual);
     const valEl = document.getElementById(id + "-val");
     if (valEl) valEl.textContent = cur != null ? cur : "--";
     const scaleEl = document.getElementById(id + "-scale");
@@ -1138,8 +1352,8 @@ function renderSpeedTile(ref, d) {
       if (t) bar.classList.add(t);
     }
   };
-  clkSlider("gfx", s.gfxclk, "gfxclk");
-  clkSlider("uclk", s.uclk, "uclk");
+  clkSlider("gfx", s.gfxclk, "gfx_clk_max_mhz", "gfxclk");
+  clkSlider("uclk", s.uclk, "uclk_clk_max_mhz", "uclk");
 
   // Cumulative generated tokens per provider group: server-side lifetime
   // totals (not the 60-row request window), local loopback providers vs
@@ -1155,11 +1369,13 @@ function renderSpeedTile(ref, d) {
     (loc + net).toLocaleString("en-US") + " tokens";
 }
 
-// GPU + inference panel beside the Speed tile: the VRAM, mem busy and
-// kv-cache sliders stacked top-down. The cache hit / in flight figures and
-// the GPU clocks moved to the Speed tile's stat row; GPU temp, load and
-// power stay in the gpu-box below, together with the top-3 VRAM clients
-// table. Read-only view: the Speed tile and every other box keep their own
+// GPU RAM panel beside the Inference tile: the VRAM and kv-cache sliders
+// stacked top-down with the top-3 VRAM clients table between them; the mem
+// busy slider moved down to the gpu-box.
+// The cache hit / in flight figures and the GPU clocks moved to the Inference
+// tile's stat row; GPU temp, fan, load, power, clocks and mem busy live
+// in the gpu-box below.
+// Read-only view: the Inference tile and every other box keep their own
 // renderings.
 function renderInfRow(d) {
   const s = d.sample || {};
@@ -1169,7 +1385,7 @@ function renderInfRow(d) {
     if (!e) return;
     e.textContent = txt;
   };
-  // cache hit, in flight and clocks: the three spans live in the Speed
+  // cache hit, in flight and clocks: the three spans live in the Inference
   // tile's stat row now; values come from the recent request log here
   const done = st.done;
   const hit = cacheHit(done);
@@ -1188,8 +1404,9 @@ function renderInfRow(d) {
       (d.hist || {}).vram_pct || [], "#000", 100);
   }
 
-  // mem busy slider: VRAM bandwidth activity percent from gpu_metrics,
-  // relief traces the server's mem_activity history on 0-100 %
+  // mem busy slider (markup lives in the GPU box now): VRAM bandwidth
+  // activity percent from gpu_metrics, relief traces the server's
+  // mem_activity history on 0-100 %
   if (s.mem_activity != null) {
     document.getElementById("mem-busy-val").textContent = s.mem_activity + " %";
     setBar("mem-busy-bar", s.mem_activity);
@@ -1247,8 +1464,8 @@ async function tick() {
     for (const g of ref.graphs) sparkline(g.cv, hd[g.histKey] || [], g.color);
   }
 
-  // context fill and the GPU VRAM slider moved into renderInfRow (the GPU +
-  // inference panel): the kv-cache slider and the VRAM slider live there now
+  // context fill and the GPU VRAM slider moved into renderInfRow (the GPU
+  // RAM panel): the kv-cache slider and the VRAM slider live there now
 
   // system ram slider (left column, under the CPU box); relief traces the
   // server's ram_pct history on the same 0-100 % scale
@@ -1261,7 +1478,9 @@ async function tick() {
       (d.hist || {}).ram_pct || [], "#000", 100);
   }
 
-  // Disk I/O and Net I/O percent sliders (right column): the server's
+  // Disk I/O and Net I/O percent sliders (Disk I/O lives in the Disks box
+  // under the SSD temp sliders, Net I/O in the top row's Net I/O · Sensors
+  // panel): the server's
   // windowed EWMA percent of capacity, the same numbers the I/O tile's
   // lines show. Coloring follows the server's hysteresis hot flags instead
   // of a threshold tier: orange "over" above 0.6x the threshold, red "crit"
@@ -1302,48 +1521,63 @@ async function tick() {
   // rendered into the box directly
   renderDiskTile({ bars: document.getElementById("disk-bars") }, s.disks || []);
 
-  // Sensors box: the sys and the first two SSD temps as sliders on the
-  // 0-100 °C scale with the temp tier colors (the same language as the CPU
-  // and GPU temp sliders), each tracing its own degree history; then the
-  // CPU fan, the average of the remaining fans and the GPU fan (server-
-  // computed) as sliders: fill percent = rpm / fan_max_rpm (server full
-  // scale), the value shows rpm and the dim slot the percent. No tier
+  // Sensors box (process row, under the Disks box): the sys temp as a
+  // slider on the 0-100 °C scale with the temp tier colors (the same
+  // language as the CPU and GPU temp sliders), tracing its own degree
+  // history; the SSD1 and SSD2 temps moved to the Disks box and render in
+  // the disk-bar layout without a relief line, filled here by id, and the
+  // CPU fan and GPU fan sliders moved to the CPU and GPU boxes. Then the
+  // "System fans avg" (server-computed: chassis and pump fans, cpu fan,
+  // GPU-card inputs and 0 rpm fans excluded) as a slider: fill percent =
+  // rpm / its configured full scale (fan_max_system), the value shows
+  // rpm and the dim slot the percent. No tier
   // colors: fan speed has no warn/crit meaning on that scale.
   const tempSlider = (pre, v, histKey) => {
     const e = document.getElementById(pre + "-val");
-    if (v == null) { e.textContent = "--"; e.className = ""; }
-    else { e.textContent = v.toFixed(0) + " \u00b0"; e.className = tier("temp", v).trim(); }
+    // keep the value element's base class (the SSD disk-bar rows carry
+    // "dv"), swap only the tier class
+    const base = e.className.split(/\s+/)
+      .filter(c => c !== "t-warn" && c !== "t-crit").join(" ");
+    if (v == null) { e.textContent = "--"; e.className = base; }
+    else {
+      e.textContent = v.toFixed(0) + " \u00b0";
+      e.className = (base ? base + " " : "") + tier("temp", v).trim();
+    }
     setBar(pre + "-bar", v != null ? v : 0, "temp");
-    reliefLine(document.getElementById(pre + "-relief"),
-      (d.hist || {})[histKey] || [], "#000", 100);
+    // the SSD rows use the disk-bar layout with no relief canvas; draw
+    // the relief line only when one exists
+    const cv = document.getElementById(pre + "-relief");
+    if (cv) reliefLine(cv, (d.hist || {})[histKey] || [], "#000", 100);
   };
   tempSlider("sys-temp", s.sys_temp_c, "sys_temp_c");
   const ssd = s.ssd_temp_c || [];
   tempSlider("ssd1-temp", ssd[0] != null ? ssd[0] : s.ssd1_temp_c, "ssd1_temp_c");
   tempSlider("ssd2-temp", ssd[1] != null ? ssd[1] : s.ssd2_temp_c, "ssd2_temp_c");
-  const fanMax = s.fan_max_rpm;
-  // each fan slider traces its own rpm history on the fan_max_rpm scale, so
-  // the banded line reads band transitions against the same full scale
-  const fanSlider = (pre, rpm, histKey) => {
+  // per-slider full scales in rpm, from the server's [metrics] config
+  // (fan_max_cpu_rpm / fan_max_system / fan_max_gpu_rpm; defaults are
+  // this machine's hardware specs: 1250 / 1850 / 3000).
+  // each fan slider traces its own rpm history on its own scale, so the
+  // banded line reads band transitions against that full scale
+  const fanSlider = (pre, rpm, histKey, max) => {
     const vEl = document.getElementById(pre + "-val");
     vEl.textContent = rpm == null ? "--" : rpm.toFixed(0) + " rpm";
     const pctEl = document.getElementById(pre + "-pct");
-    const p = (rpm != null && fanMax) ? Math.min(100, 100 * rpm / fanMax) : null;
+    const p = (rpm != null && max) ? Math.min(100, 100 * rpm / max) : null;
     pctEl.textContent = p != null ? p.toFixed(0) + "%" : "";
     const bar = document.getElementById(pre + "-bar");
     bar.style.width = (p != null ? p : 0) + "%";
     bar.className = "";
     reliefLine(document.getElementById(pre + "-relief"),
-      (d.hist || {})[histKey] || [], "#000", fanMax);
+      (d.hist || {})[histKey] || [], "#000", max);
   };
-  fanSlider("cpu-fan", s.cpu_fan_rpm, "cpu_fan_rpm");
-  fanSlider("fan-avg", s.fan_avg_rpm, "fan_avg_rpm");
-  // GPU fan: the card's own fan input (amdgpu hwmon), underneath the Fans
-  // avg slider on the same rpm scale; "--" and an empty bar when the card
-  // reports no fan.
-  fanSlider("gpu-fan", s.gpu_fan_rpm, "gpu_fan_rpm");
+  fanSlider("cpu-fan", s.cpu_fan_rpm, "cpu_fan_rpm", s.fan_max_cpu_rpm);
+  fanSlider("fan-avg", s.fan_avg_rpm, "fan_avg_rpm", s.fan_max_system);
+  // GPU fan: the card's own fan input (amdgpu hwmon); markup lives in the
+  // GPU box under the GPU temp slider, on its configured full scale. "--"
+  // and an empty bar when the card reports no fan.
+  fanSlider("gpu-fan", s.gpu_fan_rpm, "gpu_fan_rpm", s.fan_max_gpu_rpm);
 
-  // GPU + inference wide row below the tiles
+  // GPU RAM panel in the top row
   renderInfRow(d);
 
   // cpu temp slider (above the cpu load slider): shows the server's plain
@@ -1456,12 +1690,14 @@ async function tick() {
     }
   }
 
-  // top 10 process tables under the CPU and RAM sliders, plus the top 3
-  // VRAM clients under the GPU sliders in the GPU box
+  // top 10 process tables under the CPU and RAM sliders, the top 3
+  // VRAM clients table in the GPU RAM panel, and the top 4 by I/O table
+  // under the Net I/O slider
   const tp = s.top_procs || {};
   renderProcs("procs-cpu", tp.cpu, "cpu");
   renderProcs("procs-ram", tp.ram, "ram");
   renderProcs("procs-gpu", s.gpu_procs, "gpu");
+  renderProcs("procs-io", tp.io, "io");
 
   // backends
   // d.backends arrives in provider preference order (llmhub's BACKEND_ORDER /
@@ -1529,9 +1765,11 @@ async function tick() {
   // disks box (server reads SMART wear counters via smartctl on an interval)
   renderDiskHealth(d.disk_health);
 
-  // requests
+  // requests: last 6 rows, under the mem busy slider in the GPU box (the
+  // table moved here from the page-bottom panel); the server still ships
+  // the full 60-row window, the slice is display-only
   const tb = document.getElementById("reqs"); tb.textContent = "";
-  for (const r of (d.requests||[])) {
+  for (const r of (d.requests||[]).slice(0, 6)) {
     const tr = el("tr");
     const st = r.status === "done" ? "Done" : (r.status === "empty" ? "Empty"
       : (r.status === "aborted" ? "Abort"

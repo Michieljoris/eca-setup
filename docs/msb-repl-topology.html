@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>msb REPL topology: jai ECA jail + msb dev-JVM sandbox</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #fafafa; color: #1a1a1a; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 17px; margin-top: 28px; }
+  svg { background: #fff; border: 1px solid #ddd; border-radius: 8px; }
+  table { border-collapse: collapse; margin: 12px 0; }
+  th, td { border: 1px solid #ccc; padding: 6px 10px; font-size: 14px; text-align: left; }
+  th { background: #f0f0f0; }
+  code { background: #eee; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .note { font-size: 14px; max-width: 1100px; }
+</style>
+</head>
+<body>
+
+<h1>msb REPL topology: jai ECA jail + msb dev-JVM sandbox</h1>
+<p class="note">
+Split architecture (decision 2026-12-21, superseding the 2026-12-20 parallel-jai REPL jail):
+the ECA server runs in the jai file+net jail (<code>eca-jailed</code>: pasta netns + nft
+default-drop); the Clojure dev JVM runs in an <strong>msb microsandbox</strong> with opt-in mounts,
+allowlisted egress, and published repl ports. The parallel jai REPL was removed because a
+host-netns JVM let the agent reach unrestricted network through eval, defeating the jail's
+egress policy; msb provides VM isolation plus published ports without root.
+</p>
+
+<svg viewBox="0 0 1500 1060" width="100%" style="max-width:1500px">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/>
+    </marker>
+  </defs>
+
+  <!-- ===================== HOST ===================== -->
+  <rect x="30" y="30" width="1440" height="380" rx="12" fill="#eef4ff" stroke="#8ab" stroke-width="2"/>
+  <text x="50" y="58" font-size="17" font-weight="bold">HOST (Ubuntu 26.04)</text>
+
+  <!-- Emacs -->
+  <rect x="380" y="70" width="240" height="120" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="400" y="96" font-size="15" font-weight="bold">Emacs + CIDER</text>
+  <text x="400" y="118" font-size="13">server binary: eca-jailed or eca-msb</text>
+  <text x="400" y="138" font-size="13">cider-connect (.nrepl-port)</text>
+  <text x="400" y="158" font-size="13">launches flow-storm / Reveal GUIs</text>
+
+  <!-- Host services -->
+  <rect x="60" y="230" width="300" height="150" rx="8" fill="#fff" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="80" y="256" font-size="15" font-weight="bold">Host services (systemd)</text>
+  <text x="80" y="280" font-size="13">llmhub proxy :8377</text>
+  <text x="80" y="300" font-size="13">jai-net mitmproxy :3128</text>
+  <text x="80" y="320" font-size="13">MCP bridges: kagi :5555</text>
+  <text x="80" y="340" font-size="13">kiwix :5556, fetch :5558</text>
+  <text x="80" y="360" font-size="12" fill="#555">tokens stay host-side</text>
+
+  <!-- Published ports -->
+  <rect x="620" y="230" width="330" height="150" rx="8" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="640" y="256" font-size="15" font-weight="bold">msb published ports (host loopback)</text>
+  <text x="640" y="280" font-size="13">:7889 nREPL &#8212; CIDER, flow-storm, brepl</text>
+  <text x="640" y="300" font-size="13">:7888 remontoire/mcp &#8212; ECA agent</text>
+  <text x="640" y="320" font-size="13">:17777 Portal &#8212; tap&gt; sink</text>
+  <text x="640" y="340" font-size="13">:7890 io-prepl &#8212; Reveal GUI</text>
+  <text x="640" y="360" font-size="12" fill="#555">per-project .eca-ports.edn; agent path needs 7888/7889</text>
+
+  <!-- FlowStorm UI -->
+  <rect x="990" y="70" width="240" height="120" rx="8" fill="#fff" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="1010" y="96" font-size="15" font-weight="bold">flow-storm-dbg GUI (native)</text>
+  <text x="1010" y="118" font-size="13">ws listener :7722</text>
+  <text x="1010" y="138" font-size="13">drives guest nREPL via :7889</text>
+  <text x="1010" y="158" font-size="12" fill="#555">guest callback: host.microsandbox.internal</text>
+
+  <!-- Reveal GUI -->
+  <rect x="1260" y="70" width="210" height="120" rx="8" fill="#fff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="1280" y="96" font-size="15" font-weight="bold">Reveal GUI (native)</text>
+  <text x="1280" y="118" font-size="13">plain TCP client</text>
+  <text x="1280" y="138" font-size="13">dials io-prepl :7890</text>
+
+  <!-- ===================== ECA JAIL ===================== -->
+  <rect x="30" y="470" width="620" height="540" rx="12" fill="#fff7ec" stroke="#c9a24a" stroke-width="2"/>
+  <text x="50" y="498" font-size="17" font-weight="bold">ECA JAIL &#8212; jai (file+net isolation)</text>
+  <text x="50" y="520" font-size="13" fill="#555">eca-jailed: pasta netns + nft default-drop; allow: 3128, 5555&#8211;5556, 5558, 7888&#8211;7889</text>
+  <text x="50" y="540" font-size="13" fill="#555">repo dir granted manually (dir line in eca.conf or jai -d) &#8594; edits land on host files</text>
+
+  <!-- eca server -->
+  <rect x="70" y="580" width="260" height="110" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="90" y="606" font-size="15" font-weight="bold">eca server</text>
+  <text x="90" y="628" font-size="13">stdio JSON-RPC to Emacs</text>
+  <text x="90" y="648" font-size="13">processId nulled by wrapper (jai path)</text>
+  <text x="90" y="668" font-size="13">liveness = stdin EOF</text>
+
+  <!-- MCP children -->
+  <rect x="70" y="730" width="260" height="90" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="90" y="756" font-size="15" font-weight="bold">MCP children (stdio)</text>
+  <text x="90" y="778" font-size="13">ast-bro, semble, context-mode</text>
+  <text x="90" y="798" font-size="12" fill="#555">spawned per server, jail-local</text>
+
+  <!-- brepl -->
+  <rect x="70" y="860" width="260" height="90" rx="8" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="90" y="886" font-size="15" font-weight="bold">brepl (agent eval tool)</text>
+  <text x="90" y="908" font-size="13">runs inside the ECA jail</text>
+  <text x="90" y="928" font-size="13">dials nREPL :7889 via mirror</text>
+
+  <!-- clj-surgeon -->
+  <rect x="400" y="860" width="220" height="120" rx="8" fill="#fff" stroke="#9333ea" stroke-width="1.5"/>
+  <text x="416" y="886" font-size="15" font-weight="bold">clj-surgeon</text>
+  <text x="416" y="908" font-size="13">native bb + skill (bin/clj-surgeon)</text>
+  <text x="416" y="928" font-size="13">structural reads, guarded</text>
+  <text x="416" y="946" font-size="13">transactions (rewrite-clj)</text>
+  <text x="416" y="966" font-size="12" fill="#555">source-only: no REPL, no net</text>
+
+  <!-- tool-call arrow -->
+  <path d="M 330 660 L 460 660 L 460 860" fill="none" stroke="#666" stroke-width="1.5"
+        marker-end="url(#arr)"/>
+  <text x="468" y="760" font-size="12" fill="#444">tool call (shell)</text>
+
+  <!-- ===================== MSB SANDBOX ===================== -->
+  <rect x="740" y="470" width="730" height="540" rx="12" fill="#f0fbf2" stroke="#4a9" stroke-width="2"/>
+  <text x="760" y="498" font-size="17" font-weight="bold">MSB SANDBOX &#8212; microVM (kernel boundary)</text>
+  <text x="760" y="520" font-size="13" fill="#555">eca-clj-repl: clj-&lt;project&gt; standalone long-running; or eca-msb paired eca-&lt;project&gt; (eca server + JVM)</text>
+  <text x="760" y="540" font-size="13" fill="#555">egress: default-deny + allowlist (deps repos, dns); mounts: repo at same path, cache, m2, gitlibs</text>
+
+  <!-- JVM -->
+  <rect x="790" y="580" width="400" height="280" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+  <text x="810" y="606" font-size="15" font-weight="bold">Clojure dev JVM (one process)</text>
+  <text x="810" y="632" font-size="13">&#8226; nREPL guest :7889 &#8212; CIDER, flow-storm, brepl</text>
+  <text x="810" y="654" font-size="13">&#8226; remontoire MCP guest :7888/mcp &#8212; ECA agent</text>
+  <text x="810" y="676" font-size="13">&#8226; io-prepl (Reveal) guest :7890</text>
+  <text x="810" y="698" font-size="13">&#8226; Portal guest :7777 (tap&gt; sink)</text>
+  <text x="810" y="720" font-size="13">&#8226; flow-storm instrumentation via :storm alias</text>
+  <text x="810" y="750" font-size="12" fill="#555">deps pre-warmed in the image (eca-clojure:latest);</text>
+  <text x="810" y="768" font-size="12" fill="#555">m2/gitlibs mounts persist across sandboxes</text>
+  <text x="810" y="796" font-size="12" fill="#555">io-prepl :accept = (quote clojure.core.server/io-prepl)</text>
+  <text x="810" y="814" font-size="12" fill="#555">repo mounted at the SAME absolute path as the host</text>
+
+  <text x="810" y="910" font-size="13" fill="#ea580c">flow-storm callback: guest &#8594; host.microsandbox.internal:7722</text>
+  <text x="810" y="930" font-size="13" fill="#ea580c">(msb egress allow rule; :debugger-host passed by eca-flowstorm)</text>
+
+  <!-- ===================== ARROWS ===================== -->
+
+  <!-- A1: Emacs <-> eca server, stdio -->
+  <path d="M 560 190 L 560 210 L 500 210 L 500 560 L 200 560 L 200 580"
+        fill="none" stroke="#666" stroke-width="2" stroke-dasharray="6 4"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="508" y="490" font-size="13" fill="#444">stdio JSON-RPC (eca-jailed or eca-msb)</text>
+
+  <!-- A2: eca jail <-> host MCP bridges -->
+  <path d="M 130 580 L 130 380" fill="none" stroke="#16a34a" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="52" y="428" font-size="12" fill="#16a34a">MCP :5555&#8211;5558</text>
+  <text x="52" y="446" font-size="12" fill="#16a34a">(pasta loopback map)</text>
+
+  <!-- A3: eca jail <-> llmhub via jai-net -->
+  <path d="M 250 580 L 250 380" fill="none" stroke="#16a34a" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="258" y="428" font-size="12" fill="#16a34a">LLM via jai-net :3128</text>
+  <text x="258" y="446" font-size="12" fill="#16a34a">&#8594; llmhub :8377</text>
+
+  <!-- A4: eca server -> remontoire published port via mirror -->
+  <path d="M 330 640 L 430 640 L 430 330 L 620 330"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="345" y="628" font-size="12" fill="#2563eb">remontoire :7888</text>
+  <text x="345" y="318" font-size="12" fill="#2563eb">mirror + nft allow 7888&#8211;7889</text>
+
+  <!-- A5: brepl -> nREPL published port via mirror -->
+  <path d="M 330 905 L 400 905 L 400 310 L 620 310"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="332" y="850" font-size="12" fill="#2563eb">nREPL :7889</text>
+
+  <!-- A6: Emacs CIDER -> published nREPL -->
+  <path d="M 600 150 L 660 150 L 660 230"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="668" y="195" font-size="12" fill="#2563eb">cider :7889</text>
+
+  <!-- A7: flow-storm UI -> published nREPL -->
+  <path d="M 1030 190 L 1030 212 L 900 212 L 900 230"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="1038" y="207" font-size="12" fill="#2563eb">UI &#8594; nREPL :7889</text>
+
+  <!-- A8: Reveal GUI -> published io-prepl -->
+  <path d="M 1330 190 L 1330 222 L 930 222 L 930 230"
+        fill="none" stroke="#7c3aed" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="1338" y="217" font-size="12" fill="#7c3aed">io-prepl :7890</text>
+
+  <!-- A9: published ports <-> sandbox JVM (msb port mapping) -->
+  <path d="M 785 640 L 700 640 L 700 320 L 785 320"
+        fill="none" stroke="#2563eb" stroke-width="2"
+        marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="640" y="470" font-size="12" fill="#2563eb">msb -p host:guest</text>
+  <text x="640" y="486" font-size="12" fill="#2563eb">port mapping</text>
+
+  <!-- A10: JVM guest -> flow-storm UI websocket -->
+  <path d="M 1080 580 L 1080 190" fill="none" stroke="#ea580c" stroke-width="2"
+        marker-end="url(#arr)"/>
+  <text x="1088" y="420" font-size="12" fill="#ea580c">ws :7722 callback</text>
+  <text x="1088" y="438" font-size="12" fill="#ea580c">(host.microsandbox.internal,</text>
+  <text x="1088" y="454" font-size="12" fill="#ea580c">msb egress allow rule)</text>
+
+  <!-- A11: edit loop: agent dir grant -> host files -> msb mount -->
+  <path d="M 620 950 L 700 950 L 700 1000 L 1100 1000 L 1100 860"
+        fill="none" stroke="#16a34a" stroke-width="2" stroke-dasharray="2 3"
+        marker-end="url(#arr)"/>
+  <text x="760" y="992" font-size="12" fill="#16a34a">edit loop: agent writes repo via dir grant &#8594; host files &#8594; msb mount (same path) &#8594; JVM sees edits</text>
+
+  <!-- ===================== LEGEND ===================== -->
+  <rect x="30" y="1020" width="1440" height="36" rx="10" fill="#fff" stroke="#ddd"/>
+  <text x="50" y="1043" font-size="14" font-weight="bold">Legend</text>
+  <line x1="140" y1="1039" x2="200" y2="1039" stroke="#666" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+  <text x="210" y="1043" font-size="13">stdio (Emacs &#8596; server)</text>
+  <line x1="430" y1="1039" x2="490" y2="1039" stroke="#2563eb" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="500" y="1043" font-size="13">TCP (published ports; jail path via pasta mirror + nft allow)</text>
+  <line x1="920" y1="1039" x2="980" y2="1039" stroke="#16a34a" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="990" y="1043" font-size="13">host services / file edit loop</text>
+  <line x1="1230" y1="1039" x2="1290" y2="1039" stroke="#ea580c" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="1300" y="1043" font-size="13">flow-storm ws callback</text>
+</svg>
+<h2>Launch scripts — what to run, from where</h2>
+<p class="note">
+All scripts live in <code>bin/</code> and are symlinked into <code>~/.local/bin</code> by
+<code>scripts/install.sh</code>. "From where" names the machine context that must be active;
+the Emacs client is configured outside this repo (doom-emacs), pointed either at
+<code>eca-jailed</code> or <code>eca-msb</code> as the server binary.
+</p>
+<table>
+  <tr><th>#</th><th>script</th><th>from where</th><th>what it does</th></tr>
+  <tr><td>1</td><td><code>eca-jailed</code></td><td>host desktop session, as the editor spawn binary</td><td>runs the ECA server inside the jai file+net jail (pasta netns + nft default-drop); strips params.processId; liveness = stdin EOF. Emacs sets this as its server binary for the jai path.</td></tr>
+  <tr><td>2</td><td><code>eca-msb</code></td><td>host desktop session, as the editor spawn binary</td><td>paired path: boots sandbox <code>eca-&lt;project&gt;</code>, runs the ECA server inside it, starts the dev JVM via eca-repl; everything dies with the session. The Emacs client must omit processId on this path (a foreign PID kills the guest server).</td></tr>
+  <tr><td>3</td><td><code>eca-clj-repl start|stop|status</code></td><td>host shell, any time</td><td>standalone long-running dev JVM in its own sandbox <code>clj-&lt;project&gt;</code>; independent of any ECA session; idempotent start; distinct name so eca-msb --replace cannot clobber it. Start this before expecting agent REPL access without a paired session.</td></tr>
+  <tr><td>4</td><td><code>eca-repl</code></td><td>inside a running paired sandbox (eca-msb path)</td><td>boots the dev JVM inside the ECA microsandbox: nREPL 7889, remontoire 7888, Portal 7777, io-prepl 7890, flow-storm egress to the host UI.</td></tr>
+  <tr><td>5</td><td><code>eca-flowstorm</code></td><td>host desktop session, sandbox up</td><td>FlowStorm debugger GUI on the host; UI connects to the guest nREPL via the published port, guest runtime calls back to <code>host.microsandbox.internal:&lt;ws port&gt;</code>.</td></tr>
+  <tr><td>6</td><td><code>eca-reveal</code></td><td>host desktop session, sandbox up</td><td>Reveal Swing GUI on the host, connected to guest io-prepl (7890) over the published port. Checks the listener port, so it works with either sandbox (paired or standalone).</td></tr>
+  <tr><td>7</td><td><code>clj-surgeon :op &lt;name&gt;</code></td><td>inside the ECA jai jail (agent tool)</td><td>structural Clojure CLI (babashka) on the host install; guarded refactors/edit transactions with undo receipts. The wrapper passes <code>-Duser.home="${HOME}"</code> because jailed processes run as namespace root.</td></tr>
+</table>
+<p class="note">
+Dir grants are manual on both paths: a <code>dir</code> line in <code>jai/eca.conf</code>
+(e.g. <code>dir ${PWD}</code>) or a direct <code>jai -d "$REPO"</code> launch for the jai path;
+mounts are baked into the eca-msb / eca-clj-repl sandboxes. Per-project ports live in
+<code>.eca-ports.edn</code> (runtime, never committed); defaults nrepl 7889, remontoire 7888,
+Portal 7777, Reveal 7890, flow-storm ws 7722.
+</p>
+
+<h2>Rebuilding the msb image</h2>
+<p class="note">
+The image is <code>eca-clojure:latest</code>, built from <code>images/clojure/Dockerfile</code>
+plus <code>images/clojure/eca-dev-jvm.edn</code> and a project's <code>deps.edn</code> (the warm
+dependency set baked into the image; bb, clj-kondo, clj-surgeon and brepl versions are pinned there).
+</p>
+<table>
+  <tr><th>#</th><th>step</th><th>detail</th></tr>
+  <tr><td>1</td><td>prerequisite</td><td><code>~/src/focus/deps.edn</code> must exist (default warm project); docker and msb must be installed and the msb daemon running.</td></tr>
+  <tr><td>2</td><td>build</td><td><code>scripts/build-image.sh [project-dir]</code> — assembles a scratch build context (Dockerfile + eca-dev-jvm.edn + deps.edn as real copies, since docker COPY rejects symlinks out of the context), runs <code>docker build -t eca-clojure:latest</code>, then <code>docker save | msb load</code> so the microsandbox runtime sees it.</td></tr>
+  <tr><td>3</td><td>verify</td><td><code>msb images</code> should show the new build time; then <code>scripts/check.sh</code>, and a smoke test: <code>eca-clj-repl stop &amp;&amp; eca-clj-repl start</code> (a running sandbox keeps the old image until recreated).</td></tr>
+</table>
+<p class="note">
+Rebuild whenever <code>images/clojure/</code> or <code>eca-dev-jvm.edn</code> change: running
+sandboxes never pick up image edits on their own, and a stale image silently pins old tool versions.
+Current drift: the loaded <code>eca-clojure:latest</code> was built 2026-11-25 and predates the
+2026-12-02 repo edits [confirmed at the time of writing].
+</p>
+
+
+<h2>What runs where</h2>
+<table>
+  <tr><th>#</th><th>component</th><th>location</th><th>role</th></tr>
+  <tr><td>1</td><td>Emacs + CIDER</td><td>host</td><td>spawns the ECA server (eca-jailed or eca-msb) over stdio; cider client; hosts the debugger GUIs</td></tr>
+  <tr><td>2</td><td>eca server + MCP children + brepl + clj-surgeon</td><td>ECA jail (jai pasta+nft)</td><td>the agent; egress confined to allowlisted loopback; repo dir granted manually per session</td></tr>
+  <tr><td>3</td><td>Clojure dev JVM (nREPL, remontoire, io-prepl, Portal)</td><td>msb microVM (standalone clj-repl or paired eca-msb)</td><td>one process, four guest listeners published to host loopback; VM kernel boundary; deps-repo-only egress</td></tr>
+  <tr><td>4</td><td>flow-storm GUI, Reveal GUI</td><td>host (native)</td><td>connect through published ports; flow-storm also listens on ws :7722</td></tr>
+  <tr><td>5</td><td>llmhub, jai-net, MCP bridges</td><td>host (systemd)</td><td>LLM and MCP endpoints for the ECA jail</td></tr>
+</table>
+
+<h2>Connections, in order of origin</h2>
+<table>
+  <tr><th>#</th><th>from</th><th>to</th><th>how</th></tr>
+  <tr><td>1</td><td>Emacs</td><td>eca server</td><td>stdio JSON-RPC through eca-jailed (jai) or eca-msb (msb); jai path nulls processId; msb guests liveness-probe processId, so the emacs client must omit it</td></tr>
+  <tr><td>2</td><td>eca server</td><td>MCP bridges :5555&#8211;5558, llmhub via jai-net :3128</td><td>pasta loopback mirror + nft allow</td></tr>
+  <tr><td>3</td><td>eca server (remontoire MCP client)</td><td>remontoire :7888 in the sandbox</td><td>mirror + nft allow 7888&#8211;7889 to the msb-published host port; config.json URL stays localhost:7888/mcp</td></tr>
+  <tr><td>4</td><td>brepl (in the ECA jail)</td><td>nREPL :7889</td><td>same mirror path as row 3</td></tr>
+  <tr><td>5</td><td>CIDER (host)</td><td>nREPL :7889</td><td>direct to the msb published port; .nrepl-port auto-discovery</td></tr>
+  <tr><td>6</td><td>flow-storm UI (host)</td><td>nREPL :7889</td><td>direct; the UI drives evaluation through the same port CIDER uses</td></tr>
+  <tr><td>7</td><td>dev JVM (sandbox)</td><td>flow-storm UI ws :7722</td><td>:debugger-host host.microsandbox.internal; msb egress allow rule for the port</td></tr>
+  <tr><td>8</td><td>Reveal GUI (host)</td><td>io-prepl :7890</td><td>direct to the published port</td></tr>
+  <tr><td>9</td><td>eca server / clj-surgeon</td><td>repo files</td><td>dir grant makes agent edits land on host files; the msb sandbox mounts the repo at the same absolute path, so the JVM sees edits immediately</td></tr>
+</table>
+
+<h2>Verification (2026-12-20/21)</h2>
+<table>
+  <tr><th>#</th><th>check</th><th>status</th><th>evidence</th></tr>
+  <tr><td>1</td><td>standalone eca-clj-repl start</td><td>verified</td><td>sandbox clj-eca-setup created without an ECA session; idempotent re-start kept the running box</td></tr>
+  <tr><td>2</td><td>published listeners</td><td>verified</td><td>remontoire /probe JSON, nREPL TCP, io-prepl eval (+ 20 22) -&gt; 42, Portal HTTP 307</td></tr>
+  <tr><td>3</td><td>io-prepl :accept fix inside the image</td><td>verified</td><td>quoted-symbol form evaluates over the socket in the msb guest</td></tr>
+  <tr><td>4</td><td>stop/status lifecycle</td><td>verified</td><td>stop removed the box; status showed DOWN; ports freed</td></tr>
+  <tr><td>5</td><td>paired eca-msb path</td><td>verified</td><td>sandbox eca-eca-setup created; initialize frame round-tripped (27ms); eca-repl booted the JVM inside; remontoire answered on :7888</td></tr>
+  <tr><td>6</td><td>processId behavior in msb</td><td>documented</td><td>a foreign processId kills the guest server (liveness probe); the emacs client path omits it; eca-jailed strips it for the jai path</td></tr>
+  <tr><td>7</td><td>ECA-jail reachability of published ports</td><td>verified</td><td>from inside the ECA jail: remontoire /probe JSON and nREPL bencode clone on the mirrored published ports (nft 7888&#8211;7889)</td></tr>
+  <tr><td>8</td><td>dir-grant edit loop</td><td>verified</td><td>clj-surgeon guarded edit inside the jail with a <code>-d</code> grant changed the host file; the sandbox JVM read the edited bytes via io-prepl <code>(slurp ...)</code> through the msb mount</td></tr>
+  <tr><td>9</td><td>flow-storm / Reveal GUIs</td><td>user-side</td><td>launcher pre-checks pass while the sandbox is up; the Swing windows need the desktop session</td></tr>
+</table>
+<p class="note">
+Notes: the msb image (eca-clojure:latest, built 2026-11-25) predates the repo Dockerfile edits of
+2026-12-02 — rebuild with scripts/build-image.sh when convenient. The guest ECA server warns about
+the host-path CA cert (network.caCertFile points at /home/mj/..., absent in the guest); harmless
+while providers route through the local llmhub proxy. Per-project .eca-ports.edn overrides must stay
+on 7888/7889 for the agent path or extend jai/eca-netns.sh.
+</p>
+
+</body>
+</html>
