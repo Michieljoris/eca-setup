@@ -228,35 +228,70 @@ the Emacs client is configured outside this repo (doom-emacs), pointed either at
 </p>
 <table>
   <tr><th>#</th><th>script</th><th>from where</th><th>what it does</th></tr>
-  <tr><td>1</td><td><code>eca-jailed</code></td><td>host desktop session, as the editor spawn binary</td><td>runs the ECA server inside the jai file+net jail (pasta netns + nft default-drop); strips params.processId; liveness = stdin EOF. Emacs sets this as its server binary for the jai path.</td></tr>
-  <tr><td>2</td><td><code>eca-msb</code></td><td>host desktop session, as the editor spawn binary</td><td>paired path: boots sandbox <code>eca-&lt;project&gt;</code>, runs the ECA server inside it, starts the dev JVM via eca-repl; everything dies with the session. The Emacs client must omit processId on this path (a foreign PID kills the guest server).</td></tr>
-  <tr><td>3</td><td><code>eca-clj-repl start|stop|status</code></td><td>host shell, any time</td><td>standalone long-running dev JVM in its own sandbox <code>clj-&lt;project&gt;</code>; independent of any ECA session; idempotent start; distinct name so eca-msb --replace cannot clobber it. Start this before expecting agent REPL access without a paired session.</td></tr>
-  <tr><td>4</td><td><code>eca-repl</code></td><td>inside a running paired sandbox (eca-msb path)</td><td>boots the dev JVM inside the ECA microsandbox: nREPL 7889, remontoire 7888, Portal 7777, io-prepl 7890, flow-storm egress to the host UI.</td></tr>
-  <tr><td>5</td><td><code>eca-flowstorm</code></td><td>host desktop session, sandbox up</td><td>FlowStorm debugger GUI on the host; UI connects to the guest nREPL via the published port, guest runtime calls back to <code>host.microsandbox.internal:&lt;ws port&gt;</code>.</td></tr>
-  <tr><td>6</td><td><code>eca-reveal</code></td><td>host desktop session, sandbox up</td><td>Reveal Swing GUI on the host, connected to guest io-prepl (7890) over the published port. Checks the listener port, so it works with either sandbox (paired or standalone).</td></tr>
+  <tr><td>1</td><td><code>eca-jailed</code></td><td>host desktop session, as the editor spawn binary</td><td>runs the ECA server inside the jai file+net jail (pasta netns + nft default-drop); strips params.processId; liveness = stdin EOF; <code>--dir DIR</code> (repeatable) adds a <code>jai -d</code> grant, nothing else grants workspace dirs. Emacs sets this as its server binary for the jai path.</td></tr>
+  <tr><td>2</td><td><code>eca-msb</code></td><td>host desktop session, as the editor spawn binary</td><td>paired path: boots sandbox <code>eca-&lt;project&gt;</code>, runs the ECA server inside it, starts the dev JVM via eca-repl; mounts the first <code>--dir</code> at the same absolute path plus one <code>-v</code> per extra <code>--dir</code>; no <code>--dir</code> means no workspace mount (sandbox <code>eca-nodir</code>); everything dies with the session. The Emacs client must omit processId on this path (a foreign PID kills the guest server).</td></tr>
+  <tr><td>3</td><td><code>eca-clj-repl [start|stop|status] [--dir DIR]...</code></td><td>host shell, any time</td><td>standalone long-running dev JVM in its own sandbox <code>clj-&lt;project&gt;</code>; independent of any ECA session; idempotent start; distinct name so eca-msb --replace cannot clobber it; same opt-in <code>--dir</code> interface as eca-msb (first = mount root, extras = extra mounts, none = <code>clj-nodir</code> with no workspace mount). Start this before expecting agent REPL access without a paired session.</td></tr>
+  <tr><td>4</td><td><code>eca-repl --dir DIR</code></td><td>inside a running paired sandbox (eca-msb path)</td><td>boots the dev JVM inside the ECA microsandbox: nREPL 7889, remontoire 7888, Portal 7777, io-prepl 7890, flow-storm egress to the host UI. Same <code>--dir</code> option; with none it targets <code>eca-nodir</code>.</td></tr>
+  <tr><td>5</td><td><code>eca-flowstorm --dir DIR</code></td><td>host desktop session, sandbox up</td><td>FlowStorm debugger GUI on the host; UI connects to the guest nREPL via the published port, guest runtime calls back to <code>host.microsandbox.internal:&lt;ws port&gt;</code>. Reads <code>.eca-ports.edn</code> from the <code>--dir</code> ROOT.</td></tr>
+  <tr><td>6</td><td><code>eca-reveal --dir DIR</code></td><td>host desktop session, sandbox up</td><td>Reveal Swing GUI on the host, connected to guest io-prepl (7890) over the published port. Reads <code>.eca-ports.edn</code> from the <code>--dir</code> ROOT; checks the listener port, so it works with either sandbox (paired or standalone).</td></tr>
   <tr><td>7</td><td><code>clj-surgeon :op &lt;name&gt;</code></td><td>inside the ECA jai jail (agent tool)</td><td>structural Clojure CLI (babashka) on the host install; guarded refactors/edit transactions with undo receipts. The wrapper passes <code>-Duser.home="${HOME}"</code> because jailed processes run as namespace root.</td></tr>
 </table>
 <p class="note">
-Dir grants are manual on both paths: a <code>dir</code> line in <code>jai/eca.conf</code>
-(e.g. <code>dir ${PWD}</code>) or a direct <code>jai -d "$REPO"</code> launch for the jai path;
-mounts are baked into the eca-msb / eca-clj-repl sandboxes. Per-project ports live in
-<code>.eca-ports.edn</code> (runtime, never committed); defaults nrepl 7889, remontoire 7888,
-Portal 7777, Reveal 7890, flow-storm ws 7722.
+Workspace-root grants are opt-in only: every rep-facing script
+(<code>eca-jailed</code>, <code>eca-msb</code>, <code>eca-clj-repl</code>, <code>eca-repl</code>) accepts
+a repeatable <code>--dir DIR</code> option and nothing else grants or mounts a workspace dir. No
+script derives a dir from <code>$PWD</code> or a git root, and no positional argument is a dir
+(<code>eca-clj-repl</code>/<code>eca-repl</code> accept only their subcommand words). On the jai path
+<code>--dir</code> becomes <code>jai -d</code> (<code>nocwd</code> in eca.jail suppresses the implicit
+cwd grant; the fixed dir lines in jai/eca.conf remain explicit grants, e.g. <code>dir src/focus</code>);
+on the msb paths the first <code>--dir</code> is ROOT (same-path mount, <code>-w</code>) and further
+dirs are mounted alongside; with none, the sandbox is <code>eca-nodir</code>/<code>clj-nodir</code>
+with no workspace mounted.
+Emacs supplies dirs through <code>eca-process-wrapper-function</code>, which appends one
+<code>--dir</code> per workspace folder:
+<code>(lambda (cmd roots) (append cmd (cl-loop for d in roots append (list "--dir" d))))</code>.
+Implication: without that wrapper an Emacs session gets no workspace access on either path, and
+<code>eca-desktop</code> (which spawns the binary with no args and cannot pass <code>--dir</code>)
+gets only the static jai/eca.conf dir lines on the jai path and none on the msb path.
+Per-project ports live in
+<code>.eca-ports.edn</code> (runtime, never committed; read from the ROOT dir, none without
+<code>--dir</code>); defaults nrepl 7889, remontoire 7888, Portal 7777, Reveal 7890,
+flow-storm ws 7722.
 </p>
 
 <h2>Rebuilding the msb image</h2>
 <p class="note">
 The image is <code>eca-clojure:latest</code>, built from <code>images/clojure/Dockerfile</code>
-plus <code>images/clojure/eca-dev-jvm.edn</code> and a project's <code>deps.edn</code> (the warm
-dependency set baked into the image; bb, clj-kondo, clj-surgeon and brepl versions are pinned there).
+plus <code>images/clojure/eca-dev-jvm.edn</code> and the <code>deps.edn</code> of zero or more
+projects passed on the command line (the warm dependency set baked into the image; bb, clj-kondo,
+clj-surgeon and brepl versions are pinned there).
 </p>
 <table>
   <tr><th>#</th><th>step</th><th>detail</th></tr>
-  <tr><td>1</td><td>prerequisite</td><td><code>~/src/focus/deps.edn</code> must exist (default warm project); docker and msb must be installed and the msb daemon running.</td></tr>
-  <tr><td>2</td><td>build</td><td><code>scripts/build-image.sh [project-dir]</code> — assembles a scratch build context (Dockerfile + eca-dev-jvm.edn + deps.edn as real copies, since docker COPY rejects symlinks out of the context), runs <code>docker build -t eca-clojure:latest</code>, then <code>docker save | msb load</code> so the microsandbox runtime sees it.</td></tr>
-  <tr><td>3</td><td>verify</td><td><code>msb images</code> should show the new build time; then <code>scripts/check.sh</code>, and a smoke test: <code>eca-clj-repl stop &amp;&amp; eca-clj-repl start</code> (a running sandbox keeps the old image until recreated).</td></tr>
+  <tr><td>1</td><td>prerequisite</td><td>docker and msb installed and the msb daemon running. No default project: each warm project is named explicitly with <code>--dir</code>.</td></tr>
+  <tr><td>2</td><td>build</td><td><code>scripts/build-image.sh [--dir DIR]... [--alias ALIAS]...</code> — assembles a scratch build context (Dockerfile + eca-dev-jvm.edn + one <code>prewarm/&lt;n&gt;/deps.edn</code> per <code>--dir</code>, as real copies, since docker COPY rejects symlinks out of the context), runs <code>docker build -t eca-clojure:latest --build-arg PREWARM_ALIASES="..."</code>, then <code>docker save | msb load</code> so the microsandbox runtime sees it.</td></tr>
+  <tr><td>3</td><td>verify</td><td><code>msb images</code> should show the new build time; then <code>scripts/check.sh</code>, and a smoke test: <code>eca-clj-repl stop --dir ... &amp;&amp; eca-clj-repl --dir ... start</code> (a running sandbox keeps the old image until recreated).</td></tr>
 </table>
 <p class="note">
+Zero <code>--dir</code> is valid: the image then warms only the dev-JVM deps. Each <code>--dir</code>
+project's <code>deps.edn</code> is copied to <code>prewarm/&lt;n&gt;/deps.edn</code> and the
+Dockerfile loops over them: per project it runs <code>clojure -Spath</code> (base deps), then once
+per <code>--alias</code> value the same with <code>-M&lt;alias&gt;</code>, then removes the scratch
+dir. Each alias combination resolves its own basis (the <code>:build</code> alias pulls a newer
+Clojure transitively), so they are warmed separately; <code>-Spath</code> resolves and downloads
+without needing project source, and stale cache entries are simply re-resolved. <code>--alias</code>
+applies to every passed project. No <code>--alias</code> means the default list
+<code>:test :test:build</code> (the historical focus trio); passing any <code>--alias</code>
+replaces that default.
+</p>
+<p class="note">
+One image serves every project: workspace directories are not baked into it. Mounts are
+<code>msb create -v "$ROOT:$ROOT" -w "$ROOT"</code> flags set per sandbox at start time from the
+<code>--dir</code> arguments only (opt-in; none = no workspace mount), so a new repo needs no image
+build. The only per-project item inside the image is the pre-warmed dependency set from the
+<code>--dir</code> projects; another repo resolves its deps on first run inside the sandbox
+(Clojure repos are on the egress allowlist, and the m2/gitlibs mounts persist the downloads).
+
 Rebuild whenever <code>images/clojure/</code> or <code>eca-dev-jvm.edn</code> change: running
 sandboxes never pick up image edits on their own, and a stale image silently pins old tool versions.
 Current drift: the loaded <code>eca-clojure:latest</code> was built 2026-11-25 and predates the

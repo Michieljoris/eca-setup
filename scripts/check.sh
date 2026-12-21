@@ -67,8 +67,8 @@ if ! grep -Fq 'http://localhost:5558/mcp' "$REPO/eca-config/config.json"; then
 	echo "check: config.json does not expose the fetch MCP endpoint" >&2
 	exit 1
 fi
-if ! grep -Fq 'HOST_PORTS="8005 8042 5555 5556 5558"' "$REPO/bin/eca-msb"; then
-	echo "check: eca-msb does not forward the fetch MCP port, or still forwards distill" >&2
+if ! grep -Fq 'HOST_PORTS="47831 47832 8000 8377 8888 3128 5555 5556 5558"' "$REPO/bin/eca-msb"; then
+	echo "check: eca-msb HOST_PORTS does not match the provider/MCP/proxy set" >&2
 	exit 1
 fi
 echo "  ok"

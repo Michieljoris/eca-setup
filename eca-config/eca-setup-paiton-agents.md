@@ -30,8 +30,10 @@ default-deny network policy.
   stdio `kagimcp`.
 - `~/.local/bin/eca-repl`, `~/.local/bin/eca-flowstorm`, `~/.local/bin/eca-reveal` (symlinks) — guest dev JVM / host debug UI / host Reveal GUI.
 - `images/clojure/Dockerfile` + `images/clojure/eca-dev-jvm.edn` — the
-  `eca-clojure:latest` image (built by `scripts/build-image.sh`; the focus
-  `deps.edn` that pre-warms the project is not tracked and is copied in at build time).
+  `eca-clojure:latest` image (built by `scripts/build-image.sh --dir <proj>...
+  [--alias <a>]...`; each passed project's `deps.edn` is not tracked and is
+  copied into the build context at build time; zero `--dir` warms only the
+  dev-JVM deps).
 - `~/.local/share/eca-images/eca-sandbox-overrides.json` (symlink) — guest config
   override (`${env:...}` refs, remote UI disabled).
 - `~/.config/eca/agents/my-code.md`, `~/.config/eca/skills/{brepl,clj-surgeon}`
@@ -77,9 +79,20 @@ default-deny network policy.
   inside msb guests too; a client sending a host PID (desktop behavior) kills
   the server in the sandbox. The emacs client path omits processId (verified).
   `eca-msb` does not strip it; `eca-jailed` does (jai path unaffected).
-- **Dir grants are manually managed** (user decision): grant the repo dir to
-  the ECA jail session via a `dir` line in `jai/eca.conf` (e.g. `dir ${PWD}`)
-  or a direct jai `-d` launch; `eca-jailed` itself grants nothing extra.
+- **Dir grants are opt-in only**: `eca-jailed`, `eca-msb`, `eca-clj-repl`
+  and `eca-repl` accept a repeatable `--dir DIR` option (empty args still
+  default to `server` for the server wrappers). Nothing derives a dir from
+  `$PWD` or a git root, and no positional is a dir. `eca-jailed` translates
+  each to a jai `-d`; the msb wrappers use the first as ROOT (same-path
+  mount, `-w`) and mount extra dirs alongside; without `--dir` there is no
+  workspace mount (sandbox `eca-nodir` / `clj-nodir`).
+  The Emacs client passes the session's workspace folders via
+  `eca-process-wrapper-function`, e.g.
+  `(lambda (cmd roots) (append cmd (cl-loop for d in roots append (list "--dir" d))))`;
+  without it an Emacs session has no workspace access. `eca-desktop` cannot
+  pass `--dir`, so it gets only the static jai/eca.conf dir lines (jai path)
+  and no workspace on the msb path. `jai/eca.conf` still supplies the fixed
+  dir lines; `eca.jail`'s `nocwd` keeps jai's implicit cwd grant off.
 - **nft 7888–7889 allow stays**: the ECA jail reaches msb-published remontoire
   and nREPL through pasta's loopback mirror; per-project port overrides must
   stay on those numbers or extend `jai/eca-netns.sh`.
@@ -143,10 +156,10 @@ above; kept as the decision log of what was tried and why it was abandoned.)
 ## Key decisions (2026-12-01)
 
 - All MCP servers run as **stdio processes on the host**, behind
-  **supergateway@4.3.0** on `127.0.0.1:5555/5556/5557` (`--stateful
+  **supergateway@4.3.0** on `127.0.0.1:5555/5556` (kagi, kiwix; `--stateful
   --healthEndpoint /healthz`), shared by host Desktop sessions and sandboxes via
   the socat forwarders on guest loopback (`HOST_PORTS`) plus
-  `allow@host:tcp:<port>` rules.
+  `allow@host:tcp:<port>` rules. fetch (5558) is native streamable HTTP on the host, not behind supergateway.
 - **kagi**: token stays host-side only. The shim translating
   `KAGI_MCP_TOKEN` → `KAGI_API_KEY` is the only path that touches it; the guest
   holds nothing and presents no token. No msb protected secret, no `--secret-conf`,
@@ -155,7 +168,10 @@ above; kept as the decision log of what was tried and why it was abandoned.)
   `headers=authorization@openrouter.ai`, TLS interception for the LLM path only.
 - **Wrapper**: two-stage launch (`msb create` idle, then `msb exec --stream`);
   never `msb run` (buffers output, hangs). Cleanup trap on EXIT/TERM/INT.
-  `HOST_PORTS="8005 8042 5555 5556 5557"` (redshift, paiton, kagi, kiwix, distill).
+  `HOST_PORTS="47831 47832 8000 8377 8888 3128 5555 5556 5558"`
+  (radiance 47832, strata 47831, paiton 8000, llmhub 8377, unsloth 8888,
+  jai-net proxy 3128, kagi 5555, kiwix 5556, fetch 5558). redshift 8005 and
+  distill 5557 were dropped; the provider set mirrors eca-config/config.json.
 - Guest network: default-deny egress + allow@dns + host rules + HTTPS allowlist
   (openrouter.ai, models.dev, maven/clojars/github/codeload/githubusercontent);
   `--net-strict=false` so `Host: localhost` forwarded traffic passes. TLS
@@ -172,8 +188,10 @@ above; kept as the decision log of what was tried and why it was abandoned.)
 1. `defaultModel` — resolved 2026-12-02: `paiton/inkling-2-mini`, matching the declared
    and served id (was `paiton/qwen/inkling-2-mini` at the 2026-12-01 review).
 2. `remote.password` is the placeholder `something`.
-3. The image pre-warms the `focus` project's deps plus the dev-JVM deps
-   (`eca-dev-jvm.edn`); the project deps of OTHER projects still re-download inside the guest.
+3. The image pre-warms the dev-JVM deps (`eca-dev-jvm.edn`) plus the deps of
+   whichever projects were passed with `--dir` at build time (alias combos:
+   `--alias` args, default `:test :test:build`); project deps of anything else
+   still re-download inside the guest.
 4. xi's `mcp.edn` still carries Bearer headers to the bridges (now ignored); xi
    also carries a plaintext openrouter key in its own config.
 5. `brepl eca install` is per-project; hooks duplicate file edits.
@@ -187,11 +205,12 @@ above; kept as the decision log of what was tried and why it was abandoned.)
 Findings only — nothing here is fixed by this file. Full detail: HTML §12.
 
 High:
-1. Paiton unreachable from the sandbox — RESOLVED (8042 forwarded).
+1. Paiton unreachable from the sandbox — RESOLVED (paiton now forwarded on its current port 8000; the old 8042 mapping is gone).
 2. `defaultModel` mismatch — RESOLVED 2026-12-02 (see item 1 above).
-3. Image pre-warms focus project deps + dev-JVM deps (`eca-dev-jvm.edn`,
-   single source for the image pre-warm and the guest-side `eca-repl` boot — resolved 2026-12-02);
-   OTHER projects' project deps still re-download — OPEN (by design).
+3. Image pre-warms dev-JVM deps (`eca-dev-jvm.edn`, single source for the
+   image pre-warm and the guest-side `eca-repl` boot — resolved 2026-12-02)
+   plus zero-or-more `--dir` project deps (2026-12-21); OTHER projects'
+   project deps still re-download — by design.
 
 Medium:
 - Three `port_of()` helpers with the same defaults — OPEN.
@@ -261,15 +280,16 @@ Everything lives in `~/src/clojure/eca-setup` (not a branch of any project repo)
 - `images/` — `clojure/Dockerfile`, `clojure/eca-dev-jvm.edn` (the shared dev-JVM
   deps), and `eca-sandbox-overrides.json` (symlinked; copied into the guest by
   the wrapper). Built via `scripts/build-image.sh` (scratch context assembled
-  from these files + `<project>/deps.edn`); the focus project deps are not tracked.
+  from these files + one `prewarm/<n>/deps.edn` per `--dir` project); passed
+  project deps are not tracked.
 - `scripts/check.sh` — the gate: configs parse, no credential-looking content in
   the config, `.env.example` value-free, units verify, wrappers syntax-check,
   live paths resolve, no env files leak in.
 - `.env.example` — the shape of `~/.config/eca-secrets/eca-secrets.env`. Tracked, never filled.
 
 Do not track: `~/.config/eca-secrets/` (the live secrets directory),
-`~/.config/xi/**` (plaintext keys), `.nrepl-port`, `.eca-ports.edn`, or the
-focus-project `deps.edn` pre-warm file.
+`~/.config/xi/**` (plaintext keys), `.nrepl-port`, `.eca-ports.edn`, or any
+project `deps.edn` pre-warm file.
 
 ## How to verify the setup end-to-end
 

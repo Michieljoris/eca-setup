@@ -41,6 +41,8 @@ localhost:8000
 localhost:8888
 # strata
 127.0.0.1:47831
+# radiance
+127.0.0.1:47832
 
 # --- ECA docs, config schema and plugins -----------------------------------
 # config.json declares "$schema": "https://eca.dev/config.json", and the

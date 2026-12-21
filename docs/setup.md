@@ -149,21 +149,29 @@ clj-surgeon toolchain and brepl, with deps pre-warmed). Build it with the
 repo's own script:
 
 ```bash
-./scripts/build-image.sh [project-dir]   # default project: ~/src/focus
+./scripts/build-image.sh [--dir DIR]... [--alias ALIAS]...
+# e.g. ./scripts/build-image.sh --dir ~/src/focus --alias :test --alias :test:build
 ```
 
-The script assembles a scratch build context from the tracked files plus the
-project's `deps.edn` (copied from `<project-dir>/deps.edn`, never tracked),
-then `docker build` and `docker save | msb load` — symlinks pointing outside
-the context are rejected by docker's COPY, so the build always gets real
-copies. The shared `eca-dev-jvm.edn` is the single source of the dev-JVM deps:
-the image pre-warms them from it, and `eca-repl` resolves the baked copy
-inside the guest at boot time — do not fork the list.
+The script assembles a scratch build context from the tracked files plus one
+`prewarm/<n>/deps.edn` per `--dir` project (each copied as
+`<dir>/deps.edn`, never tracked; zero `--dir` is valid and warms only the
+dev-JVM deps), then `docker build` and `docker save | msb load` — symlinks
+pointing outside the context are rejected by docker's COPY, so the build
+always gets real copies. The Dockerfile loops over the copied manifests:
+per project it runs `clojure -Spath` (base deps) and then, once per `--alias`
+value, `clojure -Spath -M<alias>` (aliases apply to every passed project; each
+combination resolves its own basis; no `--alias` means the default
+`:test :test:build`, and any `--alias` replaces that default), then removes
+the scratch dir. The shared
+`eca-dev-jvm.edn` is the single source of the dev-JVM deps: the image
+pre-warms them from it, and `eca-repl` resolves the baked copy inside the
+guest at boot time — do not fork the list.
 
 When to rebuild:
 - After any Dockerfile change (new tool, image-layout change, pin changes).
-- After the project's `deps.edn` changes — `build-image.sh` re-copies it each
-  time, so just re-run the script.
+- After a warmed project's `deps.edn` changes — re-run the script with the
+  same `--dir`/`--alias` arguments; it re-copies them each time.
 - The `--pull never` flag means the registry never refreshes the image, so the
   load after a rebuild is the only way to ship a new one. Existing sandboxes
   also keep their current image until the next `msb create`; the wrapper
@@ -174,10 +182,10 @@ When not needed:
   persistent, so a rebuilt image is not required just to get new crates; Clojure
   re-resolves against the mount.
 
-Known gap (tracked in the HTML, §12): the dev-JVM pre-warm is shared across
-projects, but the project's own deps only pre-warm for the project the
-context was built from (focus). Other projects re-download the project deps
-inside the guest on first run.
+Warm scope: the dev-JVM pre-warm is shared across projects; a project's own
+deps pre-warm only if the project was passed with `--dir` at image build
+time. Any other project re-downloads the project deps inside the guest on
+first run (and the m2/gitlibs mounts persist them).
 
 ## Never commit
 
@@ -200,33 +208,43 @@ flow-storm ws 7722):
 - **Paired** — `eca-msb` (the editor launches the ECA server inside a
   sandbox named `eca-<project>`) plus `eca-repl` (dev JVM in that same
   sandbox). Everything dies with the editor session.
-- **Standalone** — `eca-clj-repl [project-dir]` starts a LONG-RUNNING
+- **Standalone** — `eca-clj-repl --dir <repo>` starts a LONG-RUNNING
   sandbox named `clj-<project>` (a distinct name, so `eca-msb --replace`
   cannot clobber it); it survives ECA session restarts. Stop with
-  `eca-clj-repl stop`, inspect with `eca-clj-repl status`.
+  `eca-clj-repl stop --dir <repo>`, inspect with `eca-clj-repl status --dir <repo>`.
+
+Workspace dirs are opt-in only across all wrappers: nothing is derived from
+`$PWD` or a git root, and positionals are never dirs.
 
 Per-project session setup, all manual:
 
 1. Start the Emacs ECA client with the server binary set to
    `~/.local/bin/eca-jailed` (jai jail path) — or `eca-msb` for the paired
    path.
-2. Grant the repo directory to the ECA jail session. `eca-jailed` does not
-   grant extra dirs itself; add a `dir` line to `jai/eca.conf` (for example
-   `dir ${PWD}` grants the launch directory transparently — reads and
-   writes land on host files) or launch jai directly with `-d "$REPO"`.
-   The grant is what makes agent edits visible to the msb sandbox and the
-   host GUIs without a sync step.
-3. Start the project's dev box: `eca-clj-repl [project-dir]` (standalone)
-   or `eca-repl` inside a paired session.
+2. Grant the repo directory. Emacs does this automatically through
+   `eca-process-wrapper-function`, which appends one `--dir DIR` per
+   workspace folder to whichever binary is configured:
+   `(lambda (cmd roots) (append cmd (cl-loop for d in roots append (list "--dir" d))))`.
+   `eca-jailed` turns each `--dir` into a `jai -d` grant; `eca-msb` uses the
+   first as the mount root and the rest as extra mounts. Without that
+   wrapper an Emacs session gets no workspace access. `eca-desktop` cannot
+   pass `--dir` (it spawns the binary with no arguments), so it only gets
+   the static `dir` lines in `jai/eca.conf` on the jai path and nothing on
+   the msb path. The grant is what makes agent edits visible to the msb
+   sandbox and the host GUIs without a sync step.
+3. Start the project's dev box: `eca-clj-repl --dir <repo>` (standalone)
+   or `eca-repl --dir <repo>` inside a paired session.
 4. Connect: CIDER via `.nrepl-port` auto-discovery or `cider-connect`
    localhost + the `.eca-ports.edn` nrepl port; the ECA agent reaches
    remontoire at `localhost:<remontoire>/mcp` and nREPL through pasta's
    loopback mirror. The nft chain in `jai/eca-netns.sh` allows 7888–7889;
    per-project port overrides must stay on those numbers or the chain must
    be extended.
-5. GUIs (native on the host): `eca-flowstorm` (debugger UI; guest callback
-   via `host.microsandbox.internal:7722`) and `eca-reveal` (io-prepl
-   socket). Both check the listener before launching.
+5. GUIs (native on the host): `eca-flowstorm --dir <repo>` (debugger UI;
+   guest callback via `host.microsandbox.internal:7722`) and
+   `eca-reveal --dir <repo>` (io-prepl socket). Both read the project's
+   `.eca-ports.edn` from the `--dir` ROOT and check the listener before
+   launching.
 
 ## Source control hygiene
 

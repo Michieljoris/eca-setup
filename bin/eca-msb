@@ -19,16 +19,24 @@
 #   (setq eca-send-process-id nil)  ; host PID doesn't exist in the VM's
 #                                   ; PID namespace; the server's liveness
 #                                   ; watchdog would exit immediately
+# Workspace roots are opt-in only: --dir DIR (repeatable) mounts the first
+# dir as the root (same absolute path) and the rest alongside; no --dir means
+# no workspace mount at all (nothing is derived from $PWD). The Emacs client
+# supplies them through a shared wrapper for both binaries:
+#   (setq eca-process-wrapper-function
+#         (lambda (cmd roots)
+#           (append cmd (cl-loop for d in roots append (list "--dir" d)))))
+# eca-desktop cannot pass args; use the jai path with dir lines in
+# jai/eca.conf there.
 #
 # Requires msb with `exec --stream` (0.8.x).
 #
-# The default image is built from ~/.local/share/eca-images/clojure/Dockerfile
-# (ECA sandbox image + JDK 21 + Clojure CLI + socat + pre-warmed project deps).
-# Deps persist across sessions via the m2/gitlibs mounts below, so rebuilding
-# after deps.edn changes is optional (just re-seeds the cache):
-#   cp ~/src/focus/deps.edn ~/.local/share/eca-images/clojure/
-#   docker build -t eca-clojure:latest ~/.local/share/eca-images/clojure
-#   docker save eca-clojure:latest | msb load -t eca-clojure:latest
+# The default image is built from images/clojure/Dockerfile by
+# scripts/build-image.sh (ECA sandbox image + JDK 21 + Clojure CLI + socat,
+# pre-warmed project deps). Deps persist across sessions via the m2/gitlibs
+# mounts below, so rebuilding after deps.edn changes is optional (just
+# re-seeds the cache):
+#   scripts/build-image.sh --dir ~/src/focus --alias :test --alias :test:build
 set -euo pipefail
 
 # Resolve the repo root from this script's own real path (the live command
@@ -48,7 +56,9 @@ IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
 # FORWARDED ports get a guest-loopback listener (socat) so ECA's config can
 # keep http://localhost:PORT URLs: kiwix enforces DNS-rebinding protection
 # (Host: localhost only). The forward preserves the Host header.
-# 8005 = redshift (LLM API, not currently running on the host).
+# Provider ports come from eca-config/config.json (paiton 8000, unsloth 8888,
+# llmhub 8377, radiance 47832, strata 47831). redshift 8005 was removed.
+# 3128 is the jai-net proxy itself; see the proxy note below.
 # 8042 = paiton (vLLM, local LLM — inkling-2-mini).
 # 5555 = kagi (MCP, stdio kagimcp behind the host-side supergateway bridge).
 # 5556 = kiwix (MCP, openzim-mcp behind the host-side supergateway bridge).
@@ -56,7 +66,7 @@ IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
 # 5557 (distill) was dropped with its unit; web fetching is fetch on 5558.
 # Web fetching deliberately stays HOST-side: the guest's default-deny
 # egress would need a wildcard HTTPS hole to fetch arbitrary pages.
-HOST_PORTS="8005 8042 5555 5556 5558"
+HOST_PORTS="47831 47832 8000 8377 8888 5555 5556 5558"
 
 # Host-only credentials for msb protected secrets. msb reads them at sandbox
 # start and puts only PLACEHOLDERS ($MSB_*) in the guest env; the real values
@@ -94,14 +104,69 @@ done
 # and reaches the guest nREPL via the published port. Port comes from the
 # per-project file below (default 7722).
 
-# Editors may start the server from a project SUBdirectory (Emacs uses the
-# current buffer's default-directory). Mount the project root so the whole
-# workspace is visible in the guest at the same absolute path.
-ROOT="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$PWD")"
+# Optional --dir DIR / --dir=DIR (repeatable), same interface as eca-jailed so
+# the Emacs eca-process-wrapper-function can drive either binary. Access is
+# opt-in only: the first --dir is the ROOT (mounted at the same absolute
+# path, -w workdir), further dirs are mounted in addition to it. No --dir
+# means NO workspace mount and no working-dir choice — nothing is derived
+# from $PWD or a git root, and positionals are never mounts (they are passed
+# to the guest eca; no args defaults to "server", like eca-jailed).
+MSB_DIRS=()
+ARGS=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--dir)
+		[ $# -ge 2 ] || {
+			printf 'eca-msb: --dir needs an argument\n' >&2
+			exit 1
+		}
+		d="$2"
+		[ -d "$d" ] || {
+			printf 'eca-msb: --dir %s is not a directory\n' "$d" >&2
+			exit 1
+		}
+		MSB_DIRS+=("$(cd "$d" && pwd -P)")
+		shift 2
+		;;
+	--dir=*)
+		d="${1#--dir=}"
+		[ -d "$d" ] || {
+			printf 'eca-msb: --dir %s is not a directory\n' "$d" >&2
+			exit 1
+		}
+		MSB_DIRS+=("$(cd "$d" && pwd -P)")
+		shift
+		;;
+	*)
+		ARGS+=("$1")
+		shift
+		;;
+	esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+[ $# -eq 0 ] && set -- server
+
+# Workspace mounts: ROOT (first --dir) at the same absolute path so the file
+# URIs the editor sends need no translation, plus one -v per extra --dir.
+WORKSPACE_ARGS=()
+EXTRA_MOUNTS=()
+ROOT=""
+if [ "${#MSB_DIRS[@]}" -gt 0 ]; then
+	ROOT="${MSB_DIRS[0]}"
+	WORKSPACE_ARGS=(-v "$ROOT:$ROOT" -w "$ROOT")
+	for d in "${MSB_DIRS[@]:1}"; do
+		EXTRA_MOUNTS+=(-v "$d:$d")
+	done
+fi
 # One sandbox per project root. A second session on the same project would
 # replace the first one's sandbox (--replace); use distinct projects or
-# extend the naming scheme if you need parallel sessions.
-NAME="eca-$(basename "$ROOT")"
+# extend the naming scheme if you need parallel sessions. No --dir: the
+# shared "eca-nodir" sandbox, no workspace mounted.
+if [ -n "$ROOT" ]; then
+	NAME="eca-$(basename "$ROOT")"
+else
+	NAME="eca-nodir"
+fi
 
 # Per-project HOST ports: .eca-ports.edn at the repo root, e.g.
 #   {:nrepl 8889 :remontoire 8888 :portal 18777 :flowstorm 8722 :reveal 7890}
@@ -110,7 +175,7 @@ NAME="eca-$(basename "$ROOT")"
 # concurrent project sandboxes. Defaults below match the focus project.
 port_of() {
 	local v=""
-	if [ -r "$ROOT/.eca-ports.edn" ]; then
+	if [ -n "$ROOT" ] && [ -r "$ROOT/.eca-ports.edn" ]; then
 		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
 	fi
 	printf '%s' "${v:-$2}"
@@ -168,7 +233,7 @@ trap 'exit 130' INT
 # value is in msb's environment and in no other process, and the wrapper shell
 # never holds it.
 OPENROUTER_API_KEY="$("$REPO/bin/eca-secret-get" OPENROUTER_API_KEY)" \
-msb create --quiet \
+	msb create --quiet \
 	--name "$NAME" --replace \
 	--pull never \
 	"${NET_ARGS[@]}" \
@@ -181,7 +246,8 @@ msb create --quiet \
 	--copy "$OVERRIDES:/root/.eca-sandbox-overrides.json" \
 	"${DEV_PORT_ARGS[@]}" \
 	-c 2 -m 4G \
-	-v "$ROOT:$ROOT" -w "$ROOT" \
+	${WORKSPACE_ARGS[@]+"${WORKSPACE_ARGS[@]}"} \
+	${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} \
 	-v "$CONFIG_ROOT:/root/.config/eca:ro" \
 	-v "$HOME/.cache/eca-sandbox:/root/.cache/eca" \
 	-v "$HOME/.cache/eca-sandbox-m2:/root/.m2" \
@@ -231,8 +297,9 @@ msb exec --quiet --stream "$NAME" \
 #                    an on-demand dev JVM (eca-repl) with FlowStorm recording
 #                    can be memory-hungry.
 # -v "$ROOT:$ROOT"   Mount the workspace at the SAME absolute path so the
-#                    file URIs the editor sends need no translation.
-# -w "$ROOT"         Start the server at the project root.
+#                    file URIs the editor sends need no translation. Only
+#                    for --dir dirs; no --dir mounts no workspace.
+# -w "$ROOT"         Start the server at the project root (first --dir).
 # config mount       Global ECA config (repo copy), read-only (:ro) so sandboxed code
 #                    can't tamper with it — the same dir is read by
 #                    unsandboxed sessions (ECA Desktop), where injected

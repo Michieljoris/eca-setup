@@ -39,6 +39,11 @@
 #                          Any other argument is a non-session call and
 #                          goes to the real binary unjailed.
 #
+# Dir grants are opt-in only: nothing is derived from $PWD, eca.jail's
+# nocwd keeps jai's implicit cwd grant off, and the fixed dir lines live
+# in jai/eca.conf. eca-desktop spawns the binary without args, so a desktop
+# session gets only the eca.conf grants; Emacs adds --dir per workspace.
+#
 # Env overrides:
 #   ECA_SERVER_BIN  path to the real ECA binary
 #                   [default: ~/.eca-desktop/versions/<eca-version>/eca]
@@ -74,8 +79,12 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 	--dir)
 		[ $# -ge 2 ] || { printf 'eca-jailed: --dir needs an argument\n' >&2; exit 1; }
-		JAI_DIR_ARGS+=(-d "$2"); shift 2 ;;
-	--dir=*) JAI_DIR_ARGS+=(-d "${1#--dir=}"); shift ;;
+		[ -d "$2" ] || { printf 'eca-jailed: --dir %s is not a directory\n' "$2" >&2; exit 1; }
+		JAI_DIR_ARGS+=(-d "$(cd "$2" && pwd -P)"); shift 2 ;;
+	--dir=*)
+		d="${1#--dir=}"
+		[ -d "$d" ] || { printf 'eca-jailed: --dir %s is not a directory\n' "$d" >&2; exit 1; }
+		JAI_DIR_ARGS+=(-d "$(cd "$d" && pwd -P)"); shift ;;
 	*) ARGS+=("$1"); shift ;;
 	esac
 done
@@ -141,6 +150,7 @@ JAI_CONF="${JAI_CONFIG_DIR:-$HOME/.jai}/eca.conf"
 	printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"
 	cat
 } | "$JAI" -j eca --conf="$JAI_CONF" \
+	"${JAI_DIR_ARGS[@]+"${JAI_DIR_ARGS[@]}"}" \
 	"$ECA" "-Duser.home=$HOME" "-Duser.name=$ECA_HOST_USER" "$@" &
 jail=$!
 trap 'kill -TERM "$jail" 2>/dev/null' TERM INT HUP

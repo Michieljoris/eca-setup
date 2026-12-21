@@ -95,6 +95,15 @@
 2. `asyncio.open_connection(host, port)` takes two args; passing a tuple
    fails with a confusing `inet_pton` TypeError.
 3. `StreamReader` has no `.close()`; close the writer side.
+4. A close-delimited upstream body (HTTP/1.0, or HTTP/1.1 `Connection:
+   close` with no `Transfer-Encoding: chunked`; strata frames its SSE this
+   way) ends at EOF, not at a zero-length chunk. The stream loop in
+   `proxy_openai` must `break` on that EOF: an empty read with an empty
+   buffer otherwise repeats forever at 100% CPU, starving the event loop so
+   `/api/stats` stops answering and the client never receives its
+   terminating `0\r\n\r\n` chunk even though every token was already
+   forwarded. The chunked branch has no such trap because its zero-size
+   chunk is an explicit `break`.
 
 ## Metrics quirks
 

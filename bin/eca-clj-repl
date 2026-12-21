@@ -14,9 +14,16 @@
 #                secrets inside: egress is allowlisted to the deps repos only.
 #
 # Usage:
-#   eca-clj-repl [project-dir]        start (idempotent: a running box is kept)
-#   eca-clj-repl stop [project-dir]   stop and remove the box
-#   eca-clj-repl status [project-dir] sandbox status + port probes
+#   eca-clj-repl [--dir DIR]...        start (idempotent: a running box is kept)
+#   eca-clj-repl stop [--dir DIR]...   stop and remove the box
+#   eca-clj-repl status [--dir DIR]... sandbox status + port probes
+#
+#   --dir DIR / --dir=DIR (repeatable) is the same interface as eca-msb and
+#   eca-jailed: the first --dir is the mount root (ROOT, workdir -w); further
+#   dirs are mounted alongside. Access is opt-in only: no --dir means no
+#   workspace mount, nothing is derived from $PWD, and no positional argument
+#   is treated as a dir. With no --dir the sandbox is the shared "clj-nodir"
+#   and no .nrepl-port is written.
 #
 # Ports: host loopback ports come from the project's .eca-ports.edn (same
 # file eca-msb/eca-repl read); the ECA jail reaches remontoire/nREPL through
@@ -27,15 +34,54 @@
 #   ECA_MSB_IMAGE  sandbox image   [default: eca-clojure:latest]
 set -euo pipefail
 
+# Collect --dir grants (same parsing as eca-msb); the only accepted positional
+# is the stop/status subcommand — positionals are never dirs.
+CLJ_DIRS=()
+ARGS=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--dir)
+		[ $# -ge 2 ] || { echo "eca-clj-repl: --dir needs an argument" >&2; exit 1; }
+		[ -d "$2" ] || { echo "eca-clj-repl: --dir $2 is not a directory" >&2; exit 1; }
+		CLJ_DIRS+=("$(cd "$2" && pwd -P)"); shift 2 ;;
+	--dir=*)
+		d="${1#--dir=}"
+		[ -d "$d" ] || { echo "eca-clj-repl: --dir $d is not a directory" >&2; exit 1; }
+		CLJ_DIRS+=("$(cd "$d" && pwd -P)"); shift ;;
+	*) ARGS+=("$1"); shift ;;
+	esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+
 CMD="start"
-if [ "${1:-}" = "stop" ] || [ "${1:-}" = "status" ]; then
+if [ "${1:-}" = "start" ] || [ "${1:-}" = "stop" ] || [ "${1:-}" = "status" ]; then
 	CMD="$1"
 	shift
 fi
+[ $# -eq 0 ] || {
+	echo "eca-clj-repl: unexpected argument '$1' (usage: eca-clj-repl [stop|status] [--dir DIR]...)" >&2
+	exit 1
+}
 
-DIR="${1:-$PWD}"
-ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
-NAME="clj-$(basename "$ROOT")"
+# Opt-in mounts: first --dir is ROOT (same-path mount, -w), further dirs
+# mount alongside. No --dir: no workspace mount, shared "clj-nodir" name.
+WORKSPACE_ARGS=()
+WORKDIR_ARGS=()
+EXTRA_MOUNTS=()
+ROOT=""
+if [ "${#CLJ_DIRS[@]}" -gt 0 ]; then
+	ROOT="${CLJ_DIRS[0]}"
+	WORKSPACE_ARGS=(-v "$ROOT:$ROOT" -w "$ROOT")
+	WORKDIR_ARGS=(-w "$ROOT")
+	for d in "${CLJ_DIRS[@]:1}"; do
+		EXTRA_MOUNTS+=(-v "$d:$d")
+	done
+fi
+if [ -n "$ROOT" ]; then
+	NAME="clj-$(basename "$ROOT")"
+else
+	NAME="clj-nodir"
+fi
 IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
 
 # The guest reads the dev-JVM deps file baked into the image by the
@@ -45,7 +91,7 @@ DEPS="/usr/local/share/eca-dev-jvm.edn"
 # Host-side published ports (per-project .eca-ports.edn, same as eca-msb).
 port_of() {
 	local v=""
-	if [ -r "$ROOT/.eca-ports.edn" ]; then
+	if [ -n "$ROOT" ] && [ -r "$ROOT/.eca-ports.edn" ]; then
 		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
 	fi
 	printf '%s' "${v:-$2}"
@@ -126,7 +172,8 @@ msb create --quiet \
 	--tls-bypass '*.githubusercontent.com' \
 	"${DEV_PORT_ARGS[@]}" \
 	-c 2 -m 4G \
-	-v "$ROOT:$ROOT" -w "$ROOT" \
+	${WORKSPACE_ARGS[@]+"${WORKSPACE_ARGS[@]}"} \
+	${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"} \
 	-v "$HOME/.cache/eca-sandbox:/root/.cache/eca" \
 	-v "$HOME/.cache/eca-sandbox-m2:/root/.m2" \
 	-v "$HOME/.cache/eca-sandbox-gitlibs:/root/.gitlibs" \
@@ -158,19 +205,29 @@ BOOT='(require (quote [clojure.core.server :as core-server])
        (println :dev-jvm-ready)
        @(promise)'
 
-msb exec --quiet -d "$NAME" -w "$ROOT" -- \
+msb exec --quiet -d "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
 	clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
 
-# CIDER auto-discovery: point .nrepl-port at the HOST published port.
-printf '%s\n' "$P_NREPL" > "$ROOT/.nrepl-port"
+# CIDER auto-discovery: point .nrepl-port at the HOST published port — only
+# possible when a workspace root is mounted (--dir).
+STOP_ARGS=""
+for d in ${CLJ_DIRS[@]+"${CLJ_DIRS[@]}"}; do
+	STOP_ARGS="$STOP_ARGS --dir $d"
+done
+if [ -n "$ROOT" ]; then
+	printf '%s\n' "$P_NREPL" > "$ROOT/.nrepl-port"
+	NR_PORT_NOTE="(.nrepl-port written — cider-connect auto-discovery works)"
+else
+	NR_PORT_NOTE="(no --dir — no workspace mounted, no .nrepl-port written)"
+fi
 
 cat <<EOF
 eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:
-  eca-clj-repl stop $DIR)
+  eca-clj-repl stop$STOP_ARGS)
   Check progress:  msb jobs $NAME
   Once ready:
     CIDER:      M-x cider-connect-clj  host localhost  port $P_NREPL
-                (.nrepl-port written — cider-connect auto-discovery works)
+                $NR_PORT_NOTE
     Portal:     http://localhost:$P_PORTAL  (tap> values land here)
     Remontoire: the ECA jail connects via localhost:$P_REMONTOIRE/mcp
                 (nft allow chain covers 7888-7889)

@@ -16,15 +16,35 @@
 # (or the standalone eca-clj-repl sandbox is running for this project).
 # The GUI is native on your desktop; nothing graphical runs in the VM.
 #
-# Usage: eca-flowstorm [project-dir]   (default: git root of $PWD)
+# Usage: eca-flowstorm [--dir DIR]...
+#   --dir matches the other wrappers: the first --dir is the project ROOT
+#   whose .eca-ports.edn is read; no --dir means defaults only (no dir is
+#   derived from $PWD, positionals are not dirs).
 set -euo pipefail
 
-DIR="${1:-$PWD}"
-ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
+FLOW_DIRS=()
+ARGS=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--dir)
+		[ $# -ge 2 ] || { echo "eca-flowstorm: --dir needs an argument" >&2; exit 1; }
+		[ -d "$2" ] || { echo "eca-flowstorm: --dir $2 is not a directory" >&2; exit 1; }
+		FLOW_DIRS+=("$(cd "$2" && pwd -P)"); shift 2 ;;
+	--dir=*)
+		d="${1#--dir=}"
+		[ -d "$d" ] || { echo "eca-flowstorm: --dir $d is not a directory" >&2; exit 1; }
+		FLOW_DIRS+=("$(cd "$d" && pwd -P)"); shift ;;
+	*) ARGS+=("$1"); shift ;;
+	esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+[ $# -eq 0 ] || { echo "eca-flowstorm: unexpected argument '$1' (usage: eca-flowstorm [--dir DIR]...)" >&2; exit 1; }
+
+ROOT="${FLOW_DIRS[0]:-}"
 
 port_of() {
 	local v=""
-	if [ -r "$ROOT/.eca-ports.edn" ]; then
+	if [ -n "$ROOT" ] && [ -r "$ROOT/.eca-ports.edn" ]; then
 		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
 	fi
 	printf '%s' "${v:-$2}"

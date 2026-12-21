@@ -18,16 +18,32 @@ RUN curl -fsSL -o /tmp/linux-install.sh \
     && /tmp/linux-install.sh \
     && rm /tmp/linux-install.sh
 
-# Pre-warm the Maven/git deps of the project so the agent can run
-# tests without downloading the world. Each alias combination resolves its
-# own basis (the :build alias pulls a newer clojure transitively), so warm
-# them separately. Stale entries are simply re-resolved.
-COPY deps.edn /tmp/prewarm/deps.edn
-RUN cd /tmp/prewarm \
-    && clojure -Spath >/dev/null \
-    && clojure -Spath -M:test >/dev/null \
-    && clojure -Spath -M:test:build >/dev/null \
-    && rm -rf /tmp/prewarm
+# Pre-warm the Maven/git deps of passed projects so the agent can run tests
+# without downloading the world. build-image.sh copies each --dir project's
+# deps.edn to prewarm/<n>/deps.edn in the build context (the directory may be
+# empty: zero --dir means no project pre-warm).
+# Per project: clojure -Spath runs the tools.deps resolver on that project's
+# own manifest and prints the classpath; the print is incidental, the side
+# effect is the downloads into /root/.m2/repository and /root/.gitlibs.
+# The base classpath is always warmed, then every alias combination listed
+# in PREWARM_ALIASES (space-separated, from --alias args; build-image.sh
+# defaults it to ":test :test:build" when no --alias is passed) because each
+# combination resolves its own basis —
+# :test adds :extra-deps, :test:build pulls a newer clojure transitively.
+# The scratch dir (including its .cpcache) is removed; stale entries are
+# simply re-resolved at runtime.
+ARG PREWARM_ALIASES=""
+COPY prewarm /tmp/prewarm
+RUN set -eu; \
+    for d in /tmp/prewarm/*/; do \
+        [ -d "$d" ] || continue; \
+        cd "$d"; \
+        clojure -Spath >/dev/null; \
+        for a in $PREWARM_ALIASES; do \
+            clojure -Spath -M"$a" >/dev/null; \
+        done; \
+    done; \
+    cd /; rm -rf /tmp/prewarm
 
 # Pre-warm the DEV JVM deps (same file eca-repl uses at boot time) so the
 # guest's first boot needn't download the world: ClojureStorm + FlowStorm

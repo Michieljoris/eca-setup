@@ -306,17 +306,17 @@
   <rect x="812" y="56" width="296" height="100" rx="10" fill="#131a16" stroke="#3fb27f" stroke-width="1.3"></rect>
   <text x="828" y="80" font-size="12" font-weight="700" fill="#6fd6a3">socat forwards</text>
   <text x="828" y="100" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">guest 127.0.0.1 → host.microsandbox.internal</text>
-  <text x="828" y="117" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:8005 redshift · :8042 paiton</text>
-  <text x="828" y="133" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5555 kagi · :5556 kiwix · :5557 distill</text>
+  <text x="828" y="117" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:3128 jai-net · :8000 paiton · :8377 llmhub</text>
+  <text x="828" y="133" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:47831/:47832 strata/radiance · :5555/:5556 kagi/kiwix · :5558 fetch</text>
   <text x="828" y="150" font-family="ui-monospace,monospace" font-size="9" fill="#6e7a8a">Host: localhost preserved</text>
 
   <rect x="812" y="176" width="296" height="164" rx="10" fill="#0e2a1d" stroke="#3fb27f" stroke-width="1.3"></rect>
   <text x="828" y="200" font-size="12" font-weight="700" fill="#6fd6a3">Host services</text>
   <text x="828" y="224" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5556  kiwix — kiwix-mcp.service</text>
   <text x="828" y="242" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5555  kagi — kagi-mcp.service</text>
-  <text x="828" y="260" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5557  distill — distill-mcp.service</text>
-  <text x="828" y="278" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:8005  redshift — local LLM</text>
-  <text x="828" y="296" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">:8042  paiton — vLLM (verified)</text>
+  <text x="828" y="260" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:5558  fetch — fetch-mcp.service</text>
+  <text x="828" y="278" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">:3128  jai-net proxy (jail + sandbox LLM path)</text>
+  <text x="828" y="296" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">:8000  paiton — vLLM (verified)</text>
   <text x="828" y="314" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">openrouter.ai + models.dev (:443)</text>
 
   <rect x="812" y="356" width="296" height="112" rx="10" fill="#161b22" stroke="#3fb27f" stroke-width="1.3"></rect>
@@ -426,8 +426,8 @@
 <pre>{
   <span class="k">"providers"</span>: {
     <span class="k">"openrouter"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"https://openrouter.ai/api/v1"</span>, <span class="k">"key"</span>: <span class="k">"${cmd:...}"</span>,  <span class="c">// qwen/qwen4-max</span> },
-    <span class="k">"paiton"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8042/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { <span class="k">"inkling-2-mini"</span>: {} } },
-    <span class="k">"redshift"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8005/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { <span class="k">"Inkling-2-Mini"</span>: {} } }
+    <span class="k">"paiton"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8000/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { <span class="k">"inkling-2-mini"</span>: {} } },
+    <span class="k">"llmhub"</span>: { <span class="k">"api"</span>: <span class="k">"openai-chat"</span>, <span class="k">"url"</span>: <span class="k">"http://localhost:8377/v1"</span>, <span class="k">"fetchModels"</span>: <span class="k">true</span>, <span class="k">"models"</span>: { … } }  <span class="c">// default model route</span>
   },
   <span class="k">"defaultModel"</span>: <span class="k">"paiton/inkling-2-mini"</span>,
   <span class="k">"defaultAgent"</span>: <span class="k">"my-code"</span>,
@@ -435,7 +435,7 @@
     <span class="k">"kiwix"</span>:      { <span class="k">"url"</span>: <span class="k">"http://localhost:5556/mcp"</span> },                 <span class="c">// openzim-mcp behind the host bridge</span>
     <span class="k">"kagi"</span>:       { <span class="k">"url"</span>: <span class="k">"http://localhost:5555/mcp"</span> },                 <span class="c">// kagimcp behind the host bridge (no secrets in the guest)</span>
     <span class="k">"remontoire"</span>: { <span class="k">"url"</span>: <span class="k">"http://localhost:7888/mcp"</span> },            <span class="c">// dev JVM, started by eca-repl</span>
-    <span class="k">"distill"</span>:    { <span class="k">"url"</span>: <span class="k">"http://localhost:5557/mcp"</span> }              <span class="c">// web→markdown MCP</span>
+    <span class="k">"fetch"</span>:      { <span class="k">"url"</span>: <span class="k">"http://localhost:5558/mcp"</span> }              <span class="c">// web→markdown MCP</span>
   },
   <span class="k">"disabledTools"</span>: [<span class="k">"kagi__kagi_extract"</span>],
   <span class="k">"remote"</span>: { <span class="k">"enabled"</span>: <span class="k">true</span>, <span class="k">"password"</span>: <span class="k">"something"</span> },
@@ -642,21 +642,32 @@ granted to the agent (search tools remain available).</p>
     <tr><td>Portal (web UI)</td><td>7777</td><td>17777 <span class="pill">published</span></td><td>host → guest</td><td>browser (tap&gt; values)</td></tr>
     <tr><td>FlowStorm runtime</td><td>— <span class="pill">outbound</span></td><td>7722</td><td>guest → host</td><td>guest runtime → host debugger UI websocket</td></tr>
     <tr><td>Reveal io-prepl (dev JVM)</td><td>7890</td><td>7890 <span class="pill">published</span></td><td>host → guest</td><td>host-side Reveal GUI (<code>eca-reveal</code>)</td></tr>
-    <tr><td>redshift (local LLM)</td><td>8005</td><td>8005 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>redshift</code> provider</td></tr>
+    <tr><td>jai-net proxy (jail + sandbox LLM path)</td><td>3128</td><td>3128 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>LLM providers via the allowlisted proxy; guest process sets HTTP_PROXY=http://127.0.0.1:3128</td></tr>
+    <tr><td>radiance (local LLM)</td><td>47832</td><td>47832 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>radiance</code> provider</td></tr>
+    <tr><td>strata (local LLM)</td><td>47831</td><td>47831 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>strata</code> provider</td></tr>
+    <tr><td>paiton (local LLM)</td><td>8000</td><td>8000 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>paiton</code> provider — vLLM on the host</td></tr>
+    <tr><td>llmhub (local LLM proxy)</td><td>8377</td><td>8377 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>llmhub</code> provider (default model route)</td></tr>
+    <tr><td>unsloth (local LLM)</td><td>8888</td><td>8888 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>unsloth</code> provider</td></tr>
     <tr><td>kiwix (MCP)</td><td>5556</td><td>5556 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA → kiwix MCP (socat preserves Host)</td></tr>
-    <tr><td>distill (MCP)</td><td>5557</td><td>5557 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA → distill MCP (supergateway)</td></tr>
+    <tr><td>fetch (MCP)</td><td>5558</td><td>5558 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA → fetch MCP (native streamable HTTP on host)</td></tr>
     <tr><td>kagi (MCP)</td><td>5555</td><td>5555 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA → kagi MCP (supergateway bridge)</td></tr>
-    <tr><td>paiton (local LLM)</td><td>8042</td><td>8042 <span class="pill">forwarded</span></td><td>guest localhost → host</td><td>ECA config <code>paiton</code> provider — vLLM on the host</td></tr>
   </tbody>
 </table>
+<p class="note">
+redshift (8005) and distill (5557) were removed. The provider set mirrors eca-config/config.json
+(paiton 8000, unsloth 8888, llmhub 8377, radiance 47832, strata 47831); openrouter and moonshot are
+external HTTPS providers, reached through the jai-net proxy on 3128, not forwarded directly.
+</p>
 
 <h3>Why these groupings</h3>
 <ul>
   <li><strong>Published dev ports</strong> (7889, 7888, 17777, 7890) are claimed <em>at create time</em> — startup fails
       if a host port is taken, so each project gets its own <code>.eca-ports.edn</code> to run several sandboxes concurrently.</li>
-  <li><strong>Forwarded ports</strong> (8005, 8042, 5555, 5556, 5557) get socat listeners on guest loopback that preserve the
+  <li><strong>Forwarded ports</strong> (47831, 47832, 8000, 8377, 8888, 3128, 5555, 5556, 5558) get socat listeners on guest loopback that preserve the
       <code>Host: localhost</code> header (kiwix enforces DNS-rebinding protection; the LLM needs no auth). Keep the
       <code>HOST_PORTS</code> list and the <code>allow@host:tcp:$p</code> rules in sync.</li>
+  <li><strong>The jai-net proxy on 3128</strong> is forwarded like the rest, so a guest process can set
+      <code>HTTP_PROXY=http://127.0.0.1:3128</code> and reach the allowlisted external providers (openrouter.ai, api.kimi.com, models.dev, npmjs, pypi, github.com) the same way it does inside the jai jail.</li>
   <li><strong>Web fetching</strong> deliberately stays host-side, so distill's loopback SSRF guard stays default.</li>
 </ul>
 
@@ -675,7 +686,7 @@ granted to the agent (search tools remain available).</p>
   <li><strong>Base</strong> — <code>ghcr.io/editor-code-assistant/eca-sandbox-image:latest</code>.</li>
   <li><strong>JDK 21 headless</strong> + rlwrap + socat (Apt). socat runs the host forwarder for the LLM/MCP services.</li>
   <li><strong>Clojure CLI</strong> — official <code>linux-install.sh</code>.</li>
-  <li><strong>Pre-warm deps</strong> — the focus project's <code>deps.edn</code> is copied to <code>/tmp/prewarm</code> and resolved under three alias combos (<code>:test</code>, <code>:test:build</code>, plain), then removed. Drift is harmless — Clojure re-resolves stale entries.</li>
+  <li><strong>Pre-warm deps</strong> — each <code>--dir</code> project's <code>deps.edn</code> passed to <code>scripts/build-image.sh</code> is copied to <code>/tmp/prewarm/&lt;n&gt;/deps.edn</code> and the Dockerfile loops over them: per project <code>clojure -Spath</code> (base deps) plus once per <code>--alias</code> value (<code>-M&lt;alias&gt;</code> — each combination resolves its own basis; no <code>--alias</code> defaults to <code>:test :test:build</code>, any <code>--alias</code> replaces the default), then removes the scratch dir. Zero <code>--dir</code> warms only the dev-JVM deps. Drift is harmless — Clojure re-resolves stale entries.</li>
   <li><strong>clj-surgeon</strong> — babashka <code>1.13.230</code> + clj-kondo <code>2026.10.26</code>, then a pinned commit of the clj-surgeon checkout (<code>838ff88</code>), installed to <code>/usr/local/bin/clj-surgeon</code>. <code>install-clj-kondo-admission</code> is required — every clj-kondo call goes through the admission gate; without it <code>:ls</code>/<code>:fix-declares!</code> refuse.</li>
   <li><strong>brepl</strong> — version <code>2.8.0</code> single bb uberscript at <code>/usr/local/bin/brepl</code>.</li>
   <li><strong>Smoke tests</strong> — <code>bb --version</code>, <code>clj-kondo --version</code>, <code>clj-surgeon :op :ls</code>, <code>brepl --version</code>, and a <code>brepl eca validate</code> contract check (unbalanced form → repaired output via <code>updatedInput</code>).</li>
@@ -685,7 +696,7 @@ granted to the agent (search tools remain available).</p>
 <ul>
   <li><strong>Image</strong> — <code>eca-clojure:latest</code> (override via <code>ECA_MSB_IMAGE</code>); <code>--pull never</code>.</li>
   <li><strong>Resources</strong> — <code>-c 2 -m 4G</code> (the JVM + FlowStorm recording can be memory-hungry).</li>
-  <li><strong>Mounts</strong> — workspace at the same absolute path (no URI translation), config read-only, <code>~/.cache/eca-sandbox</code> (chat history), <code>~/.cache/eca-sandbox-m2</code> → <code>/root/.m2</code>, <code>~/.cache/eca-sandbox-gitlibs</code> → <code>/root/.gitlibs</code>. Persistent deps, deliberately not the host's live <code>~/.m2</code> (jars are executable code; concurrent resolution can corrupt the repo).</li>
+  <li><strong>Mounts</strong> — workspace dirs only from <code>--dir</code> args (opt-in; first = ROOT at the same absolute path, no URI translation; extra dirs mount alongside; none = no workspace mount, sandbox <code>eca-nodir</code>), config read-only, <code>~/.cache/eca-sandbox</code> (chat history), <code>~/.cache/eca-sandbox-m2</code> → <code>/root/.m2</code>, <code>~/.cache/eca-sandbox-gitlibs</code> → <code>/root/.gitlibs</code>. Persistent deps, deliberately not the host's live <code>~/.m2</code> (jars are executable code; concurrent resolution can corrupt the repo).</li>
   <li><strong>Network</strong> — default-deny egress with an explicit allowlist (§9); <code>--net-strict=false</code> so host rules match on DNS/SNI instead of requiring TLS interception (interception would MITM every connection and break the JVM truststore).</li>
   <li><strong>Ports</strong> — published dev ports at create time (7889/7888/17777/7890); forwarded host ports 8005/8042/5555/5556/5557; outbound flowstorm port 7722 (or per-project overrides). <code>host</code> group rules carry the port rules; strict hostname checks are off, which is what makes the forwarded <code>Host: localhost</code> traffic pass.</li>
   <li><strong>Config overlay</strong> — the copied overrides file is activated via <code>ECA_CONFIG={"extraConfigs":["/root/.eca-sandbox-overrides.json"]}</code> (merge priority 8).</li>
@@ -759,9 +770,15 @@ granted to the agent (search tools remain available).</p>
   path (§7.2–§7.5) stays for all-in-one sessions. Host ports come from the per-project
   <code>.eca-ports.edn</code> again; the ECA jail reaches msb-published remontoire/nREPL through
   pasta's loopback mirror (nft allows 7888–7889). The io-prepl <code>:accept</code> must be the
-  symbol <code>(quote clojure.core.server/io-prepl)</code>. Repo dirs are granted to the ECA jail
-  manually (<code>dir</code> line in <code>jai/eca.conf</code> or jai <code>-d</code>), which is what
-  makes agent edits visible to the msb mount and the host GUIs. Full picture:
+  symbol <code>(quote clojure.core.server/io-prepl)</code>. Repo dirs are opt-in: granted only
+  via repeatable <code>--dir DIR</code> options on <code>eca-jailed</code> (jai <code>-d</code>),
+  <code>eca-msb</code> (mount root plus extra mounts), <code>eca-clj-repl</code> and
+  <code>eca-repl</code> — nothing derives a dir from <code>$PWD</code> and positionals are not
+  dirs; no <code>--dir</code> means no workspace access (<code>eca-nodir</code>/<code>clj-nodir</code>).
+  That grant is what makes agent edits visible to the msb mount and the host GUIs. The Emacs client
+  supplies the dirs from the session's workspace folders through
+  <code>eca-process-wrapper-function</code> (without it: no workspace access; <code>eca-desktop</code>
+  cannot pass <code>--dir</code>, so only the static jai/eca.conf dir lines apply). Full picture:
   <code>docs/msb-repl-topology.html</code>.</p>
 </div>
 
@@ -917,7 +934,8 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
       <td><span class="good">Resolved 2026-12-02</span> — the image now pre-warms the dev-JVM deps from
         <code>eca-dev-jvm.edn</code> (the same file <code>eca-repl</code> reads inside the guest at boot; ClojureStorm 1.12.5-1,
         flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire 0.10.0, Portal 0.69.2). The project-deps
-        pre-warm is unchanged — one project per image build.</td>
+        project pre-warm takes zero or more <code>--dir</code> projects plus an optional
+        <code>--alias</code> list applied to all of them (looped in the Dockerfile, 2026-12-21).</td>
     </tr>
   </tbody>
 </table>

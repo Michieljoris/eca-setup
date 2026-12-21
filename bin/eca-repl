@@ -20,14 +20,45 @@
 # Clojure 1.12) via a -Sdeps alias, so the project's deps.edn stays untouched.
 # First run downloads deps into the persistent ~/.cache/eca-sandbox-m2 mount.
 #
-# Usage: eca-repl [project-dir]   (default: git root of $PWD)
+# Usage: eca-repl --dir DIR [--dir DIR]...
+#   --dir matches eca-msb/eca-clj-repl: the first --dir is the paired
+#   sandbox's ROOT (eca-<project>), further dirs are informational only.
+#   Access is opt-in: no --dir means the shared "eca-nodir" sandbox and no
+#   .nrepl-port write; nothing is derived from $PWD and positionals are
+#   not dirs.
 # Stop:  msb jobs <sandbox> / msb kill <sandbox> --job <job>, or just end the
 #        ECA session — the JVM dies with the sandbox.
 set -euo pipefail
 
-DIR="${1:-$PWD}"
-ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
-NAME="eca-$(basename "$ROOT")"
+REPL_DIRS=()
+ARGS=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--dir)
+		[ $# -ge 2 ] || { echo "eca-repl: --dir needs an argument" >&2; exit 1; }
+		[ -d "$2" ] || { echo "eca-repl: --dir $2 is not a directory" >&2; exit 1; }
+		REPL_DIRS+=("$(cd "$2" && pwd -P)"); shift 2 ;;
+	--dir=*)
+		d="${1#--dir=}"
+		[ -d "$d" ] || { echo "eca-repl: --dir $d is not a directory" >&2; exit 1; }
+		REPL_DIRS+=("$(cd "$d" && pwd -P)"); shift ;;
+	*) ARGS+=("$1"); shift ;;
+	esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+[ $# -eq 0 ] || { echo "eca-repl: unexpected argument '$1' (usage: eca-repl [--dir DIR]...)" >&2; exit 1; }
+
+ROOT=""
+WORKDIR_ARGS=()
+if [ "${#REPL_DIRS[@]}" -gt 0 ]; then
+	ROOT="${REPL_DIRS[0]}"
+	WORKDIR_ARGS=(-w "$ROOT")
+fi
+if [ -n "$ROOT" ]; then
+	NAME="eca-$(basename "$ROOT")"
+else
+	NAME="eca-nodir"
+fi
 
 # The guest reads the dev-JVM deps file baked into the image by the
 # Dockerfile (single source: images/clojure/eca-dev-jvm.edn in the repo).
@@ -41,7 +72,7 @@ fi
 # Host-side published ports (must match what eca-msb published for this repo).
 port_of() {
 	local v=""
-	if [ -r "$ROOT/.eca-ports.edn" ]; then
+	if [ -n "$ROOT" ] && [ -r "$ROOT/.eca-ports.edn" ]; then
 		v=$(grep -oE ":$1[[:space:]]+[0-9]+" "$ROOT/.eca-ports.edn" | grep -oE '[0-9]+' | head -1)
 	fi
 	printf '%s' "${v:-$2}"
@@ -77,11 +108,14 @@ BOOT='(require (quote [clojure.core.server :as core-server])
 
 # -d: runtime-owned detached job; it keeps running after this script exits
 # and dies with the sandbox.
-msb exec -d "$NAME" -w "$ROOT" -- \
+msb exec -d "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
 	clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
 
-# CIDER auto-discovery: point .nrepl-port at the HOST published port.
-printf '%s\n' "$P_NREPL" > "$ROOT/.nrepl-port"
+# CIDER auto-discovery: point .nrepl-port at the HOST published port — only
+# possible when a workspace root is known (--dir).
+if [ -n "$ROOT" ]; then
+	printf '%s\n' "$P_NREPL" > "$ROOT/.nrepl-port"
+fi
 
 cat <<EOF
 Dev JVM starting in sandbox '$NAME' (first run downloads dependencies).

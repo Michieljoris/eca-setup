@@ -2051,11 +2051,22 @@ async def proxy_openai(cfg, log, reader, writer, path, headers, body):
             else:
                 c = await cr.read(65536)
                 if not c:
+                    # A close-delimited body (HTTP/1.0, or HTTP/1.1 with
+                    # Connection: close; strata frames its SSE like this)
+                    # ends at EOF, so the loop must break here. Without the
+                    # break an empty read with an empty buffer repeats
+                    # forever, pinning one core at 100% and starving the
+                    # event loop, so the client never gets its terminating
+                    # chunk even though every token already arrived.
                     data = buf
                     buf = b""
-                else:
-                    data = buf + c
-                    buf = b""
+                    if data:
+                        await consume(data)
+                        if stream_want:
+                            await emit(data)
+                    break
+                data = buf + c
+                buf = b""
             if data:
                 await consume(data)
                 if stream_want:
