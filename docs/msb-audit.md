@@ -21,7 +21,7 @@ Two issues can materially expand the intended sandbox boundary.
 2. **Confirmed proxy primitive:** The host `jai-net` proxy accepted a benign `CONNECT example.com:80`, returned `200 Connection established`, and then returned an origin HTTP 200.
 3. **Resulting bypass chain:** Setting the project FlowStorm port to 3128 should expose that unrestricted proxy through the host allowance, bypassing the guest's external-domain allowlist.
 4. **Chain limitation:** The host proxy behavior is runtime-confirmed, but the final guest-to-proxy hop could not be tested inside a microsandbox.
-5. **High if non-loopback:** The published nREPL and Reveal io-prepl sockets provide unauthenticated code execution and bind `0.0.0.0` inside the guest (`bin/eca-repl:59-67`).
+5. **High if non-loopback:** The published nREPL and Reveal io-prepl sockets provide unauthenticated code execution and bind `0.0.0.0` inside the guest (`archive/bin/eca-repl:59-67`; the starter script is retired, the published sockets remain).
 6. **Conditional network exposure:** Publication mappings omit an explicit host bind address despite the host-loopback comment, leaving exposure dependent on the `msb` default (`bin/eca-msb:125-133`).
 7. **Local exposure:** Even with loopback publication, any host-local process can reach the development services; remontoire and Portal are also published.
 

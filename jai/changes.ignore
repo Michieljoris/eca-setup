@@ -2,7 +2,6 @@
 */.cache/*
 */Cache/*
 */cache/*
-*/.cpcache/*
 .local/share/Trash/*
 .local/share/recently-used.xbel
 *.log
@@ -27,5 +26,3 @@
 *.sqlite-journal
 .context-mode/*
 */.ast-bro/*
-.microsandbox/*
-.local/state/clj-surgeon/*

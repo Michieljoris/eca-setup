@@ -205,8 +205,9 @@
     <span class="tag svc">Dev tooling in the guest</span>
     <h3>Clojure dev inside the VM</h3>
     <p style="color:var(--muted); font-size:13.5px; margin-bottom:0;">
-      The <code>eca-clojure</code> image carries JDK&nbsp;21, the Clojure CLI, clj-surgeon and brepl. An on-demand dev JVM
-      (nREPL + refactor-nrepl + remontoire + Portal, ClojureStorm compiler) is started inside the sandbox.
+      The <code>eca-clojure</code> image carries JDK&nbsp;21, the Clojure CLI, clj-surgeon and brepl. The dev JVM
+      (nREPL + refactor-nrepl + remontoire + Portal, ClojureStorm compiler) runs in the standalone
+      <code>eca-clj-repl</code> sandbox; the paired <code>eca-msb</code> session starts none.
     </p>
   </div>
   <div class="card">
@@ -292,11 +293,11 @@
   <text x="342" y="258" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">approval: allow + ask on destructive ops</text>
 
   <rect x="326" y="294" width="428" height="152" rx="10" fill="#0d1622" stroke="#24425f" stroke-width="1.2"></rect>
-  <text x="342" y="318" font-size="11.5" font-weight="700" fill="#7eaed8">dev JVM — on demand (eca-repl)</text>
+  <text x="342" y="318" font-size="11.5" font-weight="700" fill="#7eaed8">dev JVM — standalone (eca-clj-repl)</text>
   <text x="342" y="340" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">nREPL :7889 · refactor-nrepl</text>
   <text x="342" y="358" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">remontoire :7888 · Portal :7777</text>
   <text x="342" y="376" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">ClojureStorm 1.12.5-1 · FlowStorm</text>
-  <text x="342" y="394" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">detached; dies with the VM</text>
+  <text x="342" y="394" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">long-running; dies on manual stop</text>
   <text x="342" y="412" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">mounts: workspace · config (ro) · m2</text>
 
   <text x="330" y="474" font-family="ui-monospace,monospace" font-size="9.5" fill="#6e7a8a">guest fixed ports · own netns</text>
@@ -324,7 +325,7 @@
   <text x="828" y="402" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">CIDER — nREPL :7889</text>
   <text x="828" y="420" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">Portal (browser) — :17777</text>
   <text x="828" y="438" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">FlowStorm UI — ws :7722</text>
-  <text x="828" y="456" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">eca-repl · eca-flowstorm</text>
+  <text x="828" y="456" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">eca-clj-repl · eca-flowstorm</text>
 
   <rect x="812" y="484" width="296" height="68" rx="10" fill="none" stroke="#3d444d" stroke-width="1.2" stroke-dasharray="4 3"></rect>
   <text x="828" y="510" font-family="ui-monospace,monospace" font-size="9.5" fill="#9da7b3">published — host loopback</text>
@@ -386,8 +387,8 @@
   <text x="896" y="88" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">agent edits / runs tools</text>
 
   <rect x="786" y="126" width="220" height="62" rx="10" fill="#131a16" stroke="#3fb27f" stroke-width="1.3"></rect>
-  <text x="896" y="150" font-size="12.5" font-weight="700" fill="#6fd6a3" text-anchor="middle">eca-repl (on demand)</text>
-  <text x="896" y="170" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">guest dev JVM · .nrepl-port</text>
+  <text x="896" y="150" font-size="12.5" font-weight="700" fill="#6fd6a3" text-anchor="middle">eca-clj-repl (standalone)</text>
+  <text x="896" y="170" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">clj-&lt;project&gt; dev JVM · .nrepl-port</text>
 
   <rect x="786" y="208" width="220" height="62" rx="10" fill="#131a16" stroke="#3fb27f" stroke-width="1.3"></rect>
   <text x="896" y="232" font-size="12.5" font-weight="700" fill="#6fd6a3" text-anchor="middle">eca-flowstorm (host)</text>
@@ -405,7 +406,7 @@
   <text x="896" y="294" font-size="11.5" font-weight="700" fill="#ff7b72" text-anchor="middle">session ends</text>
   <text x="896" y="310" font-family="ui-monospace,monospace" font-size="9" fill="#9da7b3" text-anchor="middle">msb stop + rm the sandbox</text>
 </svg>
-<figcaption>FIG 2 — Flow. The dev JVM is started on demand inside the VM; the debug UI runs on the host and connects to the published nREPL port; on session end the wrapper tears the VM down.</figcaption>
+<figcaption>FIG 2 — Flow. The dev JVM is not started by the session; it runs in the standalone <code>eca-clj-repl</code> sandbox, started by hand. The debug UI runs on the host and connects to the published nREPL port; on session end the wrapper tears the ECA VM down.</figcaption>
 </figure>
 
 <ul>
@@ -434,7 +435,7 @@
   <span class="k">"mcpServers"</span>: {
     <span class="k">"kiwix"</span>:      { <span class="k">"url"</span>: <span class="k">"http://localhost:5556/mcp"</span> },                 <span class="c">// openzim-mcp behind the host bridge</span>
     <span class="k">"kagi"</span>:       { <span class="k">"url"</span>: <span class="k">"http://localhost:5555/mcp"</span> },                 <span class="c">// kagimcp behind the host bridge (no secrets in the guest)</span>
-    <span class="k">"remontoire"</span>: { <span class="k">"url"</span>: <span class="k">"http://localhost:7888/mcp"</span> },            <span class="c">// dev JVM, started by eca-repl</span>
+    <span class="k">"remontoire"</span>: { <span class="k">"url"</span>: <span class="k">"http://localhost:7888/mcp"</span> },            <span class="c">// dev JVM, started by eca-clj-repl</span>
     <span class="k">"fetch"</span>:      { <span class="k">"url"</span>: <span class="k">"http://localhost:5558/mcp"</span> }              <span class="c">// web→markdown MCP</span>
   },
   <span class="k">"disabledTools"</span>: [<span class="k">"kagi__kagi_extract"</span>],
@@ -702,13 +703,15 @@ external HTTPS providers, reached through the jai-net proxy on 3128, not forward
   <li><strong>Config overlay</strong> — the copied overrides file is activated via <code>ECA_CONFIG={"extraConfigs":["/root/.eca-sandbox-overrides.json"]}</code> (merge priority 8).</li>
 </ul>
 
-<h3>7.3 eca-repl — the dev JVM, on demand</h3>
+<h3>7.3 eca-clj-repl — the dev JVM, standalone</h3>
 <ul>
-  <li>Requires the sandbox running (<code>eca-&lt;project&gt;</code>); otherwise exits with guidance to start an ECA session first.</li>
+  <li>The paired <code>eca-msb</code> session starts <strong>no</strong> dev JVM. <code>bin/eca-repl</code> is retired and now lives at <code>archive/bin/eca-repl</code>; ECA no longer starts the dev JVM at all.</li>
+  <li>The only dev JVM path is <code>eca-clj-repl</code>, run by hand from the host shell, before expecting REPL access: its own long-running sandbox <code>clj-&lt;project&gt;</code> (<code>clj-nodir</code> when no <code>--dir</code> is given), a name distinct from <code>eca-&lt;project&gt;</code> so <code>eca-msb --replace</code> cannot clobber it.</li>
+  <li>Subcommands: bare start (idempotent — a running box is kept), <code>stop</code>, <code>status</code> (status plus port probes), <code>-f|--follow</code>. Survives ECA restarts; dies only on a manual stop.</li>
   <li>Reads host ports from <code>.eca-ports.edn</code> (defaults 7889/7888/17777/7890).</li>
-  <li>Boots inside the guest via <code>msb exec -d</code> (runtime-owned, detached): a <code>-Sdeps</code> alias <code>:storm</code> over the project deps, swapping the compiler for <strong>ClojureStorm 1.12.5-1</strong> (matching the project's Clojure 1.12) plus flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire 0.10.0, Portal 0.69.2.</li>
+  <li>Boots inside the guest: a <code>-Sdeps</code> alias <code>:storm</code> over the project deps, swapping the compiler for <strong>ClojureStorm 1.12.5-1</strong> (matching the project's Clojure 1.12) plus flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire 0.10.0, Portal 0.69.2.</li>
   <li>In the boot expression: nREPL on <code>0.0.0.0:7889</code> with <code>wrap-refactor</code>, remontoire on <code>0.0.0.0:7888</code>, Portal on <code>0.0.0.0:7777</code>, a socket <code>clojure.core.server/io-prepl</code> on <code>0.0.0.0:7890</code> (<code>:address "0.0.0.0"</code> explicit — the library defaults to loopback), and <code>(add-tap portal/submit)</code> so <code>tap&gt;</code> values land in the web UI.</li>
-  <li>Writes the <strong>host</strong> nREPL port to <code>.nrepl-port</code> at the repo root so CIDER's auto-discovery finds the sandboxed REPL. Note: this clobbers any host REPL's <code>.nrepl-port</code> — last starter wins.</li>
+  <li>Writes the <strong>host</strong> nREPL port to <code>.nrepl-port</code> at the repo root so CIDER's auto-discovery finds the sandboxed REPL (only when a <code>--dir</code> ROOT is given; without one no workspace is mounted and no port file is written). Note: this clobbers any host REPL's <code>.nrepl-port</code> — last starter wins.</li>
   <li>First run downloads deps into the persistent <code>~/.cache/eca-sandbox-m2</code> mount; alias combos resolve independently.</li>
 </ul>
 
@@ -725,7 +728,7 @@ external HTTPS providers, reached through the jai-net proxy on 3128, not forward
   <li>Host-side: <code>clojure -Sdeps '{:deps {vlaaad/reveal {:mvn/version "1.3.327"}}}' -X vlaaad.reveal/remote-prepl :port $P_REVEAL</code>.</li>
   <li>One connection: <strong>host Reveal GUI → guest io-prepl</strong> via the published port (localhost:7890). Reveal is a plain TCP client of the socket; unlike FlowStorm there is no guest→host outbound connection, so no <code>NET_ARGS</code> host rule is needed.</li>
   <li>Host ports come from <code>.eca-ports.edn</code> (reveal 7890), same convention as the other dev tools.</li>
-  <li>The GUI stays native on the host; nothing graphical runs in the VM. The guest dev JVM started by <code>eca-repl</code> is the same process that serves nREPL/remontoire/Portal — Reveal is the fourth small listener in the BOOT block, not a new JVM.</li>
+  <li>The GUI stays native on the host; nothing graphical runs in the VM. The guest dev JVM started by <code>eca-clj-repl</code> (the standalone <code>clj-&lt;project&gt;</code> sandbox) is the same process that serves nREPL/remontoire/Portal — Reveal is the fourth small listener in the BOOT block, not a new JVM.</li>
   <li>Alternative rejected: Reveal nREPL middleware in the guest (opens the window in-process in the VM — headless) and the 3-machine socket-REPL-server pattern from the networking doc (exists for an editor to drive evaluation through the Reveal machine; here the editor path is already nREPL via CIDER, and ECA speaks JSON-RPC).</li>
 </ul>
 
@@ -766,14 +769,15 @@ external HTTPS providers, reached through the jai-net proxy on 3128, not forward
   the dev JVM and future toolchains run in <strong>msb microsandboxes</strong> — exact per-language
   dev envs, opt-in mounts, allowlisted egress, published repl ports, per-msb database grants.
   <code>bin/eca-clj-repl</code> starts a standalone long-running sandbox (<code>clj-&lt;project&gt;</code>;
-  start/stop/status; survives ECA restarts); the paired <code>eca-msb</code> + <code>eca-repl</code>
-  path (§7.2–§7.5) stays for all-in-one sessions. Host ports come from the per-project
+  start/stop/status; survives ECA restarts), and it is the <strong>only</strong> dev JVM path: the paired
+  <code>eca-msb</code> session starts no dev JVM, since <code>bin/eca-repl</code> is retired (script moved to
+  <code>archive/bin/eca-repl</code>). Host ports come from the per-project
   <code>.eca-ports.edn</code> again; the ECA jail reaches msb-published remontoire/nREPL through
   pasta's loopback mirror (nft allows 7888–7889). The io-prepl <code>:accept</code> must be the
   symbol <code>(quote clojure.core.server/io-prepl)</code>. Repo dirs are opt-in: granted only
   via repeatable <code>--dir DIR</code> options on <code>eca-jailed</code> (jai <code>-d</code>),
-  <code>eca-msb</code> (mount root plus extra mounts), <code>eca-clj-repl</code> and
-  <code>eca-repl</code> — nothing derives a dir from <code>$PWD</code> and positionals are not
+  <code>eca-msb</code> (mount root plus extra mounts), <code>eca-clj-repl</code> — nothing derives a dir from
+  <code>$PWD</code> and positionals are not
   dirs; no <code>--dir</code> means no workspace access (<code>eca-nodir</code>/<code>clj-nodir</code>).
   That grant is what makes agent edits visible to the msb mount and the host GUIs. The Emacs client
   supplies the dirs from the session's workspace folders through
@@ -896,7 +900,7 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
 
 <div class="callout">
   <div class="ttl">⑤ .nrepl-port clobbering</div>
-  <p><code>eca-repl</code> overwrites <code>.nrepl-port</code> at the repo root — last starter wins, and any host
+  <p><code>eca-clj-repl</code> overwrites <code>.nrepl-port</code> at the repo root — last starter wins, and any host
   REPL started in the same directory is silently replaced.</p>
 </div>
 
@@ -932,7 +936,7 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
     <tr>
       <td>The image pre-warms only the project's deps — the dev-JVM deps were not carried</td>
       <td><span class="good">Resolved 2026-12-02</span> — the image now pre-warms the dev-JVM deps from
-        <code>eca-dev-jvm.edn</code> (the same file <code>eca-repl</code> reads inside the guest at boot; ClojureStorm 1.12.5-1,
+        <code>eca-dev-jvm.edn</code> (the same file the standalone <code>eca-clj-repl</code> reads inside the guest at boot — previously <code>eca-repl</code>, retired to <code>archive/bin/eca-repl</code>; ClojureStorm 1.12.5-1,
         flow-storm-inst 4.8.1, nrepl 1.8.0, refactor-nrepl 3.16.0, remontoire 0.10.0, Portal 0.69.2). The project-deps
         project pre-warm takes zero or more <code>--dir</code> projects plus an optional
         <code>--alias</code> list applied to all of them (looped in the Dockerfile, 2026-12-21).</td>
@@ -946,10 +950,10 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
   <tbody>
     <tr>
       <td>Four <code>port_of()</code> helpers with the same defaults (eca-msb, eca-repl, eca-flowstorm, eca-reveal) — drift risk when a port is added or changed</td>
-      <td><span class="warn">Open</span> — one sourcing/shared-library file would make the defaults auditable</td>
+      <td><span class="warn">Open</span> — one sourcing/shared-library file would make the defaults auditable (eca-repl is retired, script moved to archive/bin/eca-repl; the helper now lives in eca-clj-repl)</td>
     </tr>
     <tr>
-      <td>Two-and-a-half parallel pin lists for the same dev stack — eca-repl reads a shared <code>eca-dev-jvm.edn</code> (2026-12-02); eca-flowstorm pins flow-storm-dbg; the Dockerfile pins brepl + clj-surgeon</td>
+      <td>Two-and-a-half parallel pin lists for the same dev stack — eca-clj-repl reads a shared <code>eca-dev-jvm.edn</code> (2026-12-02, then as eca-repl, now retired to archive/bin/eca-repl); eca-flowstorm pins flow-storm-dbg; the Dockerfile pins brepl + clj-surgeon</td>
       <td><span class="warn">Open</span> — half the coupling is now a single source; eca-flowstorm and the Dockerfile should reference the same file</td>
     </tr>
     <tr>
@@ -980,7 +984,7 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
       <td><span class="warn">Partially mitigated</span> — <code>scripts/install.sh</code> reports missing inputs and runs the repo checks, but does not verify LLM/MCP reachability</td>
     </tr>
     <tr>
-      <td><code>eca-repl</code>'s inline boot expression — a single <code>-e</code> string is hard to review</td>
+      <td><code>eca-clj-repl</code>'s inline boot expression — a single <code>-e</code> string is hard to review (inherited from the retired <code>eca-repl</code>, script moved to archive/bin/eca-repl)</td>
       <td><span class="warn">Open</span> — a file on the image (e.g. <code>/usr/local/share/eca-dev-jvm.clj</code>) referenced by <code>-M</code> would make it diffable/lintable</td>
     </tr>
     <tr>
@@ -996,7 +1000,7 @@ sessions. No sandbox for <code>focus</code> is running at snapshot time.</p>
       <td><span class="warn">Open</span> — this page was invalidated by the 2026-12-02 defaultModel fix the same way; a regeneration habit is needed</td>
     </tr>
     <tr>
-      <td>Version manifest — <code>eca-clojure</code>, <code>brepl</code>, <code>clj-surgeon</code>, <code>eca-msb</code>, <code>eca-repl</code> all hard-code the same names</td>
+      <td>Version manifest — <code>eca-clojure</code>, <code>brepl</code>, <code>clj-surgeon</code>, <code>eca-msb</code>, <code>eca-clj-repl</code> all hard-code the same names</td>
       <td><span class="warn">Open</span> — a small brew-install-style manifest would cut the number of edits per bump</td>
     </tr>
   </tbody>

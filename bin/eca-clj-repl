@@ -5,8 +5,7 @@
 #
 # Relationship to the paired path:
 #   eca-msb    — the editor launches the ECA server inside a sandbox named
-#                eca-<project>; eca-repl then starts the dev JVM in that
-#                same sandbox. Everything dies with the editor session.
+#                eca-<project>. Everything dies with the editor session.
 #   this script — its OWN sandbox named clj-<project> (a distinct name, so
 #                eca-msb's --replace can never clobber it), same image, same
 #                mounts, same published dev ports, same boot block (including
@@ -30,7 +29,7 @@
 #   and no .nrepl-port is written.
 #
 # Ports: host loopback ports come from the project's .eca-ports.edn (same
-# file eca-msb/eca-repl read); the ECA jail reaches remontoire/nREPL through
+# file eca-msb reads); the ECA jail reaches remontoire/nREPL through
 # pasta's loopback mirror on the default 7888/7889 — per-project overrides
 # must stay on those numbers or extend the nft allow chain (jai/eca-netns.sh).
 #

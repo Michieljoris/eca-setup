@@ -48,7 +48,7 @@ RUN --mount=type=cache,target=/root/.m2 \
     done; \
     cd /; rm -rf /tmp/prewarm
 
-# Pre-warm the DEV JVM deps (same file eca-repl uses at boot time) so the
+# Pre-warm the DEV JVM deps (the same file the dev-JVM starter reads) so the
 # guest's first boot needn't download the world: ClojureStorm + FlowStorm
 # runtime, nREPL, refactor-nrepl, remontoire, Portal. Single source of truth
 # lives in the repo at images/clojure/eca-dev-jvm.edn — do not fork it here.

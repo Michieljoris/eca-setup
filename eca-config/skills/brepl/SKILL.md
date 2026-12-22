@@ -17,10 +17,6 @@ server; manual bracket repair does not.
   `edit_file` on Clojure files are then bracket-validated and auto-repaired
   BEFORE writing, and evaluated in the running nREPL afterwards. Hook repair
   notes arrive as tool-result context — respect them, don't re-repair.
-- The dev JVM (nREPL) is started on demand by `eca-repl` inside the sandbox.
-  `.nrepl-port` at the project root holds the HOST port; inside the guest the
-  wrapper shadow-forwards that port number to the guest nREPL, so normal port
-  discovery works in both environments. No special flags needed.
 - The remontoire MCP server is an alternative eval path when the dev JVM is
   running; brepl is the shell/heredoc path and the only one that also does
   bracket repair.

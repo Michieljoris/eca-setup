@@ -29,9 +29,9 @@ repo, so this file describes what is actually running.
   `-Duser.home` and `-Duser.name` properties so namespace root cannot redirect
   ECA state to `/root`, then execs the real binary under `jai -j eca`),
   `kagi-mcp-bridge` (host-side kagi shim),
-  `eca-repl` (guest dev JVM), `eca-clj-repl` (standalone long-running dev
-  JVM in its own msb sandbox), `eca-flowstorm` (host debug UI), `eca-reveal`
-  (host Reveal GUI), and the jai stack: `jai-monitoring-start` (supervisor for
+  `eca-clj-repl` (standalone long-running dev JVM in its own msb sandbox),
+  `eca-flowstorm` (host debug UI), `eca-reveal` (host Reveal GUI), and the
+  jai stack: `jai-monitoring-start` (supervisor for
   the watch/audit viewers), `jai-watch` (overlay-write desktop notifications),
   `jai-watch-view` (watch-log page on 127.0.0.1:8737), `audit-view` (proxy
   audit page on 127.0.0.1:8741), `jai-net-log.py` (the mitmproxy addon that
@@ -100,7 +100,7 @@ repo, so this file describes what is actually running.
   directory and shells out to `eca-changes`, so no path beyond the unit's
   `ExecStart` is pinned; the noise-filter glob list lives in `index.html`
   (`NOISE_BUILTIN`), merged with `~/.jai/.defaults` at load.
-- `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by both the pre-warm and the `eca-repl` boot), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
+- `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by the pre-warm), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
 - `scripts/reload.sh` — daemon-reload + restart the repo's units (all, or
   named units); the unit list derives from `systemd/*.service`.
@@ -165,8 +165,7 @@ combination resolves its own basis; no `--alias` means the default
 `:test :test:build`, and any `--alias` replaces that default), then removes
 the scratch dir. The shared
 `eca-dev-jvm.edn` is the single source of the dev-JVM deps: the image
-pre-warms them from it, and `eca-repl` resolves the baked copy inside the
-guest at boot time — do not fork the list.
+pre-warms them from it — do not fork the list.
 
 When to rebuild:
 - After any Dockerfile change (new tool, image-layout change, pin changes).
@@ -201,17 +200,17 @@ The Emacs side of the split architecture (see `docs/msb-repl-topology.html`):
 the ECA server runs in the jai file+net jail; the Clojure dev JVM runs in an
 msb microsandbox with opt-in mounts and an allowlisted egress policy.
 
-Two dev-JVM paths, both reading the project's `.eca-ports.edn` for host
-ports (defaults nrepl 7889, remontoire 7888, portal 17777, reveal 7890,
-flow-storm ws 7722):
+The dev JVM runs only in the standalone path, reading the project's
+`.eca-ports.edn` for host ports (defaults nrepl 7889, remontoire 7888,
+portal 17777, reveal 7890, flow-storm ws 7722):
 
-- **Paired** — `eca-msb` (the editor launches the ECA server inside a
-  sandbox named `eca-<project>`) plus `eca-repl` (dev JVM in that same
-  sandbox). Everything dies with the editor session.
 - **Standalone** — `eca-clj-repl --dir <repo>` starts a LONG-RUNNING
   sandbox named `clj-<project>` (a distinct name, so `eca-msb --replace`
   cannot clobber it); it survives ECA session restarts. Stop with
   `eca-clj-repl stop --dir <repo>`, inspect with `eca-clj-repl status --dir <repo>`.
+- **Paired** — `eca-msb` (the editor launches the ECA server inside a
+  sandbox named `eca-<project>`) runs no dev JVM; ECA does not start one.
+  Everything in that sandbox dies with the editor session.
 
 Workspace dirs are opt-in only across all wrappers: nothing is derived from
 `$PWD` or a git root, and positionals are never dirs.
@@ -232,8 +231,7 @@ Per-project session setup, all manual:
    the static `dir` lines in `jai/eca.conf` on the jai path and nothing on
    the msb path. The grant is what makes agent edits visible to the msb
    sandbox and the host GUIs without a sync step.
-3. Start the project's dev box: `eca-clj-repl --dir <repo>` (standalone)
-   or `eca-repl --dir <repo>` inside a paired session.
+3. Start the project's dev box: `eca-clj-repl --dir <repo>`.
 4. Connect: CIDER via `.nrepl-port` auto-discovery or `cider-connect`
    localhost + the `.eca-ports.edn` nrepl port; the ECA agent reaches
    remontoire at `localhost:<remontoire>/mcp` and nREPL through pasta's

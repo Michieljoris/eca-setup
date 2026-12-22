@@ -8,12 +8,12 @@
 # user already works. The io-prepl listener is a socket; the host-side
 # Reveal client is a plain TCP client of it.
 #
-# Host ports come from .eca-ports.edn (same file eca-msb and eca-repl read),
+# Host ports come from .eca-ports.edn (same file eca-msb reads),
 # so several project sandboxes can expose their REVEAL sockets at once
 # (default 7890).
 #
-# Prereq: a dev JVM is running for this project — either the paired
-# eca-msb session with eca-repl, or the standalone eca-clj-repl sandbox.
+# Prereq: a dev JVM is running for this project — the standalone
+# eca-clj-repl sandbox.
 #
 # Usage: eca-reveal [--dir DIR]...
 #   --dir matches the other wrappers: the first --dir is the project ROOT
@@ -51,7 +51,7 @@ port_of() {
 P_REVEAL=$(port_of reveal 7890)
 
 if ! (exec 3<>/dev/tcp/127.0.0.1/"$P_REVEAL") 2>/dev/null; then
-	echo "eca-reveal: nothing listening on localhost:$P_REVEAL — start the dev JVM (eca-repl or eca-clj-repl) first" >&2
+	echo "eca-reveal: nothing listening on localhost:$P_REVEAL — start the dev JVM (eca-clj-repl) first" >&2
 	exit 1
 fi
 

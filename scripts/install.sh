@@ -151,7 +151,7 @@ link "$HOME/.local/bin/eca-jailed"                     "$REPO/bin/eca-jailed"   
 link "$HOME/.local/bin/eca-msb"                        "$REPO/bin/eca-msb"           || true
 link "$HOME/.local/bin/eca-secret-get"                 "$REPO/bin/eca-secret-get"    || true
 link "$HOME/.local/bin/kagi-mcp-bridge"                 "$REPO/bin/kagi-mcp-bridge"    || true
-link "$HOME/.local/bin/eca-repl"                       "$REPO/bin/eca-repl"           || true
+
 link "$HOME/.local/bin/eca-clj-repl"                   "$REPO/bin/eca-clj-repl"       || true
 link "$HOME/.local/bin/clj-surgeon"                    "$REPO/bin/clj-surgeon"         || true
 link "$HOME/.local/bin/eca-flowstorm"                  "$REPO/bin/eca-flowstorm"       || true

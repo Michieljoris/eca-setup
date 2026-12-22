@@ -134,7 +134,7 @@ fi
 echo "  ok ($unit_repo_paths paths)"
 
 echo "==> wrapper scripts syntax"
-for f in "$REPO/bin/eca-msb" "$REPO/bin/eca-jailed" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-repl" "$REPO/bin/eca-clj-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/eca-changes" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
+for f in "$REPO/bin/eca-msb" "$REPO/bin/eca-jailed" "$REPO/bin/kagi-mcp-bridge" "$REPO/bin/eca-clj-repl" "$REPO/bin/eca-flowstorm" "$REPO/bin/eca-reveal" "$REPO/bin/eca-changes" "$REPO/bin/jai-monitoring-start" "$REPO/bin/jai-watch"; do
 	bash -n "$f"
 done
 bash -n "$REPO/jai/eca-netns.sh"
@@ -195,7 +195,6 @@ for l in \
 	"$HOME/.local/bin/eca-msb" \
 	"$HOME/.local/bin/eca-jailed" \
 	"$HOME/.local/bin/kagi-mcp-bridge" \
-	"$HOME/.local/bin/eca-repl" \
 	"$HOME/.local/bin/eca-flowstorm" \
 	"$HOME/.local/bin/eca-reveal" \
 	"$HOME/.local/bin/eca-changes" \

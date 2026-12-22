@@ -117,7 +117,7 @@ egress policy; msb provides VM isolation plus published ports without root.
   <!-- ===================== MSB SANDBOX ===================== -->
   <rect x="740" y="470" width="730" height="540" rx="12" fill="#f0fbf2" stroke="#4a9" stroke-width="2"/>
   <text x="760" y="498" font-size="17" font-weight="bold">MSB SANDBOX &#8212; microVM (kernel boundary)</text>
-  <text x="760" y="520" font-size="13" fill="#555">eca-clj-repl: clj-&lt;project&gt; standalone long-running; or eca-msb paired eca-&lt;project&gt; (eca server + JVM)</text>
+  <text x="760" y="520" font-size="13" fill="#555">eca-clj-repl: clj-&lt;project&gt; standalone long-running (dev JVM); or eca-msb paired eca-&lt;project&gt; (eca server only)</text>
   <text x="760" y="540" font-size="13" fill="#555">egress: default-deny + allowlist (deps repos, dns); mounts: repo at same path, cache, m2, gitlibs</text>
 
   <!-- JVM -->
@@ -229,19 +229,19 @@ the Emacs client is configured outside this repo (doom-emacs), pointed either at
 <table>
   <tr><th>#</th><th>script</th><th>from where</th><th>what it does</th></tr>
   <tr><td>1</td><td><code>eca-jailed</code></td><td>host desktop session, as the editor spawn binary</td><td>runs the ECA server inside the jai file+net jail (pasta netns + nft default-drop); strips params.processId; liveness = stdin EOF; <code>--dir DIR</code> (repeatable) adds a <code>jai -d</code> grant, nothing else grants workspace dirs. Emacs sets this as its server binary for the jai path.</td></tr>
-  <tr><td>2</td><td><code>eca-msb</code></td><td>host desktop session, as the editor spawn binary</td><td>paired path: boots sandbox <code>eca-&lt;project&gt;</code>, runs the ECA server inside it, starts the dev JVM via eca-repl; mounts the first <code>--dir</code> at the same absolute path plus one <code>-v</code> per extra <code>--dir</code>; no <code>--dir</code> means no workspace mount (sandbox <code>eca-nodir</code>); everything dies with the session. The Emacs client must omit processId on this path (a foreign PID kills the guest server).</td></tr>
+  <tr><td>2</td><td><code>eca-msb</code></td><td>host desktop session, as the editor spawn binary</td><td>paired path: boots sandbox <code>eca-&lt;project&gt;</code>, runs the ECA server inside it, and starts <strong>no</strong> dev JVM (the dev JVM runs only in the standalone <code>eca-clj-repl</code> sandbox, row 3); mounts the first <code>--dir</code> at the same absolute path plus one <code>-v</code> per extra <code>--dir</code>; no <code>--dir</code> means no workspace mount (sandbox <code>eca-nodir</code>); everything dies with the session. The Emacs client must omit processId on this path (a foreign PID kills the guest server).</td></tr>
   <tr><td>3</td><td><code>eca-clj-repl [start|stop|status] [--dir DIR]...</code></td><td>host shell, any time</td><td>standalone long-running dev JVM in its own sandbox <code>clj-&lt;project&gt;</code>; independent of any ECA session; idempotent start; distinct name so eca-msb --replace cannot clobber it; same opt-in <code>--dir</code> interface as eca-msb (first = mount root, extras = extra mounts, none = <code>clj-nodir</code> with no workspace mount). Start this before expecting agent REPL access without a paired session.</td></tr>
-  <tr><td>4</td><td><code>eca-repl --dir DIR</code></td><td>inside a running paired sandbox (eca-msb path)</td><td>boots the dev JVM inside the ECA microsandbox: nREPL 7889, remontoire 7888, Portal 7777, io-prepl 7890, flow-storm egress to the host UI. Same <code>--dir</code> option; with none it targets <code>eca-nodir</code>.</td></tr>
+  <tr><td>4</td><td><code>eca-repl</code> — retired (script moved to <code>archive/bin/eca-repl</code>)</td><td>— (no longer part of the workflow)</td><td>ECA no longer starts a dev JVM and the paired <code>eca-msb</code> session starts none. The dev JVM path is the standalone sandbox of row 3: <code>eca-clj-repl --dir DIR</code> boots nREPL 7889, remontoire 7888, Portal 7777, io-prepl 7890 and flow-storm egress to the host UI in sandbox <code>clj-&lt;project&gt;</code>, with the same opt-in <code>--dir</code> interface (none = <code>clj-nodir</code>).</td></tr>
   <tr><td>5</td><td><code>eca-flowstorm --dir DIR</code></td><td>host desktop session, sandbox up</td><td>FlowStorm debugger GUI on the host; UI connects to the guest nREPL via the published port, guest runtime calls back to <code>host.microsandbox.internal:&lt;ws port&gt;</code>. Reads <code>.eca-ports.edn</code> from the <code>--dir</code> ROOT.</td></tr>
   <tr><td>6</td><td><code>eca-reveal --dir DIR</code></td><td>host desktop session, sandbox up</td><td>Reveal Swing GUI on the host, connected to guest io-prepl (7890) over the published port. Reads <code>.eca-ports.edn</code> from the <code>--dir</code> ROOT; checks the listener port, so it works with either sandbox (paired or standalone).</td></tr>
   <tr><td>7</td><td><code>clj-surgeon :op &lt;name&gt;</code></td><td>inside the ECA jai jail (agent tool)</td><td>structural Clojure CLI (babashka) on the host install; guarded refactors/edit transactions with undo receipts. The wrapper passes <code>-Duser.home="${HOME}"</code> because jailed processes run as namespace root.</td></tr>
 </table>
 <p class="note">
 Workspace-root grants are opt-in only: every rep-facing script
-(<code>eca-jailed</code>, <code>eca-msb</code>, <code>eca-clj-repl</code>, <code>eca-repl</code>) accepts
+(<code>eca-jailed</code>, <code>eca-msb</code>, <code>eca-clj-repl</code>) accepts
 a repeatable <code>--dir DIR</code> option and nothing else grants or mounts a workspace dir. No
 script derives a dir from <code>$PWD</code> or a git root, and no positional argument is a dir
-(<code>eca-clj-repl</code>/<code>eca-repl</code> accept only their subcommand words). On the jai path
+(<code>eca-clj-repl</code> accepts only its subcommand words). On the jai path
 <code>--dir</code> becomes <code>jai -d</code> (<code>nocwd</code> in eca.jail suppresses the implicit
 cwd grant; the fixed dir lines in jai/eca.conf remain explicit grants, e.g. <code>dir src/focus</code>);
 on the msb paths the first <code>--dir</code> is ROOT (same-path mount, <code>-w</code>) and further
@@ -304,7 +304,7 @@ Current drift: the loaded <code>eca-clojure:latest</code> was built 2026-11-25 a
   <tr><th>#</th><th>component</th><th>location</th><th>role</th></tr>
   <tr><td>1</td><td>Emacs + CIDER</td><td>host</td><td>spawns the ECA server (eca-jailed or eca-msb) over stdio; cider client; hosts the debugger GUIs</td></tr>
   <tr><td>2</td><td>eca server + MCP children + brepl + clj-surgeon</td><td>ECA jail (jai pasta+nft)</td><td>the agent; egress confined to allowlisted loopback; repo dir granted manually per session</td></tr>
-  <tr><td>3</td><td>Clojure dev JVM (nREPL, remontoire, io-prepl, Portal)</td><td>msb microVM (standalone clj-repl or paired eca-msb)</td><td>one process, four guest listeners published to host loopback; VM kernel boundary; deps-repo-only egress</td></tr>
+  <tr><td>3</td><td>Clojure dev JVM (nREPL, remontoire, io-prepl, Portal)</td><td>msb microVM (standalone clj-repl sandbox)</td><td>one process, four guest listeners published to host loopback; VM kernel boundary; deps-repo-only egress</td></tr>
   <tr><td>4</td><td>flow-storm GUI, Reveal GUI</td><td>host (native)</td><td>connect through published ports; flow-storm also listens on ws :7722</td></tr>
   <tr><td>5</td><td>llmhub, jai-net, MCP bridges</td><td>host (systemd)</td><td>LLM and MCP endpoints for the ECA jail</td></tr>
 </table>
@@ -330,7 +330,7 @@ Current drift: the loaded <code>eca-clojure:latest</code> was built 2026-11-25 a
   <tr><td>2</td><td>published listeners</td><td>verified</td><td>remontoire /probe JSON, nREPL TCP, io-prepl eval (+ 20 22) -&gt; 42, Portal HTTP 307</td></tr>
   <tr><td>3</td><td>io-prepl :accept fix inside the image</td><td>verified</td><td>quoted-symbol form evaluates over the socket in the msb guest</td></tr>
   <tr><td>4</td><td>stop/status lifecycle</td><td>verified</td><td>stop removed the box; status showed DOWN; ports freed</td></tr>
-  <tr><td>5</td><td>paired eca-msb path</td><td>verified</td><td>sandbox eca-eca-setup created; initialize frame round-tripped (27ms); eca-repl booted the JVM inside; remontoire answered on :7888</td></tr>
+  <tr><td>5</td><td>paired eca-msb path</td><td>verified</td><td>sandbox eca-eca-setup created; initialize frame round-tripped (27ms); eca-repl booted the JVM inside (retired since; script moved to archive/bin/eca-repl — that check no longer applies); remontoire answered on :7888</td></tr>
   <tr><td>6</td><td>processId behavior in msb</td><td>documented</td><td>a foreign processId kills the guest server (liveness probe); the emacs client path omits it; eca-jailed strips it for the jai path</td></tr>
   <tr><td>7</td><td>ECA-jail reachability of published ports</td><td>verified</td><td>from inside the ECA jail: remontoire /probe JSON and nREPL bencode clone on the mirrored published ports (nft 7888&#8211;7889)</td></tr>
   <tr><td>8</td><td>dir-grant edit loop</td><td>verified</td><td>clj-surgeon guarded edit inside the jail with a <code>-d</code> grant changed the host file; the sandbox JVM read the edited bytes via io-prepl <code>(slurp ...)</code> through the msb mount</td></tr>

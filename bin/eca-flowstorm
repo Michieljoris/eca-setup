@@ -10,10 +10,10 @@
 #     the msb host name rather than localhost. The wrapper allows that port.
 #
 # Host ports come from .eca-ports.edn at the repo root (same file eca-msb
-# and eca-repl read), so several project sandboxes + UIs can run at once.
+# and eca-clj-repl read), so several project sandboxes + UIs can run at once.
 #
-# Prereq: an ECA session is running and eca-repl has started the dev JVM
-# (or the standalone eca-clj-repl sandbox is running for this project).
+# Prereq: the standalone eca-clj-repl sandbox is running for this project
+# (it starts the dev JVM).
 # The GUI is native on your desktop; nothing graphical runs in the VM.
 #
 # Usage: eca-flowstorm [--dir DIR]...

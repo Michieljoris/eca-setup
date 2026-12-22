@@ -28,7 +28,7 @@ default-deny network policy.
 - `~/.local/bin/kagi-mcp-bridge` (symlink) — shim that sources the host-only
   secrets file, exports `KAGI_API_KEY`, and execs supergateway in front of
   stdio `kagimcp`.
-- `~/.local/bin/eca-repl`, `~/.local/bin/eca-flowstorm`, `~/.local/bin/eca-reveal` (symlinks) — guest dev JVM / host debug UI / host Reveal GUI.
+- `~/.local/bin/eca-flowstorm`, `~/.local/bin/eca-reveal` (symlinks) — host debug UI / host Reveal GUI.
 - `images/clojure/Dockerfile` + `images/clojure/eca-dev-jvm.edn` — the
   `eca-clojure:latest` image (built by `scripts/build-image.sh --dir <proj>...
   [--alias <a>]...`; each passed project's `deps.edn` is not tracked and is
@@ -69,7 +69,8 @@ default-deny network policy.
 - **`bin/eca-clj-repl`** (new): standalone LONG-RUNNING dev-JVM sandbox named
   `clj-<project>` (distinct from `eca-msb`'s `eca-<project>`, so `--replace`
   cannot clobber it); start/stop/status subcommands; survives ECA restarts.
-  The paired `eca-msb` + `eca-repl` path stays for the all-in-one session.
+  The paired `eca-msb` session no longer starts a dev JVM: `eca-repl` was
+  retired to `archive/bin/` and ECA does not start the dev JVM.
 - **`ports.edn` (tracked) removed.** Host ports come from the per-project
   `.eca-ports.edn` runtime files again (msb convention).
 - **io-prepl `:accept` fix ported** to `bin/eca-repl` and `eca-clj-repl`:
@@ -79,8 +80,8 @@ default-deny network policy.
   inside msb guests too; a client sending a host PID (desktop behavior) kills
   the server in the sandbox. The emacs client path omits processId (verified).
   `eca-msb` does not strip it; `eca-jailed` does (jai path unaffected).
-- **Dir grants are opt-in only**: `eca-jailed`, `eca-msb`, `eca-clj-repl`
-  and `eca-repl` accept a repeatable `--dir DIR` option (empty args still
+- **Dir grants are opt-in only**: `eca-jailed`, `eca-msb` and `eca-clj-repl`
+  accept a repeatable `--dir DIR` option (empty args still
   default to `server` for the server wrappers). Nothing derives a dir from
   `$PWD` or a git root, and no positional is a dir. `eca-jailed` translates
   each to a jai `-d`; the msb wrappers use the first as ROOT (same-path
@@ -195,8 +196,7 @@ above; kept as the decision log of what was tried and why it was abandoned.)
 4. xi's `mcp.edn` still carries Bearer headers to the bridges (now ignored); xi
    also carries a plaintext openrouter key in its own config.
 5. `brepl eca install` is per-project; hooks duplicate file edits.
-6. `eca-repl` clobbers the host `.nrepl-port` file in the same directory.
-7. Source control for the setup — DONE (2026-12-02): everything above lives in
+6. Source control for the setup — DONE (2026-12-02): everything above lives in
    `~/src/clojure/eca-setup`, tracked by git. Edits go in the repo and are
    symlinked into the live system.
 
@@ -227,7 +227,7 @@ Lower:
   — OPEN.
 - No pre-flight/doctor — partially mitigated by `install.sh` (reports inputs +
   runs checks; no LLM/MCP reachability) — OPEN.
-- Inline boot expression in `eca-repl` — OPEN (a file on the image would help).
+
 - `kagi__kagi_extract` disabled posture undocumented — OPEN.
 - `.eca-ports.edn` duplicates defaults verbatim (focus) — OPEN (deliberate; a
   keep-in-sync comment would help).
@@ -274,8 +274,8 @@ Everything lives in `~/src/clojure/eca-setup` (not a branch of any project repo)
   `eca-setup-paiton.html`, `eca-setup-paiton-agents.md`. The guest mounts this
   directory directly; `~/.config/eca` is a symlink to it.
 - `bin/` — the launcher and the host-side scripts: `eca-msb`, `kagi-mcp-bridge`,
-  `eca-secret-get`, `eca-repl`, `eca-flowstorm` (all symlinked from
-  `~/.local/bin/`).
+  `eca-secret-get`, `eca-flowstorm` (all symlinked from `~/.local/bin/`).
+  Retired scripts live under `archive/` (`archive/bin/eca-repl`).
 - `systemd/` — the three bridge units (symlinked from `~/.config/systemd/user/`).
 - `images/` — `clojure/Dockerfile`, `clojure/eca-dev-jvm.edn` (the shared dev-JVM
   deps), and `eca-sandbox-overrides.json` (symlinked; copied into the guest by
