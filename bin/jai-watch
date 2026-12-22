@@ -4,6 +4,8 @@
 #   jai-watch [CHANGES_DIR]
 #
 # Env: JAI_WATCH_DEBOUNCE (default 4)  quiet seconds before a notification
+#      JAI_WATCH_IGNORE   extra ignore globs, colon separated, $HOME-relative
+#      JAI_WATCH_IGNORE_FILE  ignore list to read (default ~/.jai/changes.ignore)
 #      JAI_WATCH_RESCAN   (default 30) safety rescan interval, catches
 #                                      directories created after startup
 #
@@ -28,9 +30,72 @@ rescan=${JAI_WATCH_RESCAN:-30}
 ((debounce > 0)) || debounce=4
 ((rescan > 0)) || rescan=30
 
-# Noise that should never notify — deliberately minimal; jai-changes does the
-# detailed classification when you ask for it.
-noise='(^|/)(\.cache|Cache|node_modules|__pycache__)(/|$)|\.(log|lock|tmp|swp|swo)$|/~$|\.sqlite-(wal|shm|journal)$'
+# Noise that should never notify: the same list and the same glob semantics
+# eca-changes applies, so a path eca-changes hides never reaches the desktop.
+# Two arrays are built from the ignore list:
+#   ignore[]      globs matched against the path relative to the changes dir
+#   prune_dirs[]  directory prefixes whose whole subtree a "DIR/*" glob covers;
+#                 they let an npm install drop out as one subtree instead of
+#                 100k+ paths, and they cover "node_modules" at the changes dir
+#                 root, which the "*/node_modules/*" form alone would miss.
+# Keep this loader in sync with bin/eca-changes.
+ignore=()
+prune_dirs=()
+
+add_ignore() { # glob -> ignore[] and, when it covers a subtree, prune_dirs[]
+	local g=$1 d
+	ignore+=("$g")
+	[[ $g == *'/*' ]] || return 0
+	d=${g%'*'} # strip the trailing "*" (quoted star is literal in a pattern)
+	d=${d%/}   # strip a trailing "/"
+	[[ -n $d ]] && prune_dirs+=("$d")
+	case $g in
+	'*/'*)
+		# "*/X/*" needs a parent segment, so X directly under the changes dir
+		# slips past both the glob and the prune term.
+		g=${g#*/}
+		ignore+=("$g")
+		d=${g%'*'}
+		d=${d%/}
+		[[ -n $d ]] && prune_dirs+=("$d")
+		;;
+	esac
+}
+
+ignore_file=${JAI_WATCH_IGNORE_FILE:-$HOME/.jai/changes.ignore}
+if [[ -r $ignore_file ]]; then
+	while IFS= read -r l; do
+		[[ -z $l || $l == \#* ]] || add_ignore "$l"
+	done <"$ignore_file"
+else
+	printf 'jai-watch: unreadable ignore list %s; using the built-in floor\n' \
+		"$ignore_file" >>"$log"
+fi
+
+# Built-in floor: the five cache subtrees and the common temp suffixes. Applied
+# always, so a missing or emptied ignore file cannot turn every jail write into
+# a desktop notification. The file above is still the authoritative list.
+for b in '*/.cache/*' '*/Cache/*' '*/cache/*' '*/node_modules/*' '*/__pycache__/*' \
+	'*.log' '*.lock' '*.tmp' '*.swp' '*.swo' '*~' \
+	'*.sqlite-wal' '*.sqlite-shm' '*.sqlite-journal'; do
+	add_ignore "$b"
+done
+IFS=: read -ra ignore_extra <<<"${JAI_WATCH_IGNORE:-}"
+for e in "${ignore_extra[@]+"${ignore_extra[@]}"}"; do
+	[[ -n $e ]] && add_ignore "$e"
+done
+
+# A path is noise when it matches an ignore glob, or when it sits under an
+# ignored directory (bash "*" spans "/", matching eca-changes' semantics).
+ignored() {
+	local p
+	for p in "${ignore[@]}"; do [[ $1 == $p ]] && return 0; done
+	for p in "${prune_dirs[@]+"${prune_dirs[@]}"}"; do
+		[[ $1 == $p || $1 == $p/?* ]] && return 0
+	done
+	return 1
+}
+
 # overlayfs whiteout files and jail temp files
 whiteout='/(\.wh\.|#)'
 # the jail staging area — never notify
@@ -81,19 +146,29 @@ flush() {
 	command -v jai-changes >/dev/null && jai-changes -s '-2 minutes' "$changes" >>"$log" 2>&1
 }
 
+# Rescan walk: prune the ignored subtrees inside find, so a cache or
+# node_modules subtree is not stat()-ed file by file every rescan interval.
+# The "-newermt" bound is appended per call, so it is not part of this array.
+find_prune=("$changes" -mindepth 1 -name .work -prune -o)
+for d in "${prune_dirs[@]+"${prune_dirs[@]}"}"; do
+	find_prune+=(-path "$changes/$d" -prune -print0 -o)
+done
+find_prune+=(-type f)
+
 rescan_missed() {
 	# Directories created after inotifywait started are unwatched; anything
 	# written there since the last rescan is caught here.
-	local p mtime
+	local p rel mtime
 	while IFS= read -r -d '' p; do
 		[[ $p == "$work" || $p == "$work"/* ]] && continue
-		[[ $p =~ $noise || $p =~ $whiteout ]] && continue
+		[[ $p =~ $whiteout ]] && continue
+		rel=${p#"$changes"/}
+		ignored "$rel" && continue
 		mtime=$(stat -c %Y "$p" 2>/dev/null) || continue
 		[[ -n ${seen[$p]:-} && ${seen[$p]} -ge $mtime ]] && continue
 		seen[$p]=$mtime
 		pending[$p]=1
-	done < <(find "$changes" -mindepth 1 \( -name .work -prune \) -o \
-		\( -newermt "@$last_rescan" -type f -print0 \) 2>/dev/null)
+	done < <(find "${find_prune[@]}" -newermt "@$last_rescan" -print0 2>/dev/null)
 	last_rescan=$(date +%s)
 	flush
 }
@@ -111,14 +186,19 @@ while :; do
 		[[ -z ${path:-} ]] && continue
 		[[ $path == "$work" || $path == "$work"/* ]] && continue
 		[[ $ev == *ISDIR* && $path == "$changes" ]] && continue
-		[[ $path =~ $noise || $path =~ $whiteout ]] && continue
+		[[ $path =~ $whiteout ]] && continue
+		rel=${path#"$changes"/}
+		[[ $rel == "$path" ]] && rel=${path##*/}
+		ignored "$rel" && continue
 
 		# New directory in the upper layer: its inode is not yet watched, so walk
 		# it once and record what is already there.
 		if [[ $ev == *ISDIR* ]]; then
 			walk_had=0
 			while IFS= read -r -d '' sub; do
-				[[ $sub =~ $noise || $sub =~ $whiteout ]] && continue
+				[[ $sub =~ $whiteout ]] && continue
+				subrel=${sub#"$changes"/}
+				ignored "$subrel" && continue
 				m=$(stat -c %Y "$sub" 2>/dev/null)
 				seen[$sub]=${m:-$(date +%s)}
 				pending[$sub]=1

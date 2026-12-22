@@ -259,9 +259,6 @@ if [ "$FOLLOW" = true ]; then
 		cleanup
 	fi
 else
-	msb exec --quiet -d "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
-		clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
-
 	# CIDER auto-discovery: point .nrepl-port at the HOST published port — only
 	# possible when a workspace root is mounted (--dir).
 	STOP_ARGS=""
@@ -275,17 +272,26 @@ else
 		NR_PORT_NOTE="(no --dir — no workspace mounted, no .nrepl-port written)"
 	fi
 
-	cat <<EOF
-eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:
-  eca-clj-repl stop$STOP_ARGS)
-  Check progress:  msb jobs $NAME
-  Once ready:
-    CIDER:      M-x cider-connect-clj  host localhost  port $P_NREPL
-                $NR_PORT_NOTE
-    Portal:     http://localhost:$P_PORTAL  (tap> values land here)
-    Remontoire: the ECA jail connects via localhost:$P_REMONTOIRE/mcp
-                (nft allow chain covers 7888-7889)
-    FlowStorm:  run eca-flowstorm on the host
-    Reveal:     run eca-reveal on the host
-EOF
+	# The summary is built once and printed to BOTH the host stdout and the
+	# guest job output (msb jobs / msb logs, hence the llmhub repl log view).
+	# In the guest a sh shim echoes it before the JVM starts; the summary,
+	# deps path, and BOOT form ride in as positional args so their quoting
+	# (BOOT's single quotes especially) survives the exec boundary.
+	READINESS_SUMMARY=$(printf '%s\n' \
+		"eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:" \
+		"  eca-clj-repl stop$STOP_ARGS)" \
+		"  Check progress:  msb jobs $NAME" \
+		"  Once ready:" \
+		"    CIDER:      M-x cider-connect-clj  host localhost  port $P_NREPL" \
+		"                $NR_PORT_NOTE" \
+		"    Portal:     http://localhost:$P_PORTAL  (tap> values land here)" \
+		"    Remontoire: the ECA jail connects via localhost:$P_REMONTOIRE/mcp" \
+		"                (nft allow chain covers 7888-7889)" \
+		"    FlowStorm:  run eca-flowstorm on the host" \
+		"    Reveal:     run eca-reveal on the host")
+	printf '%s\n' "$READINESS_SUMMARY"
+
+	msb exec --quiet -d "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
+		/bin/sh -c 'printf "%s\n" "$1"; shift; exec clojure -Sdeps "$1" -A:storm -M -e "$2"' \
+		eca-clj-repl-shim "$READINESS_SUMMARY" "$DEPS" "$BOOT"
 fi

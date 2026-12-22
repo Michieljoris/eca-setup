@@ -83,28 +83,47 @@ fi
 changes=${changes%/}
 
 # ---- noise patterns relative to $HOME ------------------------------------
+# One loader fills both lists: ignore[] holds the globs, prune_dirs[] holds the
+# directory prefixes a "DIR/*" glob covers end to end. bin/jai-watch builds the
+# same two lists from the same file; keep the two loaders in sync.
 ignore=()
-[[ -r $HOME/.jai/changes.ignore ]] && while IFS= read -r l; do
-	[[ -z $l || $l == \#* ]] || ignore+=("$l")
-done <"$HOME/.jai/changes.ignore"
-ignore+=("${extra_ignore[@]+"${extra_ignore[@]}"}")
-
-# Ignore globs of the form "DIR/*" cover every file under DIR (bash * spans
-# "/"), so the whole subtree can be pruned inside find instead of being
-# walked and filtered one path at a time in bash. An npm or pip install
-# drops 100k+ files under node_modules/, __pycache__/, .cache/ and friends;
-# pruning cuts the walk to O(relevant) paths. Patterns that do not end in
-# "/*" (single-file globs like *.log) still go through the per-path loop.
 prune_dirs=()
-if ((!no_prune)); then
-	for p in "${ignore[@]}"; do
-		[[ $p == *'/*' ]] || continue
-		dir=${p%'*'} # strip trailing "*" (quoted star is literal in a pattern)
-		dir=${dir%/} # strip trailing "/"
-		[[ -n $dir ]] || continue
-		prune_dirs+=("$dir")
-	done
-fi
+
+add_ignore() { # glob -> ignore[], and prune_dirs[] unless directory pruning is off
+	local g=$1 d
+	ignore+=("$g")
+	((no_prune)) && return 0
+	[[ $g == *'/*' ]] || return 0
+	d=${g%'*'} # strip the trailing "*" (quoted star is literal in a pattern)
+	d=${d%/}   # strip a trailing "/"
+	[[ -n $d ]] && prune_dirs+=("$d")
+	case $g in
+	'*/'*)
+		# "*/X/*" needs a parent segment, so X directly under $HOME is neither
+		# ignored nor pruned by it. The bare "X/*" glob and its directory close
+		# that hole (see docs/eca-changes-perf.md).
+		g=${g#*/}
+		ignore+=("$g")
+		d=${g%'*'}
+		d=${d%/}
+		[[ -n $d ]] && prune_dirs+=("$d")
+		;;
+	esac
+}
+
+[[ -r $HOME/.jai/changes.ignore ]] && while IFS= read -r l; do
+	[[ -z $l || $l == \#* ]] || add_ignore "$l"
+done <"$HOME/.jai/changes.ignore"
+for e in "${extra_ignore[@]+"${extra_ignore[@]}"}"; do
+	[[ -n $e ]] && add_ignore "$e"
+done
+
+# prune_dirs[] now comes from add_ignore() above: an ignored "DIR/*" subtree is
+# pruned inside find instead of being walked and filtered one path at a time in
+# bash. An npm or pip install drops 100k+ files under node_modules/,
+# __pycache__/, .cache/ and friends; pruning cuts the walk to O(relevant)
+# paths. Patterns that do not end in "/*" (single-file globs like *.log) still
+# go through the per-path loop.
 
 ignored() {
 	local p

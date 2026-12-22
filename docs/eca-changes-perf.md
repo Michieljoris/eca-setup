@@ -36,11 +36,12 @@ incremental merge (server item 1).
    precompiled matcher (Python `fnmatch`, or one `case` over a hash of
    directory prefixes) removes it. Only matters if item 1 is skipped.
 
-3. **Top-level glob gap.** `*/node_modules/*` requires a parent segment,
-   so `node_modules/` directly under `$HOME` is neither ignored nor
-   pruned. Same for any pattern of the form `*/X/*`. Adding bare `X/*`
-   variants (or normalizing patterns at load time) closes it. One line per
-   pattern; also a correctness fix, not just speed.
+3. **Top-level glob gap. [done]** `*/node_modules/*` requires a parent
+   segment, so `node_modules/` directly under `$HOME` was neither ignored nor
+   pruned. Same for any pattern of the form `*/X/*`. `add_ignore()` in
+   `bin/eca-changes` and `bin/jai-watch` now normalizes each pattern at load
+   time: a `*/X/*` glob also adds the bare `X/*` glob and the `X` directory
+   prefix, so the top-level subtree is ignored and pruned too.
 
 4. **Incremental listings.** `--since` already exists. A `--json` mode
    (item 1) plus stable row identity would let a refresh walk only
@@ -84,8 +85,9 @@ incremental merge (server item 1).
    (full-walk mode). A visible-row cap with "showing first N" or windowed
    rendering bounds both.
 
-2. **Shared noise config.** The UI's `NOISE_FILTERS`, the script's ignore
-   list, and `~/.jai/changes.ignore` are three divergent lists. One config
+2. **Shared noise config.** The UI's `NOISE_FILTERS` and the script's ignore
+   list are two divergent lists; `~/.jai/changes.ignore` is no longer a third,
+   since `bin/eca-changes` and `bin/jai-watch` both read it directly. One config
    file with named groups, read by both (script `--group` flag; server
    passes groups through), removes double filtering and makes the
    per-group hidden counts real again. This is the 1.3.2 task; it is a
