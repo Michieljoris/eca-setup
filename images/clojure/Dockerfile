@@ -1,6 +1,7 @@
 # ECA sandbox image with a Clojure toolchain.
 # Build:  docker build -t eca-clojure:latest .
 # Import: docker save eca-clojure:latest | msb load -t eca-clojure:latest
+# syntax=docker/dockerfile:1.7
 FROM ghcr.io/editor-code-assistant/eca-sandbox-image:latest
 
 # JDK 21 headless is enough to run Clojure, tools.build and the test runner.
@@ -34,7 +35,9 @@ RUN curl -fsSL -o /tmp/linux-install.sh \
 # simply re-resolved at runtime.
 ARG PREWARM_ALIASES=""
 COPY prewarm /tmp/prewarm
-RUN set -eu; \
+RUN --mount=type=cache,target=/root/.m2 \
+    --mount=type=cache,target=/root/.gitlibs \
+    set -eu; \
     for d in /tmp/prewarm/*/; do \
         [ -d "$d" ] || continue; \
         cd "$d"; \
@@ -50,7 +53,9 @@ RUN set -eu; \
 # runtime, nREPL, refactor-nrepl, remontoire, Portal. Single source of truth
 # lives in the repo at images/clojure/eca-dev-jvm.edn — do not fork it here.
 COPY eca-dev-jvm.edn /usr/local/share/eca-dev-jvm.edn
-RUN cd /tmp \
+RUN --mount=type=cache,target=/root/.m2 \
+    --mount=type=cache,target=/root/.gitlibs \
+    cd /tmp \
     && clojure -Sdeps /usr/local/share/eca-dev-jvm.edn -A:storm -Spath >/dev/null \
     && rm -rf /tmp/*
 

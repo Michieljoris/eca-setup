@@ -3,6 +3,7 @@
   "sidebarCollapsed": false,
   "onboardingCompleted": true,
   "sidePanel": "closed",
-  "serverBinaryPath": "/home/mj/.local/bin/eca-jailed",
-  "sidePanelWidth": 780
+  "sidePanelWidth": 780,
+  "sendProcessId": false,
+  "serverBinaryPath": "/home/mj/.local/bin/eca-jailed"
 }

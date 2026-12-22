@@ -92,7 +92,7 @@ echo "    repo:     $REPO"
 echo "    projects: ${n} pre-warm dir(s) ${DIRS_STR:-none}"
 echo "    aliases:  ${ALIAS_STR:-none}"
 
-docker build -t eca-clojure:latest \
+DOCKER_BUILDKIT=1 docker build -t eca-clojure:latest \
 	--build-arg "PREWARM_ALIASES=$ALIAS_STR" \
 	"$BUILD_DIR"
 docker save eca-clojure:latest | msb load -t eca-clojure:latest

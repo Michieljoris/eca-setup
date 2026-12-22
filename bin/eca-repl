@@ -28,6 +28,11 @@
 #   not dirs.
 # Stop:  msb jobs <sandbox> / msb kill <sandbox> --job <job>, or just end the
 #        ECA session — the JVM dies with the sandbox.
+#
+# NOTE: This script's JVM lives inside the ECA microsandbox and dies with the
+# editor session. It is kept for parity with the paired path but may lag
+# behind eca-clj-repl, which runs in a dedicated long-running sandbox.
+# Prefer eca-clj-repl for daily development.
 set -euo pipefail
 
 REPL_DIRS=()

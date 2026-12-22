@@ -17,6 +17,10 @@
 #   eca-clj-repl [--dir DIR]...        start (idempotent: a running box is kept)
 #   eca-clj-repl stop [--dir DIR]...   stop and remove the box
 #   eca-clj-repl status [--dir DIR]... sandbox status + port probes
+#   eca-clj-repl -f|--follow [--dir DIR]...
+#                                      start, then follow job output; Ctrl-C
+#                                      stops and removes the sandbox (as if
+#                                      `eca-clj-repl stop --dir ...` was called)
 #
 #   --dir DIR / --dir=DIR (repeatable) is the same interface as eca-msb and
 #   eca-jailed: the first --dir is the mount root (ROOT, workdir -w); further
@@ -41,21 +45,42 @@ ARGS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--dir)
-		[ $# -ge 2 ] || { echo "eca-clj-repl: --dir needs an argument" >&2; exit 1; }
-		[ -d "$2" ] || { echo "eca-clj-repl: --dir $2 is not a directory" >&2; exit 1; }
-		CLJ_DIRS+=("$(cd "$2" && pwd -P)"); shift 2 ;;
+		[ $# -ge 2 ] || {
+			echo "eca-clj-repl: --dir needs an argument" >&2
+			exit 1
+		}
+		[ -d "$2" ] || {
+			echo "eca-clj-repl: --dir $2 is not a directory" >&2
+			exit 1
+		}
+		CLJ_DIRS+=("$(cd "$2" && pwd -P)")
+		shift 2
+		;;
 	--dir=*)
 		d="${1#--dir=}"
-		[ -d "$d" ] || { echo "eca-clj-repl: --dir $d is not a directory" >&2; exit 1; }
-		CLJ_DIRS+=("$(cd "$d" && pwd -P)"); shift ;;
-	*) ARGS+=("$1"); shift ;;
+		[ -d "$d" ] || {
+			echo "eca-clj-repl: --dir $d is not a directory" >&2
+			exit 1
+		}
+		CLJ_DIRS+=("$(cd "$d" && pwd -P)")
+		shift
+		;;
+	*)
+		ARGS+=("$1")
+		shift
+		;;
 	esac
 done
 set -- ${ARGS[@]+"${ARGS[@]}"}
 
 CMD="start"
+FOLLOW=false
 if [ "${1:-}" = "start" ] || [ "${1:-}" = "stop" ] || [ "${1:-}" = "status" ]; then
 	CMD="$1"
+	shift
+elif [ "${1:-}" = "-f" ] || [ "${1:-}" = "--follow" ]; then
+	FOLLOW=true
+	CMD="start"
 	shift
 fi
 [ $# -eq 0 ] || {
@@ -118,7 +143,8 @@ fi
 if [ "$CMD" = "status" ]; then
 	msb status "$NAME" 2>/dev/null || echo "sandbox '$NAME' does not exist"
 	for p in "$P_NREPL:nrepl" "$P_REMONTOIRE:remontoire" "$P_REVEAL:reveal" "$P_PORTAL:portal"; do
-		hp="${p%%:*}"; name="${p##*:}"
+		hp="${p%%:*}"
+		name="${p##*:}"
 		if (exec 3<>/dev/tcp/127.0.0.1/"$hp") 2>/dev/null; then
 			echo "  $name localhost:$hp OK"
 		else
@@ -178,17 +204,27 @@ msb create --quiet \
 	-v "$HOME/.cache/eca-sandbox-m2:/root/.m2" \
 	-v "$HOME/.cache/eca-sandbox-gitlibs:/root/.gitlibs" \
 	"$IMAGE"
+#
 
+# (refactor/wrap-refactor cider-nrepl-handler)
 # -d: runtime-owned detached job; it keeps running after this script exits
 # and dies only with the sandbox (manual stop).
 BOOT='(require (quote [clojure.core.server :as core-server])
                (quote [nrepl.server :as nrepl])
                (quote [refactor-nrepl.middleware :as refactor])
+               (quote [cider.nrepl :as cider :refer (cider-nrepl-handler)])
                (quote [co.multiply.remontoire :as remontoire])
-               (quote [portal.api :as portal]))
+               (quote [portal.api :as portal])
+               (quote flow-storm.nrepl.middleware))
        (nrepl/start-server :bind "0.0.0.0" :port 7889
-                           :handler (nrepl/default-handler
-                                      (var refactor/wrap-refactor)))
+                           :handler
+
+(apply nrepl.server/default-handler
+       (map (var cider.nrepl/resolve-or-fail)
+        (conj cider.nrepl.middleware/cider-middleware
+              (quote refactor-nrepl.middleware/wrap-refactor)
+              (quote flow-storm.nrepl.middleware/wrap-flow-storm)))
+        ))
        (remontoire/init! {:bind "0.0.0.0"
                           :describe "standalone dev JVM (eca-clj-repl)"})
        (portal/open {:host "0.0.0.0" :port 7777 :launcher false})
@@ -205,23 +241,42 @@ BOOT='(require (quote [clojure.core.server :as core-server])
        (println :dev-jvm-ready)
        @(promise)'
 
-msb exec --quiet -d "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
-	clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
-
-# CIDER auto-discovery: point .nrepl-port at the HOST published port — only
-# possible when a workspace root is mounted (--dir).
-STOP_ARGS=""
-for d in ${CLJ_DIRS[@]+"${CLJ_DIRS[@]}"}; do
-	STOP_ARGS="$STOP_ARGS --dir $d"
-done
-if [ -n "$ROOT" ]; then
-	printf '%s\n' "$P_NREPL" > "$ROOT/.nrepl-port"
-	NR_PORT_NOTE="(.nrepl-port written — cider-connect auto-discovery works)"
+if [ "$FOLLOW" = true ]; then
+	cleanup() {
+		echo
+		echo "eca-clj-repl: stopping sandbox $NAME"
+		msb stop "$NAME" >/dev/null 2>&1 || true
+		msb rm "$NAME" >/dev/null 2>&1 || true
+		echo "eca-clj-repl: sandbox stopped and removed"
+	}
+	trap 'cleanup; exit 0' INT TERM
+	echo "eca-clj-repl: following sandbox '$NAME' output (Ctrl-C to stop)"
+	set +e
+	msb exec --quiet "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
+		clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
+	exit_code=$?
+	set -e
+	if [ $exit_code -eq 130 ] || [ $exit_code -eq 0 ]; then
+		cleanup
+	fi
 else
-	NR_PORT_NOTE="(no --dir — no workspace mounted, no .nrepl-port written)"
-fi
+	msb exec --quiet -d "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
+		clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
 
-cat <<EOF
+	# CIDER auto-discovery: point .nrepl-port at the HOST published port — only
+	# possible when a workspace root is mounted (--dir).
+	STOP_ARGS=""
+	for d in ${CLJ_DIRS[@]+"${CLJ_DIRS[@]}"}; do
+		STOP_ARGS="$STOP_ARGS --dir $d"
+	done
+	if [ -n "$ROOT" ]; then
+		printf '%s\n' "$P_NREPL" >"$ROOT/.nrepl-port"
+		NR_PORT_NOTE="(.nrepl-port written — cider-connect auto-discovery works)"
+	else
+		NR_PORT_NOTE="(no --dir — no workspace mounted, no .nrepl-port written)"
+	fi
+
+	cat <<EOF
 eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:
   eca-clj-repl stop$STOP_ARGS)
   Check progress:  msb jobs $NAME
@@ -234,3 +289,4 @@ eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:
     FlowStorm:  run eca-flowstorm on the host
     Reveal:     run eca-reveal on the host
 EOF
+fi
