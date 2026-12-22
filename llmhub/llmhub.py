@@ -424,6 +424,16 @@ def find_ssd_hwmons():
     return dirs
 
 
+def ssd_nvme_controller(base):
+    """NVMe controller name (nvme0, ...) an SSD hwmon's device symlink
+    resolves to, so /proc/diskstats rows can be matched back to the same
+    drive the hwmon reports temperature for."""
+    try:
+        return os.path.basename(os.path.realpath(base + "/device"))
+    except OSError:
+        return None
+
+
 def find_cpu_hwmon():
     """Locate the CPU temperature sensor (coretemp / k10temp)."""
     try:
@@ -597,13 +607,25 @@ class Sampler:
         self._prev_gpu_bin = None
         self._prev_disk_util = None   # ({device: io_ms}, time) for util deltas
         self._prev_net_util = None    # ({iface: (rx, tx)}, time) for util deltas
-        self._io_ewma = {"disk": None, "net": None}  # smoothed utils, percent
+        # I/O EWMA state per tracked key. "disk"/"net" are the top-line
+        # percent-of-capacity series; "ssd1"/"ssd2" track the per-drive
+        # utils of the Disk I/O slider's two bands. MB/s smoothing exists
+        # for disk/net only.
+        self._io_ewma = {"disk": None, "net": None,
+                         "ssd1": None, "ssd2": None}  # smoothed utils, percent
         self._io_mbs_ewma = {"disk": None, "net": None}  # smoothed MB/s sums
-        self._io_hot = {"disk": None, "net": None}   # None / "over" / "crit"
-        self._io_run = {"disk": 0, "net": 0}         # consecutive over-threshold
+        self._io_hot = {"disk": None, "net": None,   # None / "over" / "crit"
+                        "ssd1": None, "ssd2": None}
+        self._io_run = {"disk": 0, "net": 0,         # consecutive over-threshold
+                        "ssd1": 0, "ssd2": 0}
         self._io_trend_ring = {                      # EWMA history for trends
             "disk": collections.deque(maxlen=int(self.cfg["io_window"]) + 1),
-            "net": collections.deque(maxlen=int(self.cfg["io_window"]) + 1)}
+            "net": collections.deque(maxlen=int(self.cfg["io_window"]) + 1),
+            "ssd1": collections.deque(maxlen=int(self.cfg["io_window"]) + 1),
+            "ssd2": collections.deque(maxlen=int(self.cfg["io_window"]) + 1)}
+        # NVMe controller each SSD hwmon maps to, aligned with ssd_hwmons,
+        # so diskstats rows land on the same SSD1/SSD2 slots as the temps
+        self.ssd_io_ctls = [ssd_nvme_controller(b) for b in self.ssd_hwmons]
         self._os_info = None
         self._rocm_checked = False
         self._rocm = None
@@ -1000,20 +1022,20 @@ class Sampler:
         self._prev_net = key
         return None, None, rx, tx
 
-    def disk_util(self):
-        """(util, device): busy time of the most-loaded whole disk, delta of
-        the io-ms counter (diskstats field 12) over the real elapsed time,
-        capped at 100, plus that disk's name. Partitions are excluded (their
-        io-ms double-counts the parent); max over devices answers "any disk
-        under excessive load". One disk only: a second disk's load is
-        invisible until it overtakes the first. Devices listed in
-        [io_alerts] disk_exclude never enter the pick."""
+    def disk_utils(self):
+        """{device: util}: busy-time percent per whole disk, delta of the
+        io-ms counter (diskstats field 12) over the real elapsed time,
+        capped at 100. Partitions are excluded (their io-ms double-counts
+        the parent). Devices listed in [io_alerts] disk_exclude never enter
+        the dict. Empty on the first sample or an unreadable source; the
+        per-drive Disk I/O bands read this directly, the top-line disk
+        number takes the max over the dict."""
         excl = self.cfg["io_disk_exclude"]
         try:
             with open("/proc/diskstats") as f:
                 rows = [l.split() for l in f]
         except OSError:
-            return None
+            return {}
         now = time.time()
         cur = {}
         for p in rows:
@@ -1031,17 +1053,13 @@ class Sampler:
         prev = self._prev_disk_util
         self._prev_disk_util = (cur, now)
         if prev is None:
-            return None, None
+            return {}
         pcs, pt = prev
         dt = (now - pt) * 1000.0
         if dt <= 0:
-            return None, None
-        utils = [(100.0 * (io_ms - pcs.get(n, io_ms)) / dt, n)
-                 for n, io_ms in cur.items()]
-        if not utils:
-            return None, None
-        util, dev = max(utils)
-        return min(100.0, util), dev
+            return {}
+        return {n: min(100.0, 100.0 * (io_ms - pcs.get(n, io_ms)) / dt)
+                for n, io_ms in cur.items()}
 
     def net_util(self):
         """Percent-of-capacity network number: the busiest direction of the
@@ -1096,18 +1114,56 @@ class Sampler:
                        100.0 * (tx - ptx) * 8 / 1e6 / speed / dt)
         return min(100.0, best)
 
+    def _io_track(self, key, now, thr):
+        """EWMA + hysteresis hot flag + window trend for one
+        percent-of-capacity series. Returns (ewma, hot, trend); hot is
+        "over" above 0.6x the threshold, "crit" once the threshold is held
+        IO_HOT_K samples in a row, and clears below 0.9x so a single spike
+        neither flickers red nor latches it on; trend is "up"/"down" when
+        the EWMA moved more than IO_TREND_STEP_PP points since the window
+        started, "flat" otherwise, None until the window is full. A None
+        input (first sample, unreadable source) leaves the state untouched
+        and returns (None, None, None)."""
+        alpha = 2.0 / (self.cfg["io_window"] + 1.0)
+        if now is None:
+            return None, None, None
+        ewma = self._io_ewma[key]
+        ewma = now if ewma is None else ewma + alpha * (now - ewma)
+        self._io_ewma[key] = ewma
+        if ewma > thr:
+            self._io_run[key] += 1
+        else:
+            self._io_run[key] = 0
+        hot = self._io_hot[key]
+        if hot == "crit":
+            hot = "crit" if ewma >= 0.9 * thr else (
+                "over" if ewma > 0.6 * thr else None)
+        elif hot == "over" and ewma <= 0.6 * thr:
+            hot = None
+        if hot != "crit" and self._io_run[key] >= IO_HOT_K:
+            hot = "crit"
+            self._io_run[key] = 0
+        elif hot != "crit" and ewma > 0.6 * thr:
+            hot = "over"
+        self._io_hot[key] = hot
+        ring = self._io_trend_ring[key]
+        ring.append(ewma)
+        if len(ring) >= ring.maxlen:
+            delta = ewma - ring[0]
+            trend = ("up" if delta > IO_TREND_STEP_PP else
+                     "down" if delta < -IO_TREND_STEP_PP else "flat")
+        else:
+            trend = None
+        return ewma, hot, trend
+
     def io_watch(self, disk_now, net_now, disk_mbs=None, net_mbs=None):
         """EWMA of the percent-of-capacity utils and the MB/s sums over the
         io window, with hysteresis hot flags for the I/O tile. Returns
                     ((disk_avg, disk_hot, disk_mbs_avg, disk_trend),
-                (net_avg, net_hot, net_mbs_avg, net_trend)); hot is "over" above
-                0.6x the threshold, "crit" once the threshold is held IO_HOT_K
-                samples in a row, and clears below 0.9x so a single spike neither
-                flickers red nor latches it on. trend is "up"/"down" when the EWMA
-                moved more than IO_TREND_STEP_PP points since the window started,
-                "flat" otherwise, None until the window is full. None inputs (first
-                sample, unreadable source, unknown link speed) leave the
-                corresponding state untouched."""
+                (net_avg, net_hot, net_mbs_avg, net_trend)); hot-flag and
+            trend semantics live in _io_track. None inputs (first sample,
+            unreadable source, unknown link speed) leave the corresponding
+            state untouched."""
         alpha = 2.0 / (self.cfg["io_window"] + 1.0)
         out = []
         for key, now, thr, mbs in (
@@ -1119,38 +1175,17 @@ class Sampler:
                 self._io_mbs_ewma[key] = m_ewma
             else:
                 m_ewma = self._io_mbs_ewma[key]
-            if now is None:
-                out.append((None, None, m_ewma, None))
-                continue
-            ewma = self._io_ewma[key]
-            ewma = now if ewma is None else ewma + alpha * (now - ewma)
-            self._io_ewma[key] = ewma
-            if ewma > thr:
-                self._io_run[key] += 1
-            else:
-                self._io_run[key] = 0
-            hot = self._io_hot[key]
-            if hot == "crit":
-                hot = "crit" if ewma >= 0.9 * thr else (
-                    "over" if ewma > 0.6 * thr else None)
-            elif hot == "over" and ewma <= 0.6 * thr:
-                hot = None
-            if hot != "crit" and self._io_run[key] >= IO_HOT_K:
-                hot = "crit"
-                self._io_run[key] = 0
-            elif hot != "crit" and ewma > 0.6 * thr:
-                hot = "over"
-            self._io_hot[key] = hot
-            ring = self._io_trend_ring[key]
-            ring.append(ewma)
-            if len(ring) >= ring.maxlen:
-                delta = ewma - ring[0]
-                trend = ("up" if delta > IO_TREND_STEP_PP else
-                         "down" if delta < -IO_TREND_STEP_PP else "flat")
-            else:
-                trend = None
+            ewma, hot, trend = self._io_track(key, now, thr)
             out.append((ewma, hot, m_ewma, trend))
         return out[0], out[1]
+
+    def io_watch_ssd(self, ssd_utils):
+        """Per-drive tracking for the Disk I/O slider's two bands:
+        (avg, hot, trend) per slot of ssd_utils, in ssd_hwmons order (the
+        same SSD1/SSD2 slots as the SSD temps), each on the disk busy
+        threshold."""
+        return [self._io_track(key, now, self.cfg["io_disk_threshold_pct"])
+                for key, now in zip(("ssd1", "ssd2"), ssd_utils)]
 
     def disk_space(self):
         """Tracked mounts: config `disks` (default /home, /root) plus the
@@ -1303,7 +1338,9 @@ class Sampler:
         # I/O tile: percent-of-capacity numbers (disk busy time, share of
         # link speed) plus the smoothed EWMA and its hysteresis hot flags.
         # The MB/s sums ride along as dim context in the tile's sub-line.
-        d_util, d_dev = self.disk_util()
+        d_utils = self.disk_utils()
+        d_dev, d_util = (max(d_utils.items(), key=lambda kv: kv[1])
+                         if d_utils else (None, None))
         n_util = self.net_util()
         disk_now = None if r is None else r + w
         net_now = None if rxb is None else rxb + txb
@@ -1323,6 +1360,26 @@ class Sampler:
         s["io_net_hot"] = n_hot
         s["io_disk_trend"] = d_trend
         s["io_net_trend"] = n_trend
+        # per-drive I/O for the Disk I/O slider's two bands (clocks-slider
+        # design): each SSD hwmon, in the same order as the SSD temps, maps
+        # to its NVMe controller; the drive's util is the max across its
+        # namespaces. Scalars, so run() carries them into hist like the
+        # ssd temp scalars.
+        ssd_utils = []
+        for ctl in self.ssd_io_ctls:
+            if ctl is None:
+                ssd_utils.append(None)
+            else:
+                devs = [u for n, u in d_utils.items()
+                        if re.fullmatch(ctl + r"n\d+", n)]
+                ssd_utils.append(max(devs) if devs else None)
+        ssd_tracks = self.io_watch_ssd(ssd_utils)
+        for i, (u, (avg, hot, trend)) in enumerate(
+                zip(ssd_utils, ssd_tracks), 1):
+            s[f"ssd{i}_io_util"] = round(u, 1) if u is not None else None
+            s[f"ssd{i}_io_avg"] = round(avg, 1) if avg is not None else None
+            s[f"ssd{i}_io_hot"] = hot
+            s[f"ssd{i}_io_trend"] = trend
         s["io_window_s"] = int(self.cfg["io_window"])
         s["io_disk_threshold_pct"] = self.cfg["io_disk_threshold_pct"]
         s["io_net_threshold_pct"] = self.cfg["io_net_threshold_pct"]

@@ -216,31 +216,30 @@
   .graphbar .relief { position: absolute; left: 0; top: 0; width: 100%;
                       height: 100%; pointer-events: none; }
   .bar.light { background: #d8d8d8; }
-  /* Combined clock slider: one box, one standard 18px bar split into
-     two 9px horizontal bands. The gfx clock fill moves in the top band,
-     the memory-controller clock in the bottom band; a hairline splits
-     the bands. The label row carries both values. */
-  .clockslider .bar.double { position: relative; }
+  /* Combined double-band slider: one box, one standard 18px bar split into
+     two 9px horizontal bands; a hairline splits the bands and the label
+     row carries both values. Two users: the clocks slider (gfx fill top
+     band, memory-controller fill bottom) and the Disk I/O slider (SSD1
+     fill top band, SSD2 fill bottom). */
+  .bar.double { position: relative; }
   /* compact one-line readout: no gap before the /max figure, no wrap */
-  .clockslider .mrow .vals { white-space: nowrap; }
-  .clockslider .mrow .vals .pct { margin-left: 0; }
-  .clockslider .bar.double > div {
+  .clockslider .mrow .vals, .diskioslider .mrow .vals { white-space: nowrap; }
+  .clockslider .mrow .vals .pct, .diskioslider .mrow .vals .pct { margin-left: 0; }
+  .bar.double > div {
     position: absolute; left: 0; border-radius: 0;
     transition: width .5s, background .3s;
   }
-  .clockslider .bar.double > #gfx-bar { top: 0; height: 50%; }
-  .clockslider .bar.double > #uclk-bar { bottom: 0; height: 50%; }
+  .bar.double > #gfx-bar, .bar.double > #ssd1-io-bar { top: 0; height: 50%; }
+  .bar.double > #uclk-bar, .bar.double > #ssd2-io-bar { bottom: 0; height: 50%; }
   /* the band split: a full-width hairline at the 50% mark, drawn over
      both fills left to right regardless of their widths */
-  .clockslider .bar.double::after {
+  .bar.double::after {
     content: ""; position: absolute; left: 0; right: 0; top: 50%;
     height: 1px; margin-top: -0.5px; background: #232323;
     pointer-events: none;
   }
-  .clockslider .bar.double > #gfx-bar.t-warn { background: var(--orange); }
-  .clockslider .bar.double > #gfx-bar.t-crit { background: var(--err); }
-  .clockslider .bar.double > #uclk-bar.t-warn { background: var(--orange); }
-  .clockslider .bar.double > #uclk-bar.t-crit { background: var(--err); }
+  .bar.double > div.t-warn { background: var(--orange); }
+  .bar.double > div.t-crit { background: var(--err); }
 
   table { border-collapse: collapse; width: 100%; }
   caption { text-align: left; color: var(--accent); font-weight: 700;
@@ -601,9 +600,8 @@
            (the old Disk space tile): renderDiskTile feeds #disk-bars, the
            bars carry the store tier marks and no relief line; the SSD1 and
            SSD2 temps use the same disk-bar layout (label row plus the thin
-           5px bar, tier-colored, no relief line), and the Disk I/O percent
-           slider sits on the server's windowed EWMA percent of capacity,
-           fill following the hysteresis hot flag -->
+           5px bar, tier-colored, no relief line), and the Disk I/O slider
+           below copies the clocks slider's double-band design -->
       <div class="pbox" id="disks-box">
         <div class="boxlabel">Disks</div>
         <div class="dbars" id="disk-bars"></div>
@@ -619,13 +617,18 @@
           <span class="dv" id="ssd2-temp-val">--</span>
         </div>
         <div class="dbar"><div id="ssd2-temp-bar" style="width:0%"></div></div>
-        <div class="meter">
+        <!-- Disk I/O: the clocks slider's double-band design copied over;
+           one 18px bar split into two bands, SSD1's busy percent riding
+           the top band and SSD2's the bottom, each fill following its
+           server hysteresis hot flag (ssd1-io-*, ssd2-io-* ids, filled
+           by the tick's ioBand) -->
+        <div class="meter diskioslider">
           <div class="mrow">
             <span class="name" id="disk-io-name">Disk I/O</span>
-            <span class="vals"><span id="disk-io-val">--</span>
-              <span class="pct" id="disk-io-meta"></span></span>
+            <span class="vals">SSD1 <span id="ssd1-io-val">--</span>
+              · SSD2 <span id="ssd2-io-val">--</span></span>
           </div>
-          <div class="bar graphbar light"><div id="disk-io-bar" style="width:0%"></div><canvas class="relief" id="disk-io-relief" width="260" height="18"></canvas></div>
+          <div class="bar light double"><div id="ssd1-io-bar" style="width:0%"></div><div id="ssd2-io-bar" style="width:0%"></div></div>
         </div>
       </div>
       <!-- Sensors box (moved here from the top row's Net I/O panel): the
@@ -1739,41 +1742,55 @@ async function tick() {
 
   // Disk I/O and Net I/O percent sliders (Disk I/O lives in the Disks box
   // under the SSD temp sliders, Net I/O in the top row's Net I/O · Sensors
-  // panel): the server's
-  // windowed EWMA percent of capacity, the same numbers the I/O tile's
-  // lines show. Coloring follows the server's hysteresis hot flags instead
-  // of a threshold tier: orange "over" above 0.6x the threshold, red "crit"
-  // at the threshold. The dim slot carries the derived MB/s over capacity
-  // like the I/O tile's meta line; the window goes in the name.
+  // panel): the server's windowed EWMA percent of capacity, the same
+  // numbers the old I/O tile's lines showed. Coloring follows the
+  // server's hysteresis hot flags instead of a threshold tier: orange
+  // "over" above 0.6x the threshold, red "crit" at the threshold. The
+  // window goes in the name.
   const ioArrow = { up: "\u2191", down: "\u2193", flat: "\u2192" };
   const ioHot = hot => hot === "crit" ? "t-crit" : hot === "over" ? "t-warn" : "";
   const ioWindow = s.io_window_s ? " (" + s.io_window_s + " s avg)" : "";
   document.getElementById("disk-io-name").textContent = "Disk I/O" + ioWindow;
   document.getElementById("net-io-name").textContent = "Net I/O" + ioWindow;
-  for (const [pre, avg, hot, trend, cap, histKey] of [
-      ["disk-io", s.io_disk_avg, s.io_disk_hot, s.io_disk_trend,
-       s.io_disk_capacity_mbs != null ? s.io_disk_capacity_mbs
-         : s.io_disk_max_mbs, "io_disk_util"],
-      ["net-io", s.io_net_avg, s.io_net_hot, s.io_net_trend,
-       s.io_net_max_mbs, "io_net_util"]]) {
-    // percent from the ROUNDED average, so the bar only moves when the
-    // displayed number changes (same rule as the I/O tile)
+  // Disk I/O: the clocks slider's double-band design, one band per drive;
+  // SSD1 rides the top band, SSD2 the bottom. Percent from the ROUNDED
+  // average, so a band only moves when its displayed number changes (same
+  // rule as the Net I/O slider); no relief line, the clocks design has
+  // none. Missing fields (fewer than two NVMe drives) read "--".
+  const ioBand = (pre, avg, hot, trend) => {
     const shown = avg == null ? null : Math.round(avg);
-    const derived = shown == null || cap == null ? null : shown / 100 * cap;
-    const vEl = document.getElementById(pre + "-val");
+    const vEl = document.getElementById(pre + "-io-val");
     vEl.textContent = shown == null ? "--"
       : shown + " %" + (trend ? " " + ioArrow[trend] : "");
     vEl.className = ioHot(hot);
-    document.getElementById(pre + "-meta").textContent =
+    const bar = document.getElementById(pre + "-io-bar");
+    bar.style.width = (shown == null ? 0 : Math.min(shown, 100)) + "%";
+    bar.className = ioHot(hot);
+  };
+  ioBand("ssd1", s.ssd1_io_avg, s.ssd1_io_hot, s.ssd1_io_trend);
+  ioBand("ssd2", s.ssd2_io_avg, s.ssd2_io_hot, s.ssd2_io_trend);
+  // Net I/O keeps the single-band slider with its derived-MB/s dim slot
+  {
+    // percent from the ROUNDED average, so the bar only moves when the
+    // displayed number changes (same rule as the I/O tile)
+    const avg = s.io_net_avg, hot = s.io_net_hot, trend = s.io_net_trend;
+    const cap = s.io_net_max_mbs;
+    const shown = avg == null ? null : Math.round(avg);
+    const derived = shown == null || cap == null ? null : shown / 100 * cap;
+    const vEl = document.getElementById("net-io-val");
+    vEl.textContent = shown == null ? "--"
+      : shown + " %" + (trend ? " " + ioArrow[trend] : "");
+    vEl.className = ioHot(hot);
+    document.getElementById("net-io-meta").textContent =
       derived == null || cap == null ? ""
         : "  " + ioRateUnit(derived) + " / " + ioRateUnit(cap);
-    const bar = document.getElementById(pre + "-bar");
+    const bar = document.getElementById("net-io-bar");
     bar.style.width = (shown == null ? 0 : Math.min(shown, 100)) + "%";
     bar.className = ioHot(hot);
     // relief traces the raw per-second util on the 0-100 % scale, the same
     // black-on-light banded line as every other slider
-    reliefLine(document.getElementById(pre + "-relief"),
-      (d.hist || {})[histKey] || [], "#000", 100);
+    reliefLine(document.getElementById("net-io-relief"),
+      (d.hist || {})["io_net_util"] || [], "#000", 100);
   }
 
   // capacity bars in the disk box: the old Disk space tile's content,
