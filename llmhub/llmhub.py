@@ -14,6 +14,7 @@ Stdlib only. Run: python3 llmhub.py [--config path]
 import argparse
 import asyncio
 import collections
+import glob
 import ipaddress
 import json
 import os
@@ -21,6 +22,7 @@ import re
 import shutil
 import signal
 import tempfile
+import threading
 import ssl
 import stat as statmod
 import struct
@@ -1812,7 +1814,7 @@ def msb_action(binary, name, action):
     proc = subprocess.run([binary, action, name],
                           capture_output=True, text=True, timeout=15)
     return {"name": name, "action": action, "rc": proc.returncode,
-            "output": ((proc.stdout or "") + (proc.stderr or "")).strip()[:500]}
+            "output": ((proc.stdout or "") + (proc.stderr or "")).strip()[:2000]}
 
 
 async def handle_msb_api(cfg, shared, writer, method, path):
@@ -2019,6 +2021,111 @@ def build_repls(cfg, shared):
     return out
 
 
+# The graphical session environment for host GUI launches. A systemd user
+# service starts without DISPLAY/WAYLAND_DISPLAY/XAUTHORITY, so GUIs spawned
+# from llmhub would never reach the screen; `systemctl --user
+# show-environment` carries the login session's values. Cached 60 s: the
+# session env is stable, and a relogin shows up within the TTL.
+_SESSION_ENV = {"env": None, "ts": 0.0}
+
+_GUI_ENV_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+                 "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP")
+
+# Write ends of the stdin pipes handed to GUI children, kept open for the
+# process lifetime. A GUI JVM with /dev/null stdin sees instant EOF, treats
+# it as REPL shutdown, and kills itself (closing the prepl socket — the
+# "Stream closed" trace); an open pipe blocks reads exactly like an idle
+# tty. systemd gives services /dev/null stdin, so every launch needs this.
+_GUI_STDIN_PIPES = []
+
+
+def _parse_environ(raw, keys):
+    """Parse a /proc-style NUL-separated environment blob."""
+    out = {}
+    for kv in raw.split(b"\0"):
+        if b"=" not in kv:
+            continue
+        k, v = kv.split(b"=", 1)
+        k = k.decode("utf-8", "replace")
+        if k in keys:
+            out[k] = v.decode("utf-8", "replace")
+    return out
+
+
+def _proc_session_env():
+    """Fallback for `systemctl --user show-environment`: a systemd user
+    service may have no D-Bus route to the user manager, leaving DISPLAY
+    unset and the GUI unable to open a window. Every same-uid process's
+    /proc/<pid>/environ is readable, and desktop-session processes carry
+    the graphical vars; scan until both DISPLAY and WAYLAND_DISPLAY turn
+    up (gnome-shell/XWayland qualify)."""
+    env = {}
+    try:
+        me = os.getuid()
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                if os.stat("/proc/" + entry).st_uid != me:
+                    continue
+                with open("/proc/" + entry + "/environ", "rb") as f:
+                    raw = f.read()
+            except OSError:
+                continue
+            for k, v in _parse_environ(raw, _GUI_ENV_KEYS).items():
+                env.setdefault(k, v)
+            if "DISPLAY" in env and "WAYLAND_DISPLAY" in env:
+                break
+    except OSError:
+        pass
+    return env
+
+
+def session_env():
+    now = time.monotonic()
+    if _SESSION_ENV["env"] is None or now - _SESSION_ENV["ts"] > 60.0:
+        env = {}
+        try:
+            proc = subprocess.run(["systemctl", "--user", "show-environment"],
+                                  capture_output=True, text=True, timeout=5)
+            if proc.returncode == 0:
+                skip = None  # inside a multi-line quoted value: drop lines
+                for line in proc.stdout.splitlines():
+                    if skip is not None:
+                        if line.rstrip().endswith('"'):
+                            skip = None
+                        continue
+                    if "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    if v.startswith('"'):
+                        # systemd quotes values; backslash-newline marks
+                        # multi-line values, whose continuations we skip
+                        if "\\\n" in v or v.endswith("\\"):
+                            skip = True
+                            continue
+                        v = v.strip('"')
+                    env[k] = v
+        except Exception:
+            pass
+        if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+            env.update(_proc_session_env())
+        # XWayland auth fallback: a GNOME session exports DISPLAY but not
+        # always XAUTHORITY; mutter's XWayland cookie lives in
+        # XDG_RUNTIME_DIR as .mutter-Xwaylandauth.XXXXXX. Use the newest
+        # when the session env carries no XAUTHORITY. A wrong cookie only
+        # affects launches that had no auth at all.
+        if (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")) \
+                and not env.get("XAUTHORITY"):
+            rd = env.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
+            cands = glob.glob(os.path.join(rd, ".mutter-Xwaylandauth.*"))
+            if cands:
+                env["XAUTHORITY"] = max(cands, key=os.path.getmtime)
+        _SESSION_ENV["env"] = env
+        _SESSION_ENV["ts"] = now
+    return _SESSION_ENV["env"]
+
+
 def repl_action(cfg, name, kind, action):
     """Run one repl/reveal/flowstorm start or stop (blocking; the handler
     calls it through asyncio.to_thread).
@@ -2039,7 +2146,7 @@ def repl_action(cfg, name, kind, action):
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=180)
         return {"name": name, "kind": kind, "action": action,
                 "rc": proc.returncode,
-                "output": ((proc.stdout or "") + (proc.stderr or "")).strip()[:500]}
+                "output": ((proc.stdout or "") + (proc.stderr or "")).strip()[:2000]}
 
     # host GUIs: start spawns and keeps running past this call; the state
     # poller sees it via pgrep. A quick 2s wait catches the immediate
@@ -2049,18 +2156,67 @@ def repl_action(cfg, name, kind, action):
         else (FLOW_PGREP % ports["flowstorm"])
     if action == "start":
         argv = [repo_bin("eca-" + kind), "--dir", d]
-        errfile = tempfile.TemporaryFile(mode="w+")
-        proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
-                                stderr=errfile)
+        # The systemd service env has no DISPLAY/WAYLAND_DISPLAY, so a GUI
+        # launched from it cannot open a window (works fine from a login
+        # shell). Inherit the user session's environment instead.
+        env = dict(os.environ)
+        env.update(session_env())
+        # Durable stderr capture: a GUI keeps writing long after the 6 s
+        # decision window, so stderr goes to a log file (truncated per
+        # launch) instead of a temp fd that gets closed.
+        logdir = os.path.join(os.path.expanduser("~"), ".cache", "llmhub")
+        os.makedirs(logdir, exist_ok=True)
+        errpath = os.path.join(logdir, "gui-%s.log" % kind)
+        errfile = open(errpath, "w+")
+        # stdin: an open pipe, never /dev/null (instant EOF kills the JVM)
+        rd, wr = os.pipe()
+        _GUI_STDIN_PIPES.append(wr)
+        proc = subprocess.Popen(argv, stdout=errfile, stderr=errfile,
+                                stdin=rd, env=env)
+        os.close(rd)
         try:
-            rc = proc.wait(timeout=2)
+            # 6 s, not 2: a Swing/X11 connect failure surfaces a few
+            # seconds into JVM start, and this window is what the log
+            # window gets to show.
+            rc = proc.wait(timeout=6)
         except subprocess.TimeoutExpired:
-            rc = None  # still running after 2 s: that is the success path
+            rc = None  # still running after 6 s: that is the success path
         errfile.seek(0)
-        err = errfile.read()[:500]
+        err = errfile.read()[:4000].strip()
+        if rc is not None:
+            output = err or ("exited rc=%d with no output" % rc)
+        else:
+            # Success path: surface whatever stderr arrived in the 6 s
+            # window too — silent-but-windowless failures hide there.
+            output = "started"
+            if err:
+                output += "\nstderr so far:\n" + err
+            if not env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY"):
+                output += ("\n(no DISPLAY/WAYLAND_DISPLAY in the launch env;"
+                           " the GUI cannot open a window)")
+            else:
+                output += ("\nlaunch env: DISPLAY=%r XAUTHORITY=%r"
+                           % (env.get("DISPLAY"), env.get("XAUTHORITY")))
+        output += "\nfull stderr: " + errpath
+        if rc is None:
+            # The GUI outlives the decision window: a daemon watcher
+            # records when and how it eventually dies in the same log.
+            # rc=0 means the main function returned cleanly (the JVM
+            # shut down and closed the prepl socket by itself).
+            def _watch(p=proc, path=errpath):
+                try:
+                    code = p.wait()
+                except Exception:
+                    return
+                try:
+                    with open(path, "a") as f:
+                        f.write("\n[llmhub] process exited rc=%d\n" % code)
+                except OSError:
+                    pass
+            threading.Thread(target=_watch, daemon=True).start()
         errfile.close()
         return {"name": name, "kind": kind, "action": action, "rc": rc or 0,
-                "output": ("started" if rc is None else err.strip())}
+                "output": output}
     # stop: SIGTERM every matching pid (java shuts down cleanly on it)
     pids = _pgrep(pattern)
     killed = 0

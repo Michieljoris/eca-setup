@@ -173,8 +173,10 @@
              border: 1px solid var(--border);
              border-radius: 8px; padding: 12px 14px;
              max-width: min(860px, 92vw); overflow: auto; }
-  .snapbox .caprow { margin-bottom: 6px; }
-  .snapbox .snaptitle { font-weight: 700; color: var(--accent); }
+  .snapbox .caprow { margin-bottom: 6px; display: flex; gap: 6px;
+                     align-items: center; }
+  .snapbox .snaptitle { font-weight: 700; color: var(--accent);
+                        flex: 1; }
   .snapbox th.pname, .snapbox td.pname { text-align: left; }
   .snapbox td.pname { max-width: 180px; overflow: hidden;
                       text-overflow: ellipsis; }
@@ -322,18 +324,19 @@
   .svcp .svcnote { color: var(--dim); font-size: 12px; margin-top: 8px; }
   /* msb sandbox rows in the Services panel: name-only, clickable, opening
      the log dialog (see renderMsb / showMsbLogs). */
+  /* Repls rows pack left to right at their natural width and wrap to the
+     next line; the .svcgrid grid would stretch every cell across the panel
+     width, so the id rule overrides it with flex */
+  #msbs { display: flex; flex-wrap: wrap; gap: 8px 18px; }
   .svc.msb { cursor: pointer; }
   .svc.msb:hover .sname { color: var(--accent); }
   .svc.msb .smeta { color: var(--dim); }
-  /* repl rows carry three start/stop pairs under the name, so their grid
-     cells are wider than the systemd unit cells */
-  #msbs { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
-  @media (max-width: 1100px) { #msbs { grid-template-columns: repeat(2, 1fr); } }
-  .rbtns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-           margin-top: 3px; }
+  /* repl/reveal/flowstorm control groups, rendered inside the log dialog */
+  .rbtns { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+           margin: 6px 0; }
   .rgrp { display: inline-flex; gap: 3px; align-items: center;
           color: var(--dim); font-size: 10px; }
-  .rbtns .msg { color: var(--dim); font-size: 10px; }
+  .rbtns .msg { color: var(--dim); font-size: 11px; }
   /* log dialog: a fixed modal (the snapshot dialog stays anchored to its
      button), with the captured output and stop/remove buttons underneath. */
   .msblogbox { position: fixed; top: 8vh; left: 50%; transform: translateX(-50%);
@@ -343,8 +346,7 @@
             border-radius: 6px; padding: 8px 10px; margin: 8px 0;
             max-height: 55vh; overflow: auto; white-space: pre-wrap;
             word-break: break-all; color: var(--text); text-align: left; }
-  .msbbtns { display: flex; gap: 8px; align-items: center; }
-  .msbbtns .msg { color: var(--dim); font-size: 11px; }
+
   .footer { color: var(--dim); margin-top: 14px; font-size: 12px; }
   .footer code { color: var(--text); }
 </style>
@@ -658,11 +660,19 @@
 
 <div class="svcp">
   <div class="cap">
+    <span class="title">Repls</span>
+    <span class="meta" id="repls-meta">loading...</span>
+  </div>
+  <div class="svcgrid" id="msbs"></div>
+  <div class="svcnote" id="repls-note"></div>
+</div>
+
+<div class="svcp">
+  <div class="cap">
     <span class="title">Services</span>
     <span class="meta" id="svc-meta">loading...</span>
   </div>
   <div class="svcgrid" id="svcs"></div>
-  <div class="svcgrid" id="msbs"></div>
   <div class="svcnote" id="svc-note"></div>
 </div>
 
@@ -1133,20 +1143,13 @@ function renderServices(svc) {
   }
 }
 
-// msb/repl rows: the Services panel lists one row per project below the
-// systemd units, fed by d.repls (the server merges configured [[repl]]
-// entries with the msb sandbox poll). The label is the configured repl
-// name when there is one, else the sandbox name; the dot tracks the row's
-// primary sandbox: running (green) or stopped (grey). Configured repls are
-// always listed, even with no sandbox yet. Rows whose src dir is known
-// (configured, or guessed from the sandbox name under the repl roots)
-// carry inline start/stop pairs for the three host-side tools:
-//   repl     — the clj-<project> dev JVM sandbox (eca-clj-repl)
-//   reveal   — the host Reveal GUI, gated on the repl running
-//   flowstorm— the host FlowStorm UI, gated on the repl running
-// Rows without a known dir get no buttons. Clicking the row itself opens
-// the log dialog (`msb logs <primary sandbox>`, last 50 lines) with the
-// msb-level start/stop/remove buttons.
+// Repls panel: one row per project, fed by d.repls (the server merges
+// configured [[repl]] entries with the msb sandbox poll). The label is the
+// configured repl name when there is one, else the sandbox name; the dot
+// tracks the row's primary sandbox: running (green) or stopped (grey).
+// Configured repls are always listed, even with no sandbox yet. Rows are
+// name-only; every control lives in the log dialog the row click opens
+// (see showMsbLogs).
 let lastMsbSig = null;
 function msbBtn(label, disabled, fn) {
   const b = el("button", "snapbtn", label);
@@ -1154,46 +1157,51 @@ function msbBtn(label, disabled, fn) {
   b.addEventListener("click", ev => { ev.stopPropagation(); fn(b); });
   return b;
 }
-function replPair(r, kind, startDis, stopDis) {
-  const grp = el("span", "rgrp", kind);
-  grp.append(msbBtn("start", startDis, b => replAction(r, kind, "start", b)));
-  grp.append(msbBtn("stop", stopDis, b => replAction(r, kind, "stop", b)));
-  return grp;
-}
-function replAction(r, kind, action, b) {
-  const msg = b.parentElement.parentElement.querySelector(".msg");
+// One dialog action: disable the button while in flight, report rc/output
+// in the shared msg span, and flip the pair's gating on success via the
+// callback (the dialog's state is a click-time snapshot, so the flip keeps
+// the other button reachable without a re-fetch). The optional onDone
+// callback receives a one-line result string for the dialog's log window.
+function dlgAction(msg, b, path, okText, onSuccess, onDone) {
   b.disabled = true;
-  msg.textContent = kind + " " + action + "...";
-  fetch("/api/repl?name=" + encodeURIComponent(r.label) +
-        "&kind=" + kind + "&action=" + action, {method: "POST"})
+  msg.textContent = "running...";
+  const done = text => { if (onDone) onDone(text); };
+  fetch(path, {method: "POST"})
     .then(resp => resp.json())
     .then(d => {
       if (d.error) {
         msg.textContent = "error: " + d.error;
         b.disabled = false;  // retryable: let the button back
+        done("error: " + d.error);
       } else if (d.rc !== 0) {
-        msg.textContent = kind + " " + action + " rc=" + d.rc +
-                          (d.output ? ": " + d.output : "");
+        msg.textContent = "rc=" + d.rc + (d.output ? ": " + d.output : "");
         b.disabled = false;
+        done("rc=" + d.rc + (d.output ? "\n" + d.output : ""));
       } else {
-        // success: the next stats tick flips the state and redraws the
-        // row with fresh gating; the msg lives until that redraw
-        msg.textContent = kind + " " + action + "ed";
+        msg.textContent = okText;
+        if (onSuccess) onSuccess();
+        done(okText + (d.output ? "\n" + d.output : ""));
       }
     })
-    .catch(e => { msg.textContent = kind + " " + action + " failed: " + e;
-                  b.disabled = false; });
+    .catch(e => { msg.textContent = "failed: " + e; b.disabled = false;
+                  done("failed: " + e); });
 }
-function renderMsb(rows) {
+function renderMsb(rows, m) {
   const box = document.getElementById("msbs");
+  const meta = document.getElementById("repls-meta");
+  const note = document.getElementById("repls-note");
   if (!box) return;
   rows = rows || [];
+  const running = rows.filter(r => r.state === "running").length;
+  if (meta)
+    meta.textContent = rows.length
+      ? rows.length + " rows \u00b7 " + running + " running"
+      : "no rows";
+  if (note) note.textContent = (m && m.error) ? m.error : "";
   if (!rows.length) { box.textContent = ""; lastMsbSig = null; return; }
-  // skip-the-DOM-rebuild trick: redraw only when a label, a state or a
-  // gating input changed (the poll timestamp deliberately excluded)
-  const sig = rows.map(r => [r.label, r.sandbox, r.state, r.can_manage,
-                             r.repl_running, r.reveal_running,
-                             r.flowstorm_running].join(":")).join("|");
+  // skip-the-DOM-rebuild trick: redraw only when a label or a state
+  // changed (the poll timestamp deliberately excluded)
+  const sig = rows.map(r => [r.label, r.sandbox, r.state].join(":")).join("|");
   if (sig === lastMsbSig) return;
   lastMsbSig = sig;
   box.textContent = "";
@@ -1201,26 +1209,12 @@ function renderMsb(rows) {
     const stopped = r.state !== "running";
     const e = el("div", "svc msb");
     e.title = (stopped ? "stopped" : "running") +
-              " \u2014 click for logs (msb logs " + r.sandbox + ")";
+              " \u2014 click for logs and controls (msb logs " + r.sandbox + ")";
     e.append(el("span", "dot" + (stopped ? " unk" : " on")));
     const col = el("div");
     col.append(el("div", "sname", r.label));
-    if (r.can_manage) {
-      const btns = el("div", "rbtns");
-      btns.append(
-        replPair(r, "repl", r.repl_running, !r.repl_running),
-        // reveal/flowstorm need the dev JVM: their start stays greyed
-        // while the repl is stopped, and their stop only lights up while
-        // the GUI process itself is up
-        replPair(r, "reveal", r.reveal_running || !r.repl_running,
-                 !r.reveal_running),
-        replPair(r, "flowstorm", r.flowstorm_running || !r.repl_running,
-                 !r.flowstorm_running),
-        el("span", "msg"));
-      col.append(btns);
-    }
     e.append(col);
-    e.addEventListener("click", () => showMsbLogs(r.sandbox, r.state));
+    e.addEventListener("click", () => showMsbLogs(r));
     box.append(e);
   }
 }
@@ -1231,81 +1225,140 @@ async function msbAction(action, name) {
   return r.json();
 }
 
-// Log dialog for one sandbox: the overlay and box styles come from the
-// snapshot dialog (.snapov/.snapbox); the body is the captured log and the
-// footer carries the start/stop/remove buttons. state gates the actions:
-// start only for a stopped sandbox, stop only for a running one (the row's
-// state as of the last poll). Dismiss: backdrop click or close.
-function showMsbLogs(name, state) {
+// Log dialog for one repl row: the overlay and box styles come from the
+// snapshot dialog (.snapov/.snapbox). The body is `msb logs <sandbox>`
+// live-tailed every 3 s while the dialog is open (last 50 lines, refreshed
+// in place; the interval is cleared on close); above it sit the controls:
+//   repl/reveal/flowstorm pairs — rows whose src dir is known. reveal and
+//     flowstorm need the dev JVM, so their start stays greyed while the
+//     repl sandbox is stopped, and their stop only lights up while the GUI
+//     process itself is up.
+//   sandbox pair + remove — msb start/stop/remove on the primary sandbox.
+// Gating is the row state as of the last poll; a successful action flips
+// its own pair optimistically (see dlgAction). Dismiss: backdrop or close.
+function showMsbLogs(r) {
+  const name = r.sandbox;
   const ov = el("div", "snapov");
   const box = el("div", "snapbox msblogbox");
   const row = el("div", "caprow");
+  const clearB = el("button", "snapbtn", "clear");
   const close = el("button", "snapbtn", "close");
-  close.onclick = () => ov.remove();
-  row.append(el("span", "snaptitle", "msb logs: " + name), close);
+  let tailTimer = null;
+  const closeOv = () => { if (tailTimer) clearInterval(tailTimer); ov.remove(); };
+  // clear drops the accumulated action output (the live msb tail refills
+  // the body on the next refresh); the on-disk GUI stderr logs stay.
+  clearB.onclick = () => { actionLog = ""; refreshLogs(); };
+  close.onclick = closeOv;
+  row.append(el("span", "snaptitle", r.label), clearB, close);
   box.append(row);
+  const msg = el("span", "msg");
+
+  const replUrl = (kind, action) =>
+    "/api/repl?name=" + encodeURIComponent(r.label) +
+    "&kind=" + kind + "&action=" + action;
+  const msbUrl = action =>
+    "/api/msb/" + action + "?name=" + encodeURIComponent(name);
+
+  // A labelled start/stop pair; urlFor builds the endpoint per action and
+  // onSuccess flips the pair's gating after a successful call.
+  const pairBtns = {};  // label -> [startB, stopB]
+  function setPair(label, startDis, stopDis) {
+    const b = pairBtns[label];
+    if (b) { b[0].disabled = startDis; b[1].disabled = stopDis; }
+  }
+  function ctrlPair(label, startDis, stopDis, urlFor, onFlip) {
+    const grp = el("span", "rgrp", label);
+    let startB, stopB;
+    startB = msbBtn("start", startDis, () =>
+      dlgAction(msg, startB, urlFor("start"), label + " started",
+                () => { startB.disabled = true; stopB.disabled = false;
+                        if (onFlip) onFlip(true); },
+                text => actionLine(label + " start", text)));
+    stopB = msbBtn("stop", stopDis, () =>
+      dlgAction(msg, stopB, urlFor("stop"), label + " stopped",
+                () => { startB.disabled = false; stopB.disabled = true;
+                        if (onFlip) onFlip(false); },
+                text => actionLine(label + " stop", text)));
+    pairBtns[label] = [startB, stopB];
+    grp.append(startB, stopB);
+    return grp;
+  }
+
+  // The dev JVM going up/down re-gates both GUI pairs: after a repl start
+  // their start buttons light up (stops stay grey — no GUI process yet);
+  // after a repl stop everything GUI-side greys out (the dev JVM is gone).
+  const guiFlip = started => {
+    setPair("reveal", !started, true);
+    setPair("flowstorm", !started, true);
+  };
+
+  if (r.can_manage) {
+    const tools = el("div", "rbtns");
+    tools.append(
+      ctrlPair("repl", r.repl_running, !r.repl_running,
+               a => replUrl("repl", a), guiFlip),
+      ctrlPair("reveal", r.reveal_running || !r.repl_running,
+               !r.reveal_running, a => replUrl("reveal", a)),
+      ctrlPair("flowstorm", r.flowstorm_running || !r.repl_running,
+               !r.flowstorm_running, a => replUrl("flowstorm", a)));
+    box.append(tools);
+  }
+  const sbRow = el("div", "rbtns");
+  const rmB = el("button", "snapbtn", "remove");
+  sbRow.append(
+    ctrlPair("sandbox", r.state === "running", r.state !== "running", msbUrl),
+    rmB, msg);
+  box.append(sbRow);
   const pre = el("pre", "msblog", "loading...");
   box.append(pre);
-  const btns = el("div", "msbbtns");
-  const startB = el("button", "snapbtn", "start");
-  const stopB = el("button", "snapbtn", "stop");
-  const rmB = el("button", "snapbtn", "remove");
-  const msg = el("span", "msg");
-  if (state === "stopped") stopB.disabled = true;
-  else startB.disabled = true;
-  btns.append(startB, stopB, rmB, msg);
-  box.append(btns);
+  // Action output accumulates here and is prepended to every tail refresh,
+  // so button effects (command rc + output) stay visible in the log window
+  // instead of vanishing on the next 3 s refetch.
+  let actionLog = "";
+  function actionLine(head, text) {
+    actionLog += "[" + head + "] " + text + "\n";
+    pre.scrollTop = pre.scrollHeight;
+  }
   ov.append(box);
-  ov.addEventListener("click", ev => { if (ev.target === ov) ov.remove(); });
+  ov.addEventListener("click", ev => { if (ev.target === ov) closeOv(); });
   document.body.append(ov);
-  // logs are a point-in-time capture as of the click, not a live tail
-  fetch("/api/msb/logs?name=" + encodeURIComponent(name), {cache:"no-store"})
-    .then(r => r.json())
-    .then(d => {
-      if (d.error) { pre.textContent = "error: " + d.error; return; }
-      pre.textContent = d.logs || "(no captured output)";
-      if (d.total_lines > 50)
-        pre.textContent = "[last 50 of " + d.total_lines + " lines]\n" +
-                          pre.textContent;
-    })
-    .catch(e => { pre.textContent = "fetch failed: " + e; });
-  startB.onclick = async () => {
-    startB.disabled = true;
-    try {
-      const d = await msbAction("start", name);
-      msg.textContent = d.rc === 0 ? "started"
-        : "start rc=" + d.rc + (d.output ? ": " + d.output : "");
-    } catch (e) { msg.textContent = "start failed: " + e; }
-    // on success the next poll flips the row to running and re-enables via
-    // the disabled state above; on failure allow a retry
-    if (msg.textContent.startsWith("start rc=") ||
-        msg.textContent.startsWith("start failed")) startB.disabled = false;
-  };
-  stopB.onclick = async () => {
-    stopB.disabled = true;
-    try {
-      const d = await msbAction("stop", name);
-      if (d.rc === 0) {
-        // the row stays listed as stopped until the next poll; no retry
-        msg.textContent = "stopped";
-      } else {
-        msg.textContent = "stop rc=" + d.rc + (d.output ? ": " + d.output : "");
-        stopB.disabled = false;
-      }
-    } catch (e) { msg.textContent = "stop failed: " + e; stopB.disabled = false; }
-  };
+  // Live tail while the dialog is open: refetch the last 50 lines every
+  // 3 s and replace the pre in place. Closed paths (close button, backdrop,
+  // remove) all go through closeOv, which clears the interval.
+  function refreshLogs() {
+    fetch("/api/msb/logs?name=" + encodeURIComponent(name), {cache:"no-store"})
+      .then(r => r.json())
+      .then(d => {
+        if (d.error) { pre.textContent = "error: " + d.error; return; }
+        let body = d.logs || "(no captured output)";
+        if (d.total_lines > 50)
+          body = "[last 50 of " + d.total_lines + " lines]\n" + body;
+        pre.textContent = actionLog + body;
+        pre.scrollTop = pre.scrollHeight;  // follow the tail
+      })
+      .catch(e => { pre.textContent = "fetch failed: " + e; });
+  }
+  refreshLogs();
+  tailTimer = setInterval(refreshLogs, 3000);
   rmB.onclick = async () => {
-    rmB.disabled = true; stopB.disabled = true;
+    rmB.disabled = true;
     try {
       const d = await msbAction("rm", name);
       if (d.rc === 0) {
         msg.textContent = "removed";
-        setTimeout(() => ov.remove(), 600);
+        actionLine("remove", "removed sandbox " + name +
+                   (d.output ? "\n" + d.output : ""));
+        setTimeout(closeOv, 600);
       } else {
         msg.textContent = "rm rc=" + d.rc + (d.output ? ": " + d.output : "");
+        actionLine("remove", "rc=" + d.rc + (d.output ? "\n" + d.output : ""));
         rmB.disabled = false;
       }
-    } catch (e) { msg.textContent = "remove failed: " + e; rmB.disabled = false; }
+    } catch (e) {
+      msg.textContent = "remove failed: " + e;
+      actionLine("remove", "failed: " + e);
+      rmB.disabled = false;
+    }
   };
 }
 
@@ -1967,8 +2020,8 @@ async function tick() {
 
   // services box (server runs scripts/check-services.sh on an interval)
   renderServices(d.services);
-  // msb/repl rows (server merges [[repl]] config with `msb list` polls)
-  renderMsb(d.repls);
+  // repls panel (server merges [[repl]] config with `msb list` polls)
+  renderMsb(d.repls, d.msb);
 
   // disks box (server reads SMART wear counters via smartctl on an interval)
   renderDiskHealth(d.disk_health);

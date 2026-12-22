@@ -173,12 +173,15 @@ same backend, and only the bare name is sent upstream.
   that reports none. It sits beside the provider boxes, above the requests
   table, which is the last block on the page. Configure with
   `[services] script` and `[services] interval`.
-- Repl rows: `[[repl]]` config blocks (`name` + `dir`) list a project's dev
-  JVM sandbox (`clj-<project>`, the `eca-clj-repl` box) in the same box even
-  when it was never started, and each row whose src dir is known carries
-  three start/stop pairs: repl (`eca-clj-repl start|stop --dir`), reveal
-  (`eca-reveal --dir`, stop kills the host GUI process) and flowstorm
-  (`eca-flowstorm --dir`, same kill). Reveal/flowstorm running states come
+- The Repls box sits above the Services box: `[[repl]]` config blocks
+  (`name` + `dir`) list a project's dev JVM sandbox (`clj-<project>`, the
+  `eca-clj-repl` box) even when it was never started, plus rows for the
+  other sandboxes the msb poller sees. Rows are name-only; clicking one
+  opens the log dialog, which carries the controls. For rows whose src dir
+  is known the dialog offers three start/stop pairs — repl
+  (`eca-clj-repl start|stop --dir`), reveal (`eca-reveal --dir`, stop kills
+  the host GUI process) and flowstorm (`eca-flowstorm --dir`, same kill) —
+  plus sandbox-level `msb start|stop|remove`. Reveal/flowstorm running states come
   from `pgrep -f` on the java command line, matched per project port from
   `.eca-ports.edn`, so hand-started GUIs are detected and killed too. Their
   start buttons stay greyed while the repl sandbox is stopped, since both
@@ -190,13 +193,12 @@ same backend, and only the bare name is sent upstream.
   request. Note: llmhub launches the GUIs from the systemd user service, so
   the service environment needs `DISPLAY`/`WAYLAND_DISPLAY` for them to
   appear on the desktop.
-- Running microsandbox VMs sit below the systemd units in the same box:
-  a poller runs `msb list --running --format json` on an interval (default
-  15 s, `[msb] interval`; binary via `[msb] binary`, defaulting to PATH and
-  then `~/.microsandbox/bin/msb`) and lists each sandbox by name. Clicking a
-  name opens a log dialog: `msb logs <name>` captured at click time, last 50
-  lines, with start / stop / remove buttons that run `msb start` / `msb stop`
-  / `msb rm`. `stop` keeps the sandbox: the poller remembers every name it
+- The Repls rows are fed by a poller that runs `msb list --running
+  --format json` on an interval (default 15 s, `[msb] interval`; binary via
+  `[msb] binary`, defaulting to PATH and then `~/.microsandbox/bin/msb`),
+  merged with the configured `[[repl]]` entries. The log dialog captures
+  `msb logs <name>` at click time, last 50 lines. `stop` keeps the sandbox:
+  the poller remembers every name it
   has seen since startup, so a sandbox that drops out of `--running` stays
   listed with a grey dot and can be started again from its dialog. A sandbox
   removed outside llmhub is indistinguishable from a stopped one and lingers
