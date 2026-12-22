@@ -27,6 +27,7 @@ import sys
 import time
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 
@@ -47,6 +48,12 @@ BACKEND_ORDER = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
 SERVICES_SCRIPT = os.path.normpath(
     os.path.join(_HERE, "..", "scripts", "check-services.sh"))
 SERVICES_INTERVAL = 15.0  # seconds between check-services.sh runs
+MSB_INTERVAL = 15.0  # seconds between `msb list --running` polls
+MSB_LOG_LINES = 50  # log lines shown when a sandbox row is clicked
+# Sandbox names come back from the dashboard query string and reach the msb
+# argv, so they are validated strictly: msb names are `[A-Za-z0-9][A-Za-z0-9_.-]*`
+# in practice (eca-msb builds them as "eca-<project>"), anything else is a 400.
+MSB_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 SMART_INTERVAL = 300.0  # seconds between smartctl SMART health reads
 # I/O tile thresholds ([io_alerts] in the config): EWMA of the 1 Hz
 # percent-of-capacity utils (disk busy time, network share of link speed);
@@ -225,6 +232,7 @@ def load_config(path):
     proxy = cfg.get("proxy", {})
     metrics = cfg.get("metrics", {})
     services = cfg.get("services", {})
+    msb = cfg.get("msb", {})
     disk_health = cfg.get("disk_health", {})
     io_alerts = cfg.get("io_alerts", {})
     routing = cfg.get("routing", {})
@@ -297,6 +305,11 @@ def load_config(path):
         "disks": list(metrics.get("disks", ["/home", "/root"])),
         "svc_script": services.get("script") or SERVICES_SCRIPT,
         "svc_interval": float(services.get("interval", SERVICES_INTERVAL)),
+        "msb_binary": msb.get("binary") or shutil.which("msb")
+        or (os.path.expanduser("~/.microsandbox/bin/msb")
+            if os.path.exists(os.path.expanduser("~/.microsandbox/bin/msb"))
+            else "msb"),
+        "msb_interval": float(msb.get("interval", MSB_INTERVAL)),
         "dh_interval": float(disk_health.get("interval", SMART_INTERVAL)),
         "dh_smartctl": disk_health.get("smartctl", "smartctl"),
         "io_window": float(io_alerts.get("window_s", IO_WINDOW_S)),
@@ -1686,6 +1699,149 @@ def check_services(cfg, shared):
         time.sleep(interval)
 
 
+def parse_msb_list(text):
+    """Running-sandbox names from `msb list --running --format json`.
+
+    The JSON schema is not pinned by docs, so the shape is probed
+    defensively: a top-level list of sandbox objects, or an object with a
+    "sandboxes" (or friends) key holding one; each entry contributes its
+    "name" (falling back to "id" or "sandbox"), or the string itself.
+    """
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    items = data if isinstance(data, list) else None
+    if items is None and isinstance(data, dict):
+        for key in ("sandboxes", "sandbox", "items", "data"):
+            v = data.get(key)
+            if isinstance(v, list):
+                items = v
+                break
+    names = []
+    for it in items or []:
+        if isinstance(it, dict):
+            n = it.get("name") or it.get("id") or it.get("sandbox")
+            if isinstance(n, str) and n and n not in names:
+                names.append(n)
+        elif isinstance(it, str) and it and it not in names:
+            names.append(it)
+    return names
+
+
+def check_msb(cfg, shared):
+    """Poll `msb list --running` and publish sandbox names into shared state.
+
+    Mirrors check_services: failures degrade to an error string inside the
+    payload, never to an exception, so the box stays readable when msb is
+    missing, times out, or refuses (a jailed llmhub cannot reach the msb
+    storage root, for instance).
+    """
+    binary = cfg["msb_binary"]
+    interval = max(5.0, cfg["msb_interval"])
+    # Names seen since startup, in first-seen order. `msb list --running`
+    # drops a stopped sandbox, but the box keeps it as a stopped row so the
+    # dialog can start it again; a sandbox removed outside llmhub is
+    # indistinguishable from a stopped one and lingers the same way until
+    # the llmhub process restarts.
+    known = []
+    while True:
+        payload = {"at": time.time(), "interval": interval, "binary": binary,
+                   "sandboxes": [], "error": None}
+        try:
+            proc = subprocess.run([binary, "list", "--running",
+                                   "--format", "json"],
+                                  capture_output=True, text=True, timeout=10)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    (proc.stderr or proc.stdout or "msb list failed").strip()[:200])
+            running = parse_msb_list(proc.stdout)
+            for n in running:
+                if n not in known:
+                    known.append(n)
+            payload["sandboxes"] = [
+                {"name": n, "state": "running" if n in running else "stopped"}
+                for n in known]
+        except FileNotFoundError:
+            payload["error"] = "msb executable not found: " + binary
+        except subprocess.TimeoutExpired:
+            payload["error"] = "msb list exceeded 10s"
+        except Exception as e:  # noqa: BLE001
+            payload["error"] = "%s: %s" % (type(e).__name__, str(e)[:160])
+        shared["msb"] = payload  # single assignment: readers never see a mix
+        time.sleep(interval)
+
+
+def msb_logs(binary, name):
+    """Last MSB_LOG_LINES lines of `msb logs <name>`, captured on click."""
+    proc = subprocess.run([binary, "logs", name],
+                          capture_output=True, text=True, timeout=15)
+    text = proc.stdout or ""
+    if proc.returncode != 0:
+        text += ("\n" if text else "") + (proc.stderr or "")
+    lines = text.splitlines()
+    return {"name": name, "rc": proc.returncode,
+            "logs": "\n".join(lines[-MSB_LOG_LINES:]),
+            "total_lines": len(lines)}
+
+
+def msb_action(binary, name, action):
+    """`msb stop <name>` or `msb rm <name>`; the caller validates the name."""
+    proc = subprocess.run([binary, action, name],
+                          capture_output=True, text=True, timeout=15)
+    return {"name": name, "action": action, "rc": proc.returncode,
+            "output": ((proc.stdout or "") + (proc.stderr or "")).strip()[:500]}
+
+
+async def handle_msb_api(cfg, shared, writer, method, path):
+    """/api/msb family: sandbox list, per-sandbox logs, start, stop, remove.
+
+    Names arrive in the query string and are matched against MSB_NAME_RE
+    before they reach an msb argv, so the subprocess list form never sees
+    shell metacharacters or option-like tokens. msb calls are blocking, so
+    they run in a worker thread and the event loop keeps serving.
+    """
+    base, _, query = path.partition("?")
+    names = [v for v in urllib.parse.parse_qs(query).get("name", [])
+             if MSB_NAME_RE.match(v)]
+    binary = cfg["msb_binary"]
+    if base == "/api/msb":
+        if method != "GET":
+            await send_json(writer, 405, {"error": "method not allowed"})
+            return
+        await send_json(writer, 200, shared.get("msb")
+                        or {"at": None, "sandboxes": [], "error": None})
+        return
+    if not names:
+        await send_json(writer, 400, {"error": "missing or invalid name"})
+        return
+    name = names[0]
+    try:
+        if base == "/api/msb/logs":
+            if method != "GET":
+                await send_json(writer, 405, {"error": "method not allowed"})
+                return
+            result = await asyncio.to_thread(msb_logs, binary, name)
+        elif base in ("/api/msb/start", "/api/msb/stop", "/api/msb/rm"):
+            if method != "POST":
+                await send_json(writer, 405, {"error": "method not allowed"})
+                return
+            result = await asyncio.to_thread(msb_action, binary, name,
+                                             base.rsplit("/", 1)[1])
+        else:
+            await send_json(writer, 404, {"error": "not found"})
+            return
+    except subprocess.TimeoutExpired:
+        await send_json(writer, 504, {"error": "msb " + base.rsplit("/", 1)[1]
+                                      + " exceeded 15s"})
+        return
+    except Exception as e:  # noqa: BLE001
+        await send_json(writer, 502, {"error": "%s: %s" % (type(e).__name__,
+                                                           str(e)[:160])})
+        return
+    await send_json(writer, 200, result)
+
+
 def list_block_disks():
     """[(name, model)] for whole physical disks: allowlist real-disk name
     prefixes, skip partitions and removable media (USB sticks, readers)."""
@@ -2295,6 +2451,8 @@ async def handle_client(cfg, log, shared, reader, writer):
                            "text/html", cache=b"Cache-Control: no-store\r\n")
         elif path == "/api/stats":
             await send_json(writer, 200, build_stats(cfg, log, shared))
+        elif path.split("?")[0].startswith("/api/msb"):
+            await handle_msb_api(cfg, shared, writer, method, path)
         elif path == "/v1/models":
             await send_json(writer, 200, build_models(cfg))
         elif path.startswith("/v1/"):
@@ -2367,6 +2525,7 @@ def build_stats(cfg, log, shared):
         "speed": speed,
         "tiers": cfg["tiers"],
         "services": shared.get("services"),
+        "msb": shared.get("msb"),
         "disk_health": shared.get("disk_health"),
         "config_path": cfg["config_path"],
     }
@@ -2405,6 +2564,8 @@ def main():
     h.start()
     s = threading.Thread(target=check_services, args=(cfg, shared), daemon=True)
     s.start()
+    m = threading.Thread(target=check_msb, args=(cfg, shared), daemon=True)
+    m.start()
     dh = threading.Thread(target=disk_health_loop, args=(cfg, shared),
                           daemon=True)
     dh.start()
@@ -2420,6 +2581,7 @@ def main():
         print(f"  backends: " + ", ".join(
             f"{b['name']}@{b['url']}" for b in cfg["backends"]))
         print(f"  services: {cfg['svc_script']} every {cfg['svc_interval']:.0f}s")
+        print(f"  msb: {cfg['msb_binary']} every {cfg['msb_interval']:.0f}s")
         async with server:
             await server.serve_forever()
 

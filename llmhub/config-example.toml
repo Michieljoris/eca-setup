@@ -87,6 +87,15 @@ order = ["paiton", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
 # seconds between runs, floored at 5.
 interval = 15
 
+# msb sandbox rows in the Services box: running microsandbox VMs listed by
+# name via `msb list --running --format json`; clicking a name opens the
+# `msb logs` capture (last 50 lines) with stop/remove buttons.
+[msb]
+# msb executable; default: PATH lookup, else ~/.microsandbox/bin/msb.
+# binary = "msb"
+# seconds between polls, floored at 5.
+# interval = 15
+
 # Disks box: SMART wear counters (power-on hours, TB written, percent used,
 # spare, media errors, temp) per physical disk via `sudo -n smartctl -j -a`.
 # Needs the passwordless sudoers rule ../scripts/llmhub-smartctl.sudoers;

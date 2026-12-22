@@ -169,6 +169,20 @@ same backend, and only the bare name is sent upstream.
   that reports none. It sits beside the provider boxes, above the requests
   table, which is the last block on the page. Configure with
   `[services] script` and `[services] interval`.
+- Running microsandbox VMs sit below the systemd units in the same box:
+  a poller runs `msb list --running --format json` on an interval (default
+  15 s, `[msb] interval`; binary via `[msb] binary`, defaulting to PATH and
+  then `~/.microsandbox/bin/msb`) and lists each sandbox by name. Clicking a
+  name opens a log dialog: `msb logs <name>` captured at click time, last 50
+  lines, with start / stop / remove buttons that run `msb start` / `msb stop`
+  / `msb rm`. `stop` keeps the sandbox: the poller remembers every name it
+  has seen since startup, so a sandbox that drops out of `--running` stays
+  listed with a grey dot and can be started again from its dialog. A sandbox
+  removed outside llmhub is indistinguishable from a stopped one and lingers
+  the same way until llmhub restarts. Names pass a strict allowlist regex
+  before they reach an msb argv, and the endpoints are `/api/msb`,
+  `/api/msb/logs`, `/api/msb/start`, `/api/msb/stop` and `/api/msb/rm`. A jailed llmhub cannot reach the msb storage root, so the
+  rows stay empty with an error line there; the poller runs on the host.
 - The `jai-net` probe goes through the proxy (`http://healthcheck.jai-net/ via
   http://127.0.0.1:3128`), because an origin-form GET to a forward-proxy port
   answers 502 "Request destination unknown" even when the proxy is healthy. The
