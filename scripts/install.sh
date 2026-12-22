@@ -194,6 +194,11 @@ link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-moni
 link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
 link "$HOME/.config/systemd/user/jai-net-mcp.service"  "$REPO/systemd/jai-net-mcp.service"  || true
 link "$HOME/.config/systemd/user/llmhub.service"       "$REPO/systemd/llmhub.service"       || true
+# llmhub config: the repo copy (llmhub/config.toml) is the tracked master;
+# the live path is a symlink to it. A stray live file is kept as
+# config.toml.repo-bak under --force; without --force the installer only
+# reports, so machine-local edits are never silently discarded.
+link "$HOME/.config/llmhub/config.toml"                "$REPO/llmhub/config.toml"           || true
 
 # RAPL: llmhub's user unit reads CPU package power from
 # /sys/class/powercap/intel-rapl:0/energy_uj, which is root-only by default.

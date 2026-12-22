@@ -1,9 +1,11 @@
-# llmhub config: every key here is actually read by llmhub.py; anything
-# absent keeps the default shown in its comment. Backends and their model
-# lists come from the ECA config.json ([eca] config below); this file
-# carries only llmhub-specific settings plus optional [[backend]] blocks.
-# The live copy lives at ~/.config/llmhub/config.toml; edit and restart
-# llmhub (systemctl --user restart llmhub) after changes.
+# llmhub config — master copy, tracked in the repo. The live path
+# ~/.config/llmhub/config.toml is a symlink to this file (scripts/install.sh
+# wires it); edit here and restart with systemctl --user restart llmhub.
+#
+# Every key here is actually read by llmhub.py; anything absent keeps the
+# default shown in its comment. Backends and their model lists come from the
+# ECA config.json ([eca] below); this file carries only llmhub-specific
+# settings plus optional [[backend]] blocks.
 
 [proxy]
 # port agents connect to; host the socket binds.
@@ -23,7 +25,7 @@ order = ["paiton", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
 # sysfs card to read GPU stats from; "" auto-detects the AMD card with VRAM.
 # gpu_card = ""
 # seconds between dashboard samples.
-# interval = 1.0
+interval = 1.0
 # seconds of 1 Hz cpu_pct samples averaged into the CPU load slider, so one
 # busy second cannot spike the bar.
 # cpu_window = 30
@@ -34,12 +36,11 @@ order = ["paiton", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
 # cpu_power_window = 10
 # mounts shown in the Disk space box (plus the auto-detected second disk).
 # disks = ["/home", "/root"]
-# full scales of the fan sliders (rpm), defaults are this machine's
-# hardware specs: the CPU fan, Fans avg and GPU fan bars each fill
-# rpm against their own ceiling.
-# fan_max_cpu_rpm = 1250
-# fan_max_system = 1850
-# fan_max_gpu_rpm = 3000
+# full scales of the fan sliders (rpm), this machine's hardware specs: the
+# CPU fan, Fans avg and GPU fan bars each fill rpm against their own ceiling.
+fan_max_cpu_rpm = 1200
+fan_max_system = 1800
+fan_max_gpu_rpm = 3000
 # full scale of the Speed tile's Clocks slider (MHz): the gfx bar fills
 # gfxclk / gfx_max_mhz, the mem bar uclk / mem_max_mhz, against the
 # card's known clocks. Defaults match the Radeon AI PRO R9700: 2920 MHz
@@ -78,7 +79,10 @@ order = ["paiton", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
 # whole-disk device names hidden from activity monitoring: the busiest-disk
 # pick and the disk MB/s sums skip them and their partitions (e.g. a USB
 # stick whose unknown model would otherwise read as the nominal capacity).
-# disk_exclude = []
+# sda is a USB "Flash Drive" stick, not a monitored disk: at idle it won
+# the busiest-disk tie-break and, with no model match, flipped the speed
+# line to the nominal 500 MB/s instead of the NV2 spec 3500 MB/s.
+disk_exclude = ["sda"]
 
 # Services box: shells out to a health-check script, one row per unit.
 [services]
@@ -89,12 +93,30 @@ interval = 15
 
 # msb sandbox rows in the Services box: running microsandbox VMs listed by
 # name via `msb list --running --format json`; clicking a name opens the
-# `msb logs` capture (last 50 lines) with stop/remove buttons.
+# `msb logs` capture (last 50 lines) with start/stop/remove buttons.
 [msb]
 # msb executable; default: PATH lookup, else ~/.microsandbox/bin/msb.
 # binary = "msb"
 # seconds between polls, floored at 5.
 # interval = 15
+
+# Repl rows in the Services box: one row per [[repl]] block, always listed
+# even with no sandbox yet, with start/stop pairs for the dev JVM sandbox
+# (eca-clj-repl), the host Reveal GUI and the host FlowStorm UI. Rows for
+# sandboxes not configured here get their src dir guessed by stripping the
+# eca-/clj- sandbox prefix and probing the roots; no guess, no buttons.
+# The service environment needs DISPLAY/WAYLAND_DISPLAY for the GUI
+# launches to appear on the desktop.
+[repls]
+# project roots probed for the guess, first match wins.
+# roots = ["~/src/clojure"]
+
+[[repl]]
+name = "focus"
+dir = "/home/mj/src/clojure/focus"
+
+name = "scatter"
+dir = "/home/mj/src/clojure/scatter"
 
 # Disks box: SMART wear counters (power-on hours, TB written, percent used,
 # spare, media errors, temp) per physical disk via `sudo -n smartctl -j -a`.
@@ -125,6 +147,7 @@ config = "/home/mj/.config/eca/config.json"
 # Paid backends whose keys the ECA config no longer carries: llmhub is the
 # only holder. eca-secret-get reads one value from the masked secrets
 # directory and exports nothing; the resolved key lives in this process only.
+# Never put a literal key in this file: it is tracked.
 [[backend]]
 name = "openrouter"
 url = "https://openrouter.ai/api"

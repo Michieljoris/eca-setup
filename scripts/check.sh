@@ -214,6 +214,7 @@ for l in \
 	"$HOME/.config/systemd/user/jai-net.service" \
 	"$HOME/.config/systemd/user/jai-net-mcp.service" \
 	"$HOME/.config/systemd/user/llmhub.service" \
+	"$HOME/.config/llmhub/config.toml" \
 	"$HOME/.local/share/eca-images/eca-sandbox-overrides.json"; do
 	if [ ! -e "$l" ]; then
 		echo "check: missing live path: $l" >&2
@@ -282,6 +283,21 @@ echo "  ok"
 # on every UI change, so a stray copy would silently diverge from the tracked one.
 if [ "$(readlink "$HOME/.eca-desktop/preferences.json" 2>/dev/null)" != "$REPO/eca-config/eca-desktop/preferences.json" ]; then
 	echo "check: ~/.eca-desktop/preferences.json is not a symlink to $REPO/eca-config/eca-desktop/preferences.json — run scripts/install.sh --force" >&2
+	exit 1
+fi
+
+# The llmhub config lives in the repo as the tracked master
+# (llmhub/config.toml); the live path must be a symlink to it, or edits to
+# one copy would silently miss the other.
+if [ "$(readlink "$HOME/.config/llmhub/config.toml" 2>/dev/null)" != "$REPO/llmhub/config.toml" ]; then
+	echo "check: ~/.config/llmhub/config.toml is not a symlink to $REPO/llmhub/config.toml — run scripts/install.sh --force" >&2
+	exit 1
+fi
+# The master is tracked, so it may never carry a literal api_key: only
+# ${cmd:...} / ${ENV_VAR} substitutions are allowed on api_key lines.
+llmhub_bad_keys=$(grep -E '^[[:space:]]*api_key[[:space:]]*=' "$REPO/llmhub/config.toml" | grep -cvF '"${' || true)
+if [ "$llmhub_bad_keys" != "0" ]; then
+	echo "check: llmhub/config.toml carries $llmhub_bad_keys literal api_key value(s) — use a \$\{cmd:...\} or \$\{ENV_VAR\} substitution (the file is tracked)" >&2
 	exit 1
 fi
 

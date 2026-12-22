@@ -14,9 +14,11 @@
   symlink to it, and its `ExecStart` names
   `~/src/clojure/eca-setup/llmhub/llmhub.py` directly, so edits here take
   effect on restart with no path indirection.
-- Config: `~/.config/llmhub/config.toml` (port, metrics, `[services]`,
-  `[[backend]]` list). `config-example.toml` in the repo mirrors the live
-  config; `config-test.toml` is a port-8378 copy for side-by-side runs.
+- Config: `config.toml` in this directory is the tracked master
+  (port, metrics, `[services]`, `[msb]`, `[repls]`/`[[repl]]`,
+  `[[backend]]` list); `~/.config/llmhub/config.toml` is a symlink to it
+  (`scripts/install.sh` wires it). Never put a literal `api_key` in it.
+  `config-test.toml` is a port-8378 copy for side-by-side runs.
 
 ## Architecture
 

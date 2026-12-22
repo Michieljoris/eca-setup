@@ -32,9 +32,13 @@ The service runs `llmhub.py` against the default config; config edits need
 
 ## Configure backends
 
-Edit `~/.config/llmhub/config.toml`, one `[[backend]]` per server, then
-restart. Backends themselves come from the ECA `config.json` providers (see
-`[eca] config`), so model lists are not duplicated.
+The tracked master config is `llmhub/config.toml` in this directory; the
+live path `~/.config/llmhub/config.toml` is a symlink to it
+(`scripts/install.sh` wires it, `--force` backs up a stray live copy).
+Edit the repo copy, one `[[backend]]` per server, then restart. Backends
+themselves come from the ECA `config.json` providers (see `[eca] config`),
+so model lists are not duplicated. The file is tracked: `api_key` values
+stay `${cmd:...}` / `${ENV_VAR}` substitutions, never literals.
 
 ### Provider preference order
 
@@ -169,6 +173,23 @@ same backend, and only the bare name is sent upstream.
   that reports none. It sits beside the provider boxes, above the requests
   table, which is the last block on the page. Configure with
   `[services] script` and `[services] interval`.
+- Repl rows: `[[repl]]` config blocks (`name` + `dir`) list a project's dev
+  JVM sandbox (`clj-<project>`, the `eca-clj-repl` box) in the same box even
+  when it was never started, and each row whose src dir is known carries
+  three start/stop pairs: repl (`eca-clj-repl start|stop --dir`), reveal
+  (`eca-reveal --dir`, stop kills the host GUI process) and flowstorm
+  (`eca-flowstorm --dir`, same kill). Reveal/flowstorm running states come
+  from `pgrep -f` on the java command line, matched per project port from
+  `.eca-ports.edn`, so hand-started GUIs are detected and killed too. Their
+  start buttons stay greyed while the repl sandbox is stopped, since both
+  GUIs need the dev JVM. Rows for sandboxes llmhub did not configure get
+  their src dir guessed by stripping the `eca-`/`clj-` prefix and looking
+  for the project under `[repls] roots` (default `~/src/clojure`); no guess
+  means no buttons. The endpoint is `POST /api/repl?name=&kind=&action=`;
+  the src dir always comes from config or the guess, never from the
+  request. Note: llmhub launches the GUIs from the systemd user service, so
+  the service environment needs `DISPLAY`/`WAYLAND_DISPLAY` for them to
+  appear on the desktop.
 - Running microsandbox VMs sit below the systemd units in the same box:
   a poller runs `msb list --running --format json` on an interval (default
   15 s, `[msb] interval`; binary via `[msb] binary`, defaulting to PATH and

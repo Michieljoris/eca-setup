@@ -85,13 +85,16 @@ repo, so this file describes what is actually running.
   silently drop every directive. `.defaults`, `default.conf`, and
   `default.jail` are jai-generated and stay untracked.
 - `llmhub/` — the llmhub app (`llmhub.py`, `dashboard.html`,
-  `fake-backend.py`, `config-example.toml`; stdlib Python only, no pip
+  `fake-backend.py`, `config.toml`; stdlib Python only, no pip
   dependencies). Its unit is `systemd/llmhub.service` on 127.0.0.1:8377. The
   dashboard's Services box runs `scripts/check-services.sh` on an interval, so
   the same gate that backs `./scripts/check-services.sh` on the command line
-  also appears in the UI. The live config (`~/.config/llmhub/config.toml`) is
-  machine-local and never tracked; the unit names this directory's `llmhub.py`
-  by its real path, so no `~/src/llmhub` alias is needed.
+  also appears in the UI. `llmhub/config.toml` is the tracked master config;
+  the live path (`~/.config/llmhub/config.toml`) is a symlink to it
+  (`scripts/install.sh` wires it, `--force` backs up a stray live copy).
+  Backend keys stay as `${cmd:...}` substitutions — never literals, since the
+  file is tracked. The unit names this directory's `llmhub.py` by its real
+  path, so no `~/src/llmhub` alias is needed.
 - `eca-changes-web/` — the jail overlay review UI (`server.py`, `index.html`;
   stdlib Python only, no pip dependencies). Its unit is
   `systemd/eca-changes-web.service` on 127.0.0.1:8642, and it runs on the host,

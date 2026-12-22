@@ -19,6 +19,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import tempfile
 import ssl
 import stat as statmod
 import struct
@@ -54,6 +56,19 @@ MSB_LOG_LINES = 50  # log lines shown when a sandbox row is clicked
 # argv, so they are validated strictly: msb names are `[A-Za-z0-9][A-Za-z0-9_.-]*`
 # in practice (eca-msb builds them as "eca-<project>"), anything else is a 400.
 MSB_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+# [[repl]] rows (repl name + src dir) and the roots probed when guessing a
+# sandbox's src dir from its name. The wrappers (eca-clj-repl, eca-reveal,
+# eca-flowstorm) name their sandboxes clj-<project> / eca-<project> after
+# basename(src dir), so the guess is: strip the prefix, look for the project
+# name under each root. Override with [repls] roots.
+REPL_ROOTS = [os.path.expanduser("~/src/clojure")]
+REPL_STATE_TTL = 3.0  # seconds a pgrep verdict is cached (ticks run at 1 Hz)
+# Host GUI detection: the wrappers exec clojure, whose java command line
+# carries the -X main and the :port/:ws-port args from .eca-ports.edn, so a
+# per-project pgrep -f distinguishes one project's reveal/flowstorm from
+# another's (and catches ones started by hand in a terminal too).
+REVEAL_PGREP = r"vlaaad\.reveal/remote-prepl.*:port %d"
+FLOW_PGREP = r"flow-storm\.debugger\.main/start-debugger.*:ws-port %d"
 SMART_INTERVAL = 300.0  # seconds between smartctl SMART health reads
 # I/O tile thresholds ([io_alerts] in the config): EWMA of the 1 Hz
 # percent-of-capacity utils (disk busy time, network share of link speed);
@@ -310,6 +325,13 @@ def load_config(path):
             if os.path.exists(os.path.expanduser("~/.microsandbox/bin/msb"))
             else "msb"),
         "msb_interval": float(msb.get("interval", MSB_INTERVAL)),
+        # [[repl]] name+dir blocks; dir is expanded and made absolute so the
+        # wrappers get a canonical path (they cd -P it anyway).
+        "repls": [{"name": str(r.get("name") or r.get("dir", "?")),
+                   "dir": os.path.abspath(os.path.expanduser(r["dir"]))}
+                  for r in cfg.get("repl", []) if r.get("dir")],
+        "repl_roots": [os.path.abspath(os.path.expanduser(p))
+                       for p in (cfg.get("repls") or {}).get("roots", REPL_ROOTS)],
         "dh_interval": float(disk_health.get("interval", SMART_INTERVAL)),
         "dh_smartctl": disk_health.get("smartctl", "smartctl"),
         "io_window": float(io_alerts.get("window_s", IO_WINDOW_S)),
@@ -1842,6 +1864,249 @@ async def handle_msb_api(cfg, shared, writer, method, path):
     await send_json(writer, 200, result)
 
 
+# --- repl rows: eca-clj-repl sandboxes plus the host GUIs ---------------
+
+def repo_bin(name):
+    """Wrapper executable: PATH first, then the repo's own bin directory
+    (the systemd user service has no ~/.local/bin guarantee)."""
+    found = shutil.which(name)
+    if found:
+        return found
+    repo = os.path.normpath(os.path.join(_HERE, "..", "bin", name))
+    return repo if os.path.exists(repo) else name
+
+
+def ports_of(dirpath):
+    """(nrepl, reveal, flowstorm) host ports from .eca-ports.edn; the
+    defaults mirror the wrappers' port_of."""
+    defaults = {"nrepl": 7889, "reveal": 7890, "flowstorm": 7722}
+    ports = dict(defaults)
+    try:
+        with open(os.path.join(dirpath, ".eca-ports.edn")) as f:
+            text = f.read()
+        for k in defaults:
+            m = re.search(r":%s\s+(\d+)" % k, text)
+            if m:
+                ports[k] = int(m.group(1))
+    except OSError:
+        pass
+    return ports
+
+
+def _pgrep(pattern):
+    """Pids whose full command line matches (empty when pgrep is missing
+    or nothing matches — a pattern miss reads as 'not running')."""
+    try:
+        proc = subprocess.run(["pgrep", "-f", pattern],
+                              capture_output=True, text=True, timeout=5)
+        return [int(p) for p in proc.stdout.split()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+_PGREP_CACHE = {"at": 0.0, "data": {}}
+
+
+def pgrep_cached(pattern):
+    """Boolean pgrep verdict with a REPL_STATE_TTL cache: the dashboard
+    ticks at 1 Hz and a row runs two patterns, so the raw poll is wasteful."""
+    now = time.time()
+    if now - _PGREP_CACHE["at"] > REPL_STATE_TTL:
+        _PGREP_CACHE["data"].clear()
+        _PGREP_CACHE["at"] = now
+    if pattern not in _PGREP_CACHE["data"]:
+        _PGREP_CACHE["data"][pattern] = bool(_pgrep(pattern))
+    return _PGREP_CACHE["data"][pattern]
+
+
+def repl_project(sandbox_name):
+    """Project key of an msb sandbox name: the wrappers name sandboxes
+    clj-<project> (eca-clj-repl) and eca-<project> (eca-msb), so both map
+    onto one project row; foreign names return None."""
+    for prefix in ("clj-", "eca-"):
+        if sandbox_name.startswith(prefix) and len(sandbox_name) > len(prefix):
+            return sandbox_name[len(prefix):]
+    return None
+
+
+def repl_dir_for(cfg, name):
+    """Src dir for a row label: a configured [[repl]] wins (matched by its
+    name or either sandbox name), else the project guess under the roots.
+    Returns None when neither resolves — actions then refuse, so a dir
+    never comes from the request itself."""
+    proj_guess = repl_project(name)
+    for r in cfg["repls"]:
+        base = os.path.basename(r["dir"].rstrip("/"))
+        if name == r["name"] or name in ("clj-" + base, "eca-" + base):
+            return r["dir"]
+    if proj_guess:
+        for root in cfg["repl_roots"]:
+            cand = os.path.join(root, proj_guess)
+            if os.path.isdir(cand):
+                return cand
+    return None
+
+
+def build_repls(cfg, shared):
+    """One row per project for the dashboard.
+
+    Configured [[repl]] rows are always listed, even with no sandbox yet;
+    sandboxes seen by the msb poller add rows for the rest. Both sandbox
+    kinds of one project (clj-<proj> dev JVM, eca-<proj> editor session)
+    merge into a single row. The dot state tracks the repl sandbox: the
+    clj-<proj> box when one exists (configured or observed), else the
+    project's other sandbox. Reveal/flowstorm states come from pgrep on
+    the java command line, per project port.
+    """
+    sandboxes = (shared.get("msb") or {}).get("sandboxes") or []
+    rows = {}
+
+    def ensure(proj, label, d, source, sandbox):
+        row = rows.get(proj)
+        if row is None:
+            row = {"label": label, "project": proj, "dir": d,
+                   "dir_source": source, "boxes": {}, "primary": sandbox}
+            rows[proj] = row
+        return row
+
+    for r in cfg["repls"]:
+        proj = os.path.basename(r["dir"].rstrip("/"))
+        row = ensure(proj, r["name"], r["dir"], "config", "clj-" + proj)
+        row["configured"] = True
+
+    for sb in sandboxes:
+        name, state = sb["name"], sb["state"]
+        proj = repl_project(name)
+        if proj is None:
+            continue
+        row = rows.get(proj)
+        if row is None:
+            d = None
+            for root in cfg["repl_roots"]:
+                cand = os.path.join(root, proj)
+                if os.path.isdir(cand):
+                    d = cand
+                    break
+            row = ensure(proj, name, d, "guess" if d else "none", name)
+            row["configured"] = False
+        row["boxes"][name] = state
+
+    out = []
+    for row in rows.values():
+        proj = row["project"]
+        boxes = row.get("boxes", {})
+        clj = "clj-" + proj
+        repl_running = boxes.get(clj) == "running"
+        # dot: the primary sandbox — the configured repl's clj box when the
+        # row is configured, else the sandbox that created the row (an
+        # editor session row reads its own state); unobserved reads stopped
+        primary = row.get("primary")
+        row["sandbox"] = primary
+        row["state"] = boxes.get(primary, "stopped")
+        row["repl_running"] = repl_running
+        row["can_manage"] = bool(row.get("dir"))
+        # host GUI states, only when the src dir is known
+        row["reveal_running"] = False
+        row["flowstorm_running"] = False
+        if row["can_manage"]:
+            ports = ports_of(row["dir"])
+            row["reveal_running"] = pgrep_cached(
+                REVEAL_PGREP % ports["reveal"])
+            row["flowstorm_running"] = pgrep_cached(
+                FLOW_PGREP % ports["flowstorm"])
+        row.pop("boxes", None)
+        out.append(row)
+    return out
+
+
+def repl_action(cfg, name, kind, action):
+    """Run one repl/reveal/flowstorm start or stop (blocking; the handler
+    calls it through asyncio.to_thread).
+
+    repl:    eca-clj-repl start|stop --dir DIR (stop also removes the box).
+    reveal:  eca-reveal --dir DIR spawns the host Swing client; stop kills
+             the pids whose command line carries the per-project reveal
+             port, so hand-started instances die too.
+    flowstorm: eca-flowstorm --dir DIR spawns the host debugger UI; stop
+             kills on the per-project ws-port the same way.
+    """
+    d = repl_dir_for(cfg, name)
+    if not d:
+        raise ValueError("no src dir for %r (configure [[repl]] or check roots)"
+                         % name)
+    if kind == "repl":
+        argv = [repo_bin("eca-clj-repl"), action, "--dir", d]
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=180)
+        return {"name": name, "kind": kind, "action": action,
+                "rc": proc.returncode,
+                "output": ((proc.stdout or "") + (proc.stderr or "")).strip()[:500]}
+
+    # host GUIs: start spawns and keeps running past this call; the state
+    # poller sees it via pgrep. A quick 2s wait catches the immediate
+    # failures (eca-reveal exits 1 when the dev JVM port is down).
+    ports = ports_of(d)
+    pattern = (REVEAL_PGREP % ports["reveal"]) if kind == "reveal" \
+        else (FLOW_PGREP % ports["flowstorm"])
+    if action == "start":
+        argv = [repo_bin("eca-" + kind), "--dir", d]
+        errfile = tempfile.TemporaryFile(mode="w+")
+        proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
+                                stderr=errfile)
+        try:
+            rc = proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            rc = None  # still running after 2 s: that is the success path
+        errfile.seek(0)
+        err = errfile.read()[:500]
+        errfile.close()
+        return {"name": name, "kind": kind, "action": action, "rc": rc or 0,
+                "output": ("started" if rc is None else err.strip())}
+    # stop: SIGTERM every matching pid (java shuts down cleanly on it)
+    pids = _pgrep(pattern)
+    killed = 0
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed += 1
+        except OSError:
+            pass
+    return {"name": name, "kind": kind, "action": action, "rc": 0,
+            "output": "killed %d process(es)" % killed}
+
+
+async def handle_repl_api(cfg, writer, method, path):
+    """/api/repl: POST action=start|stop&kind=repl|reveal|flowstorm&name=X.
+
+    The name selects the row (configured repl name or sandbox name); the
+    src dir is resolved server-side from config or the roots guess, never
+    from the request, and every command runs in argv list form.
+    """
+    if method != "POST":
+        await send_json(writer, 405, {"error": "method not allowed"})
+        return
+    qs = urllib.parse.parse_qs(path.partition("?")[2])
+    name = (qs.get("name") or [""])[0]
+    kind = (qs.get("kind") or [""])[0]
+    action = (qs.get("action") or [""])[0]
+    if kind not in ("repl", "reveal", "flowstorm") or \
+            action not in ("start", "stop") or not name:
+        await send_json(writer, 400, {"error": "need name, kind, action"})
+        return
+    try:
+        result = await asyncio.to_thread(repl_action, cfg, name, kind, action)
+    except ValueError as e:
+        await send_json(writer, 400, {"error": str(e)[:200]})
+        return
+    except subprocess.TimeoutExpired:
+        await send_json(writer, 504, {"error": "eca-clj-repl exceeded 180s"})
+        return
+    except Exception as e:  # noqa: BLE001
+        await send_json(writer, 502, {"error": "%s: %s" % (type(e).__name__,
+                                                           str(e)[:160])})
+        return
+    await send_json(writer, 200, result)
+
+
 def list_block_disks():
     """[(name, model)] for whole physical disks: allowlist real-disk name
     prefixes, skip partitions and removable media (USB sticks, readers)."""
@@ -2453,6 +2718,8 @@ async def handle_client(cfg, log, shared, reader, writer):
             await send_json(writer, 200, build_stats(cfg, log, shared))
         elif path.split("?")[0].startswith("/api/msb"):
             await handle_msb_api(cfg, shared, writer, method, path)
+        elif path.split("?")[0] == "/api/repl":
+            await handle_repl_api(cfg, writer, method, path)
         elif path == "/v1/models":
             await send_json(writer, 200, build_models(cfg))
         elif path.startswith("/v1/"):
@@ -2526,6 +2793,7 @@ def build_stats(cfg, log, shared):
         "tiers": cfg["tiers"],
         "services": shared.get("services"),
         "msb": shared.get("msb"),
+        "repls": build_repls(cfg, shared),
         "disk_health": shared.get("disk_health"),
         "config_path": cfg["config_path"],
     }
