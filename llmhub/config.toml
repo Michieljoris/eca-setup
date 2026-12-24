@@ -19,28 +19,35 @@ host = "0.0.0.0"
 # dashboard rows and the /v1/models listing. Names not listed keep their
 # config order after these. Default when absent:
 # order = ["paiton", "unsloth", "strata", "moonshot", "openrouter"]
-order = ["paiton", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
+order = ["paiton", "glimmer", "radiance", "unsloth", "strata", "openrouter", "moonshot"]
 
 [metrics]
 # sysfs card to read GPU stats from; "" auto-detects the AMD card with VRAM.
 # gpu_card = ""
+
 # seconds between dashboard samples.
 interval = 1.0
+
 # seconds of 1 Hz cpu_pct samples averaged into the CPU load slider, so one
 # busy second cannot spike the bar.
-# cpu_window = 30
+cpu_window = 30
+
 # seconds of cpu_temp_c samples averaged into the CPU temp slider.
-# cpu_temp_window = 10
+cpu_temp_window = 30
+
 # seconds of cpu_power_w samples averaged into the CPU power slider value;
 # the relief graph over the bar keeps the raw per-second history.
 # cpu_power_window = 10
+
 # mounts shown in the Disk space box (plus the auto-detected second disk).
 # disks = ["/home", "/root"]
+
 # full scales of the fan sliders (rpm), this machine's hardware specs: the
 # CPU fan, Fans avg and GPU fan bars each fill rpm against their own ceiling.
 fan_max_cpu_rpm = 1200
 fan_max_system = 1800
 fan_max_gpu_rpm = 3000
+
 # full scale of the Speed tile's Clocks slider (MHz): the gfx bar fills
 # gfxclk / gfx_max_mhz, the mem bar uclk / mem_max_mhz, against the
 # card's known clocks. Defaults match the Radeon AI PRO R9700: 2920 MHz
@@ -66,16 +73,20 @@ fan_max_gpu_rpm = 3000
 [io_alerts]
 # effective averaging window of the EWMA, in seconds.
 # window_s = 10
+
 # percent thresholds for the red highlight (orange at 0.6x of each).
 # disk_threshold_pct = 80
 # net_threshold_pct = 80
+
 # internet speed ceiling (Mb/s): each interface's link speed is capped at
 # this before computing the network percent, so traffic beyond the internet
 # pipe still reads as at/over capacity.
 # net_link_mbps = 100
+
 # nominal disk capacity (MB/s): used when the disk's model has no known
 # spec read speed, so the percent and the MB/s line always agree.
 # disk_max_mbs = 500
+
 # whole-disk device names hidden from activity monitoring: the busiest-disk
 # pick and the disk MB/s sums skip them and their partitions (e.g. a USB
 # stick whose unknown model would otherwise read as the nominal capacity).
@@ -88,6 +99,7 @@ disk_exclude = ["sda"]
 [services]
 # script path; default ../scripts/check-services.sh next to llmhub.py.
 # script = ""
+
 # seconds between runs, floored at 5.
 interval = 15
 
@@ -97,6 +109,7 @@ interval = 15
 [msb]
 # msb executable; default: PATH lookup, else ~/.microsandbox/bin/msb.
 # binary = "msb"
+
 # seconds between polls, floored at 5.
 # interval = 15
 
@@ -126,6 +139,7 @@ dir = "/home/mj/src/clojure/scatter"
 [disk_health]
 # seconds between reads, floored at 30.
 # interval = 300
+
 # smartctl binary name or absolute path.
 # smartctl = "smartctl"
 
@@ -158,6 +172,19 @@ api_key = "${cmd:$HOME/.local/bin/eca-secret-get OPENROUTER_API_KEY}"
 name = "moonshot"
 url = "https://api.kimi.com/coding/v1"
 api_key = "${cmd:$HOME/.local/bin/eca-secret-get MOONSHOT_API_KEY}"
+
+# Muse Glimmer 1.5 30B on the R9700: radiance serving the .rad file made by
+# tools/ in muse-glimmer-1.5-r9700-radiance (run.sh, port 18994, model id
+# glimmer with alias muse-glimmer-1.5). Loopback HTTP, no key. The url
+# carries no /v1: llmhub appends /v1/models for the probe and prepends the
+# url path to the client's /v1/... request path. The ECA config.json has
+# a separate "radiance" provider on port 47832 (qwen4-35b-a3b); this block
+# is a different server, so it takes its own name and the ECA-derived
+# "radiance" backend keeps its 47832 url.
+# [[backend]]
+# name = "glimmer"
+# url = "http://127.0.0.1:18994"
+# models = ["glimmer"]
 
 # Token totals persistence needs no key: the lifetime generated-token
 # totals are saved to llmhub-tokens.json next to this config file (atomic

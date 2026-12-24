@@ -42,6 +42,7 @@ probe_url() {
 		# logged in ~/jai-net/audit-mcp.jsonl.
 		jai-net-mcp)      echo "proxy|http://127.0.0.1:3129|http://healthcheck.jai-net/" ;;
 		jai-monitoring)   echo "http|http://127.0.0.1:8737/" ;;  # jai-watch-view child; audit-view is 8741
+		textfold-serve)   echo "http|http://127.0.0.1:3017/" ;;
 		*)                echo "" ;;
 	esac
 }

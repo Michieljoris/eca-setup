@@ -117,8 +117,10 @@
      two rows. Boxes stretch to their row height, the same bottom-aligned
      language as the top row. The Services box takes its own row below,
      and the provider boxes flow on the row below that. Every slider bar
-     carries the banded black relief line; the disk storage capacity bars
-     and the SSD temp bars are the exception. */
+     carries the banded black relief line; the disk storage capacity bars,
+     the SSD temp bars, the Inference decode slider, the CPU power slider,
+     the GPU load slider and the GPU power slider are the exception
+     (block-lightness graphs instead). */
   .procrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
              margin-top: 16px; }
   @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
@@ -216,11 +218,22 @@
   .graphbar .relief { position: absolute; left: 0; top: 0; width: 100%;
                       height: 100%; pointer-events: none; }
   .bar.light { background: #d8d8d8; }
+  /* Block-lightness sliders (Inference decode, CPU power, GPU load and
+     GPU power): the graph (canvas, first in the box) sits under the
+     fill; the fill rides on top slightly transparent, so a covered block
+     blends the tier color with its own grey shade — dark blocks read near
+     the pure tier color, light ones lift toward it. The smooth fill edge
+     stays continuous over the blocky history. Opacity 0.55 keeps the
+     moving edge clearly readable over the blocks. The fill divs carry
+     IDs, not classes, because tier()/setBar() rewrite className on every
+     tick. */
+  #spd-bar, #cpu-power-bar, #gpu-bar, #gpu-power-bar {
+    position: relative; opacity: 0.55; }
   /* Combined double-band slider: one box, one standard 18px bar split into
-     two 9px horizontal bands; a hairline splits the bands and the label
-     row carries both values. Two users: the clocks slider (gfx fill top
-     band, memory-controller fill bottom) and the Disk I/O slider (SSD1
-     fill top band, SSD2 fill bottom). */
+     two 9px horizontal bands with no dividing line between them; the
+     label row carries both values. Two users: the clocks slider (gfx fill
+     top band, memory-controller fill bottom) and the Disk I/O slider
+     (SSD1 fill top band, SSD2 fill bottom). */
   .bar.double { position: relative; }
   /* compact one-line readout: no gap before the /max figure, no wrap */
   .clockslider .mrow .vals, .diskioslider .mrow .vals { white-space: nowrap; }
@@ -231,15 +244,17 @@
   }
   .bar.double > #gfx-bar, .bar.double > #ssd1-io-bar { top: 0; height: 50%; }
   .bar.double > #uclk-bar, .bar.double > #ssd2-io-bar { bottom: 0; height: 50%; }
-  /* the band split: a full-width hairline at the 50% mark, drawn over
-     both fills left to right regardless of their widths */
-  .bar.double::after {
-    content: ""; position: absolute; left: 0; right: 0; top: 50%;
-    height: 1px; margin-top: -0.5px; background: #232323;
-    pointer-events: none;
-  }
   .bar.double > div.t-warn { background: var(--orange); }
   .bar.double > div.t-crit { background: var(--err); }
+  /* per-band relief line: the double-band slider traces one history line
+     per band, each on a half-height canvas pinned to its band, so SSD1's
+     line stays in the top half and SSD2's in the bottom */
+  .bar.double > canvas.relief {
+    position: absolute; left: 0; width: 100%; height: 50%;
+    pointer-events: none;
+  }
+  .bar.double > canvas.relief.top { top: 0; }
+  .bar.double > canvas.relief.bottom { bottom: 0; }
 
   table { border-collapse: collapse; width: 100%; }
   caption { text-align: left; color: var(--accent); font-weight: 700;
@@ -475,7 +490,7 @@
           <span class="vals"><span id="cpu-power-val">--</span>
             <span class="pct" id="cpu-power-pct"></span></span>
         </div>
-        <div class="bar graphbar light"><div id="cpu-power-bar" style="width:0%"></div><canvas class="relief" id="cpu-power-relief" width="260" height="18"></canvas></div>
+        <div class="bar graphbar"><canvas class="relief" id="cpu-power-relief" width="260" height="18"></canvas><div id="cpu-power-bar" style="width:0%"></div></div>
       </div>
       <table>
         <caption>
@@ -547,7 +562,7 @@
           <span class="name gpu">GPU load</span>
           <span class="vals"><span id="gpu-val">--</span></span>
         </div>
-        <div class="bar graphbar light"><div id="gpu-bar" style="width:0%"></div><canvas class="relief" id="gpu-bar-relief" width="260" height="18"></canvas></div>
+        <div class="bar graphbar"><canvas class="relief" id="gpu-bar-relief" width="260" height="18"></canvas><div id="gpu-bar" style="width:0%"></div></div>
       </div>
       <div class="meter" id="gpu-power-meter">
         <div class="mrow">
@@ -555,7 +570,7 @@
           <span class="vals"><span id="gpu-power-val">--</span>
             <span class="pct" id="gpu-power-pct"></span></span>
         </div>
-        <div class="bar graphbar light"><div id="gpu-power-bar" style="width:0%"></div><canvas class="relief" id="gpu-power-relief" width="260" height="18"></canvas></div>
+        <div class="bar graphbar"><canvas class="relief" id="gpu-power-relief" width="260" height="18"></canvas><div id="gpu-power-bar" style="width:0%"></div></div>
       </div>
       <!-- combined clock slider (moved in from the Inference tile): one bar,
            two bands; the gfx fill rides the top band, the uclk fill the
@@ -621,14 +636,15 @@
            one 18px bar split into two bands, SSD1's busy percent riding
            the top band and SSD2's the bottom, each fill following its
            server hysteresis hot flag (ssd1-io-*, ssd2-io-* ids, filled
-           by the tick's ioBand) -->
+           by the tick's ioBand); each band also carries its own
+           half-height relief canvas tracing the drive's raw util -->
         <div class="meter diskioslider">
           <div class="mrow">
             <span class="name" id="disk-io-name">Disk I/O</span>
             <span class="vals">SSD1 <span id="ssd1-io-val">--</span>
               · SSD2 <span id="ssd2-io-val">--</span></span>
           </div>
-          <div class="bar light double"><div id="ssd1-io-bar" style="width:0%"></div><div id="ssd2-io-bar" style="width:0%"></div></div>
+          <div class="bar light double"><div id="ssd1-io-bar" style="width:0%"></div><div id="ssd2-io-bar" style="width:0%"></div><canvas class="relief top" id="ssd1-io-relief" width="260" height="9"></canvas><canvas class="relief bottom" id="ssd2-io-relief" width="260" height="9"></canvas></div>
         </div>
       </div>
       <!-- Sensors box (moved here from the top row's Net I/O panel): the
@@ -823,9 +839,14 @@ for (const t of TILES) {
     // against the recent-window maximum (renderSpeedTile picks the scale)
     lastModel = el("div", "lastmodel", "--");
     const decMeter = el("div", "meter");
-    const decTrack = el("div", "bar graphbar light");
+    // dark-grey track (no .light); the block graph covers it, but the
+    // track color shows through the null gaps
+    const decTrack = el("div", "bar graphbar");
     const decBar = el("div"); decBar.id = "spd-bar"; decBar.style.width = "0%";
-    decTrack.append(decBar);
+    const decCv = el("canvas", "relief"); decCv.id = "spd-relief";
+    // canvas first, fill second: the fill (position: relative in CSS)
+    // paints on top of the block graph, slightly transparent
+    decTrack.append(decCv, decBar);
     decMeter.append(decTrack);
     const mid = el("div", "midwrap");
     mid.append(lastModel, val, decMeter);
@@ -933,6 +954,61 @@ function reliefLine(cv, data, color, baseMax) {
     prevX = x;
   }
   ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
+}
+
+// Rolling client-side window for the decode block graph: one entry per
+// dashboard poll (tick runs every second), so the strip scrolls left like
+// the server-side relief histories — recent spikes and activity keep
+// moving left even between completions, because the current value is
+// carried forward each tick. SPD_HIST matches the server's HISTORY (60):
+// about a minute of window at 1s per tick.
+const SPD_HIST = 60;
+const spdHist = [];
+
+// Full-height block graph (the Inference decode, CPU power, GPU load and
+// GPU power sliders): one column per sample covering the whole bar height,
+// lightness carrying the level on a continuous ramp — every sample maps
+// its percent of scale onto the full grey range (8-bit resolution, "as
+// many gradients as can be used"). The two endpoints pick the direction:
+// the default lo = 255, hi = 0 runs light (lowest level) to black
+// (highest), which every block-lightness slider uses. null samples
+// leave gaps. The graph draws grey only and sits under the translucent
+// fill (#spd-bar & co, opacity in CSS); alpha compositing supplies the
+// covered shades — the tier color over a dark block reads near pure, over
+// a light block lifts toward it — while the fill's edge stays smooth.
+// Scale rule matches reliefLine: baseMax anchors and a spike past it
+// stretches the scale onto the hi endpoint.
+function reliefBlocksFull(cv, data, baseMax, lo = 255, hi = 0) {
+  const rect = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if (cv.width !== w) cv.width = w;
+  if (cv.height !== h) cv.height = h;
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.scale(dpr, dpr);
+  const vals = data.filter(v => typeof v === "number");
+  if (!vals.length) return;
+  const top = Math.max(baseMax || 0, ...vals, 1e-9);
+  const n = data.length, cw = cv.width / dpr, ch = cv.height / dpr;
+  // continuous grey ramp between the endpoints: t = 0 (lowest level) is
+  // lo, t = 1 (top of scale) is hi; clamped so a spike past the scale
+  // lands on hi
+  const greyOf = v => {
+    const t = Math.min(1, Math.max(0, v / top));
+    const g = Math.round(lo + (hi - lo) * t);
+    return "rgb(" + g + "," + g + "," + g + ")";
+  };
+  // ceil keeps neighbouring blocks from leaving hairline gaps
+  const bw = Math.ceil(cw / n);
+  for (let i = 0; i < n; i++) {
+    const v = data[i];
+    if (typeof v !== "number") continue;
+    ctx.fillStyle = greyOf(v);
+    ctx.fillRect(i * (cw / n), 0, bw, ch);
+  }
 }
 
 function fmtK(n) {
@@ -1531,7 +1607,7 @@ function cacheHit(rows) {
 // it (full scale = the recent-window maximum), the prefill / e2e / ttft
 // figures, the cache hit / in flight head and the token totals. The clocks
 // slider lives in the GPU box; this function still fills it by id. The
-// decode graph was removed.
+// decode history rides the slider's block-lightness graph.
 function renderSpeedTile(ref, d) {
   const st = speedStats(d);
   const decode = st.decode;
@@ -1551,6 +1627,19 @@ function renderSpeedTile(ref, d) {
   if (bar) {
     bar.style.width = pct + "%";
     bar.className = tier("load", st.streaming ? 60 : pct).trim();
+  }
+  // history graph by block lightness: a rolling window, one entry per
+  // dashboard tick (1 s), carrying the current decode value forward — the
+  // live estimate while streaming, else the last completed request's, else
+  // null — so the strip scrolls left continuously and recent spikes and
+  // activity move left even when no request completes. Scale is the bar's
+  // own (recent-window maximum, floored at 100).
+  const cur = typeof decode === "number" ? decode : null;
+  spdHist.push(cur);
+  while (spdHist.length > SPD_HIST) spdHist.shift();
+  const decCv = document.getElementById("spd-relief");
+  if (decCv) {
+    reliefBlocksFull(decCv, spdHist, scale);
   }
   const scaleTxt = "of " + Math.round(scale).toLocaleString("en-US") + " max";
   // big centered headline in the tile: the decode figure in "42.3 tok/s of
@@ -1638,7 +1727,8 @@ function renderSpeedTile(ref, d) {
 // tile's stat row; GPU temp, fan, load, power, clocks and mem busy live
 // in the gpu-box below.
 // Read-only view: the Inference tile and every other box keep their own
-// renderings.
+// renderings. The decode slider's history rides its block-lightness graph
+// (reliefBlocksFull).
 function renderInfRow(d) {
   const s = d.sample || {};
   const st = speedStats(d);
@@ -1755,8 +1845,8 @@ async function tick() {
   // Disk I/O: the clocks slider's double-band design, one band per drive;
   // SSD1 rides the top band, SSD2 the bottom. Percent from the ROUNDED
   // average, so a band only moves when its displayed number changes (same
-  // rule as the Net I/O slider); no relief line, the clocks design has
-  // none. Missing fields (fewer than two NVMe drives) read "--".
+  // rule as the Net I/O slider). Missing fields (fewer than two NVMe
+  // drives) read "--".
   const ioBand = (pre, avg, hot, trend) => {
     const shown = avg == null ? null : Math.round(avg);
     const vEl = document.getElementById(pre + "-io-val");
@@ -1769,6 +1859,13 @@ async function tick() {
   };
   ioBand("ssd1", s.ssd1_io_avg, s.ssd1_io_hot, s.ssd1_io_trend);
   ioBand("ssd2", s.ssd2_io_avg, s.ssd2_io_hot, s.ssd2_io_trend);
+  // relief per band: each drive traces its raw per-second util on the
+  // 0-100 % scale within its own half-height canvas, the same
+  // black-on-light banded line as every other slider
+  reliefLine(document.getElementById("ssd1-io-relief"),
+    (d.hist || {})["ssd1_io_util"] || [], "#000", 100);
+  reliefLine(document.getElementById("ssd2-io-relief"),
+    (d.hist || {})["ssd2_io_util"] || [], "#000", 100);
   // Net I/O keeps the single-band slider with its derived-MB/s dim slot
   {
     // percent from the ROUNDED average, so the bar only moves when the
@@ -1898,11 +1995,11 @@ async function tick() {
   // CPU power slider: the server's plain mean of the RAPL package watts
   // over cpu_power_window seconds (default 10 s), percent of the long_term
   // constraint cap (constraint_0_max_power_uw); the displayed watts and the
-  // bar are that mean. The relief graph over the bar keeps the raw
-  // per-second history on the cap scale (stretched if a spike exceeds it),
-  // drawn as a single black 1px line over the light gray track
-  // (CSS .bar.light), the same black-on-light pairing as the GPU load
-  // graph. Needs the RAPL energy file readable
+  // bar are that mean. The block-lightness graph over the bar keeps the
+  // raw per-second history on the cap scale (stretched if a spike exceeds
+  // it), the same treatment as the Inference decode slider: continuous
+  // white-to-black blocks under the translucent fill, light = low power,
+  // black = cap. Needs the RAPL energy file readable
   // (scripts/60-powercap.rules); without it the value stays "--" like the
   // Power tile degrades.
   document.getElementById("cpu-power-name").textContent =
@@ -1916,8 +2013,8 @@ async function tick() {
   document.getElementById("cpu-power-pct").textContent =
     cpuP != null ? cpuP.toFixed(0) + "%" : "";
   setBar("cpu-power-bar", cpuP != null ? cpuP : 0);
-  reliefLine(document.getElementById("cpu-power-relief"),
-    (d.hist || {}).cpu_power_w || [], "#000", cpuCap);
+  reliefBlocksFull(document.getElementById("cpu-power-relief"),
+    (d.hist || {}).cpu_power_w || [], cpuCap);
 
   // GPU temp, load and power sliders (left column, in the box under the CPU
   // one). The temp bar reads degrees on a 0-100 °C scale, so the fill percent
@@ -1925,8 +2022,9 @@ async function tick() {
   // language as the CPU temp slider. Load is the card's busy percent and
   // power is watts against the hwmon cap, so both bars read percent of
   // capacity and take the load tier colors. Every bar carries the banded
-  // black relief line. The box stays hidden until the card reports, so a
-  // host with no GPU shows no empty panel.
+  // black relief line, except the POC block relief on the load bar. The
+  // box stays hidden until the card reports, so a host with no GPU shows
+  // no empty panel.
   const gpuBox = document.getElementById("gpu-box");
   if (s.gpu_pct != null || s.power_w != null) {
     if (gpuBox) gpuBox.hidden = false;
@@ -1944,10 +2042,11 @@ async function tick() {
       document.getElementById("gpu-val").textContent = s.gpu_pct + " %";
       setBar("gpu-bar", s.gpu_pct);
     }
-    // and the banded black line over the load bar itself, the same
-    // treatment every other slider carries
-    reliefLine(document.getElementById("gpu-bar-relief"),
-      (d.hist || {}).gpu_pct || [], "#000", 100);
+    // block-lightness graph, the same treatment as the Inference decode
+    // and CPU power sliders: continuous white-to-black blocks under the
+    // translucent fill, light = idle, black = fully busy
+    reliefBlocksFull(document.getElementById("gpu-bar-relief"),
+      (d.hist || {}).gpu_pct || [], 100);
     if (s.power_w != null) {
       const cap = s.power_cap_w;
       const meter = document.getElementById("gpu-power-meter");
@@ -1960,9 +2059,11 @@ async function tick() {
       document.getElementById("gpu-power-pct").textContent =
         p != null ? p.toFixed(0) + "%" : "";
       setBar("gpu-power-bar", p != null ? p : 0);
-      // relief on the cap scale, stretched if a spike exceeds the cap
-      reliefLine(document.getElementById("gpu-power-relief"),
-        (d.hist || {}).power_w || [], "#000", cap);
+      // block-lightness graph on the cap scale, stretched if a spike
+      // exceeds the cap; direction white = low, black = high, the same
+      // treatment as the GPU load slider
+      reliefBlocksFull(document.getElementById("gpu-power-relief"),
+        (d.hist || {}).power_w || [], cap);
     }
   }
 

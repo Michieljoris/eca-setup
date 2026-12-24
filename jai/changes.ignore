@@ -29,3 +29,4 @@
 */.ast-bro/*
 .microsandbox/*
 .local/state/clj-surgeon/*
+.local/share/textfold/*

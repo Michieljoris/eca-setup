@@ -103,6 +103,11 @@ repo, so this file describes what is actually running.
   directory and shells out to `eca-changes`, so no path beyond the unit's
   `ExecStart` is pinned; the noise-filter glob list lives in `index.html`
   (`NOISE_BUILTIN`), merged with `~/.jai/.defaults` at load.
+- `textfold serve` — the TextFold reader UI on 127.0.0.1:3017, unit
+  `systemd/textfold-serve.service`. Host-side only: textfold reads model
+  settings from `~/.textfold` and keeps its fold library in
+  `~/.local/share/textfold`, both masked in the jail. The binary is the pipx
+  install reached via `~/.local/bin/textfold`.
 - `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by the pre-warm), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
 - `scripts/reload.sh` — daemon-reload + restart the repo's units (all, or

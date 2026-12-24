@@ -48,7 +48,8 @@ verify_log="$(systemd-analyze verify \
 	"$REPO/systemd/jai-monitoring.service" \
 	"$REPO/systemd/jai-net.service" \
 	"$REPO/systemd/jai-net-mcp.service" \
-	"$REPO/systemd/llmhub.service" 2>&1)" || verify_rc=$?
+	"$REPO/systemd/llmhub.service" \
+	"$REPO/systemd/textfold-serve.service" 2>&1)" || verify_rc=$?
 printf '%s\n' "$verify_log" | grep -v 'legacy directory /var/run/' || true
 if [ "$verify_rc" -ne 0 ]; then
 	echo "check: systemd-analyze verify failed (rc=$verify_rc)" >&2

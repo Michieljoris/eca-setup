@@ -1,0 +1,20 @@
+[Unit]
+Description=textfold serve (reader UI on 127.0.0.1:3017)
+# Host-side only: textfold reads its model settings from $HOME/.textfold and
+# keeps its fold library in $HOME/.local/share/textfold, so HOME must point at
+# the real home (the jail masks both). The server binds localhost only.
+After=network.target
+
+[Service]
+Type=simple
+# textfold is a pipx install, reached via the ~/.local/bin symlink.
+Environment="PATH=/home/mj/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="HOME=/home/mj"
+ExecStart=/home/mj/.local/bin/textfold serve --port 3017
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

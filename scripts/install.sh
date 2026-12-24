@@ -194,6 +194,7 @@ link "$HOME/.config/systemd/user/jai-monitoring.service" "$REPO/systemd/jai-moni
 link "$HOME/.config/systemd/user/jai-net.service"      "$REPO/systemd/jai-net.service"      || true
 link "$HOME/.config/systemd/user/jai-net-mcp.service"  "$REPO/systemd/jai-net-mcp.service"  || true
 link "$HOME/.config/systemd/user/llmhub.service"       "$REPO/systemd/llmhub.service"       || true
+link "$HOME/.config/systemd/user/textfold-serve.service" "$REPO/systemd/textfold-serve.service" || true
 # llmhub config: the repo copy (llmhub/config.toml) is the tracked master;
 # the live path is a symlink to it. A stray live file is kept as
 # config.toml.repo-bak under --force; without --force the installer only
@@ -240,7 +241,7 @@ fi
 
 # --- 3. units -----------------------------------------------------------
 echo "==> systemd units"
-UNITS="kagi-mcp.service kiwix-mcp.service fetch-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service jai-net-mcp.service llmhub.service"
+UNITS="kagi-mcp.service kiwix-mcp.service fetch-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service jai-net-mcp.service llmhub.service textfold-serve.service"
 if [ "$DRY" = 1 ]; then
 	for u in $UNITS; do
 		info "$u: $(systemctl --user is-active "$u" 2>/dev/null || echo unknown)"
