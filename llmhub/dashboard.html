@@ -118,9 +118,9 @@
      language as the top row. The Services box takes its own row below,
      and the provider boxes flow on the row below that. Every slider bar
      carries the banded black relief line; the disk storage capacity bars,
-     the SSD temp bars, the Inference decode slider, the CPU power slider,
-     the GPU load slider and the GPU power slider are the exception
-     (block-lightness graphs instead). */
+     the SSD temp bars, the Inference decode slider, the GPU load slider
+     and the GPU power slider are the exception (block-lightness graphs
+     instead). */
   .procrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
              margin-top: 16px; }
   @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
@@ -218,16 +218,15 @@
   .graphbar .relief { position: absolute; left: 0; top: 0; width: 100%;
                       height: 100%; pointer-events: none; }
   .bar.light { background: #d8d8d8; }
-  /* Block-lightness sliders (Inference decode, CPU power, GPU load and
-     GPU power): the graph (canvas, first in the box) sits under the
-     fill; the fill rides on top slightly transparent, so a covered block
-     blends the tier color with its own grey shade — dark blocks read near
-     the pure tier color, light ones lift toward it. The smooth fill edge
-     stays continuous over the blocky history. Opacity 0.55 keeps the
-     moving edge clearly readable over the blocks. The fill divs carry
-     IDs, not classes, because tier()/setBar() rewrite className on every
-     tick. */
-  #spd-bar, #cpu-power-bar, #gpu-bar, #gpu-power-bar {
+  /* Block-lightness sliders (Inference decode, GPU load and GPU power):
+     the graph (canvas, first in the box) sits under the fill; the fill
+     rides on top slightly transparent, so a covered block blends the tier
+     color with its own grey shade — dark blocks read near the pure tier
+     color, light ones lift toward it. The smooth fill edge stays
+     continuous over the blocky history. Opacity 0.55 keeps the moving
+     edge clearly readable over the blocks. The fill divs carry IDs, not
+     classes, because tier()/setBar() rewrite className on every tick. */
+  #spd-bar, #gpu-bar, #gpu-power-bar {
     position: relative; opacity: 0.55; }
   /* Combined double-band slider: one box, one standard 18px bar split into
      two 9px horizontal bands with no dividing line between them; the
@@ -490,7 +489,7 @@
           <span class="vals"><span id="cpu-power-val">--</span>
             <span class="pct" id="cpu-power-pct"></span></span>
         </div>
-        <div class="bar graphbar"><canvas class="relief" id="cpu-power-relief" width="260" height="18"></canvas><div id="cpu-power-bar" style="width:0%"></div></div>
+        <div class="bar graphbar light"><div id="cpu-power-bar" style="width:0%"></div><canvas class="relief" id="cpu-power-relief" width="260" height="18"></canvas></div>
       </div>
       <table>
         <caption>
@@ -965,8 +964,8 @@ function reliefLine(cv, data, color, baseMax) {
 const SPD_HIST = 60;
 const spdHist = [];
 
-// Full-height block graph (the Inference decode, CPU power, GPU load and
-// GPU power sliders): one column per sample covering the whole bar height,
+// Full-height block graph (the Inference decode, GPU load and GPU power
+// sliders): one column per sample covering the whole bar height,
 // lightness carrying the level on a continuous ramp — every sample maps
 // its percent of scale onto the full grey range (8-bit resolution, "as
 // many gradients as can be used"). The two endpoints pick the direction:
@@ -1313,6 +1312,8 @@ async function msbAction(action, name) {
 //     repl sandbox is stopped, and their stop only lights up while the GUI
 //     process itself is up.
 //   sandbox pair + remove — msb start/stop/remove on the primary sandbox.
+//   ports — writes .eca-ports.edn (default host ports) into the project
+//     dir, but only when the file is not there yet (server-side check).
 // Gating is the row state as of the last poll; a successful action flips
 // its own pair optimistically (see dlgAction). Dismiss: backdrop or close.
 function showMsbLogs(r) {
@@ -1373,13 +1374,33 @@ function showMsbLogs(r) {
 
   if (r.can_manage) {
     const tools = el("div", "rbtns");
+    // One-shot: writes .eca-ports.edn only when absent (the server does
+    // the check), so the button stays enabled and reports which outcome
+    // happened in the msg span and the log window.
+    const portsB = msbBtn("ports", false, async () => {
+      portsB.disabled = true;
+      msg.textContent = "running...";
+      try {
+        const res = await fetch(replUrl("repl", "write-ports"),
+                                {method: "POST"}).then(x => x.json());
+        const text = res.error ? "error: " + res.error
+                               : (res.output || "done");
+        msg.textContent = "ports: " + text;
+        actionLine("ports", text);
+      } catch (e) {
+        msg.textContent = "ports failed: " + e;
+        actionLine("ports", "failed: " + e);
+      }
+      portsB.disabled = false;
+    });
     tools.append(
       ctrlPair("repl", r.repl_running, !r.repl_running,
                a => replUrl("repl", a), guiFlip),
       ctrlPair("reveal", r.reveal_running || !r.repl_running,
                !r.reveal_running, a => replUrl("reveal", a)),
       ctrlPair("flowstorm", r.flowstorm_running || !r.repl_running,
-               !r.flowstorm_running, a => replUrl("flowstorm", a)));
+               !r.flowstorm_running, a => replUrl("flowstorm", a)),
+      portsB);
     box.append(tools);
   }
   const sbRow = el("div", "rbtns");
@@ -1993,28 +2014,36 @@ async function tick() {
     (d.hist || {}).cpu_pct || [], "#000", 100);
 
   // CPU power slider: the server's plain mean of the RAPL package watts
-  // over cpu_power_window seconds (default 10 s), percent of the long_term
-  // constraint cap (constraint_0_max_power_uw); the displayed watts and the
-  // bar are that mean. The block-lightness graph over the bar keeps the
-  // raw per-second history on the cap scale (stretched if a spike exceeds
-  // it), the same treatment as the Inference decode slider: continuous
-  // white-to-black blocks under the translucent fill, light = low power,
-  // black = cap. Needs the RAPL energy file readable
+  // over cpu_power_window seconds (default 10 s); the displayed watts and
+  // the bar are that mean. The scale reads against an idle baseline
+  // ([metrics] cpu_power_base_w, default 12 W) instead of zero: the
+  // package always draws some watts at rest, so the percent maps the
+  // baseline to 0% and the long_term constraint cap
+  // (constraint_0_max_power_uw) to 100%. The relief line over the bar
+  // keeps the raw per-second history on the same baseline scale, the
+  // banded black line of e.g. the CPU load slider (the scale stretches
+  // when a spike passes the cap). Needs the RAPL energy file readable
   // (scripts/60-powercap.rules); without it the value stays "--" like the
   // Power tile degrades.
   document.getElementById("cpu-power-name").textContent =
     "CPU power" + (s.cpu_power_window_s ? " (" + s.cpu_power_window_s + " s avg)" : "");
   const cpuCap = s.cpu_power_cap_w;
+  const cpuBase = s.cpu_power_base_w || 0;
   const cpuPw = s.cpu_power_avg != null ? s.cpu_power_avg : s.cpu_power_w;
   document.getElementById("cpu-power-val").textContent =
     cpuPw == null ? "--"
       : cpuPw.toFixed(0) + " W" + (cpuCap ? "  of " + cpuCap.toFixed(0) + " W" : "");
-  const cpuP = (cpuCap && cpuPw != null) ? 100 * cpuPw / cpuCap : null;
+  const cpuSpan = (cpuCap && cpuCap > cpuBase) ? cpuCap - cpuBase : null;
+  const cpuP = (cpuSpan && cpuPw != null) ? 100 * (cpuPw - cpuBase) / cpuSpan : null;
   document.getElementById("cpu-power-pct").textContent =
     cpuP != null ? cpuP.toFixed(0) + "%" : "";
   setBar("cpu-power-bar", cpuP != null ? cpuP : 0);
-  reliefBlocksFull(document.getElementById("cpu-power-relief"),
-    (d.hist || {}).cpu_power_w || [], cpuCap);
+  // baseline-relative history: subtracting the baseline lands idle samples
+  // in the bottom band; reliefLine stretches the scale when a spike passes
+  // the cap
+  reliefLine(document.getElementById("cpu-power-relief"),
+    ((d.hist || {}).cpu_power_w || []).map(v => v == null ? null : v - cpuBase),
+    cpuSpan);
 
   // GPU temp, load and power sliders (left column, in the box under the CPU
   // one). The temp bar reads degrees on a 0-100 °C scale, so the fill percent

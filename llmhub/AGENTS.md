@@ -147,7 +147,10 @@
       only to feed these lines; `run()` carries them into `hist`
       automatically.
       The CPU power slider value and displayed watts are the plain mean over
-      `[metrics] cpu_power_window` (default 10 s). Dashboard-wise, the top
+      `[metrics] cpu_power_window` (default 10 s), and its percent reads
+      against an idle baseline `[metrics] cpu_power_base_w` (default 12 W):
+      (w - base) / (cap - base), with the banded relief line tracing the raw
+      `cpu_power_w` history on the same baseline scale. Dashboard-wise, the top
    row carries three panels left to right: the Speed tile (generated at
    startup and inserted ahead of the static panels via
    `tilesDiv.insertBefore`), the GPU + inference panel (see quirk 5) and
@@ -202,8 +205,10 @@
    - The CPU power slider mirrors it too: `cpu_power_avg` over
      `[metrics] cpu_power_window` (default 10 s) in
      `Sampler._cpu_power_ring`; the displayed watts and the bar read that
-     mean, the relief graph over the bar keeps the raw
-     `cpu_power_w` history.
+     mean, the relief line over the bar keeps the raw `cpu_power_w`
+     history, and the bar percent maps the idle baseline
+     `[metrics] cpu_power_base_w` (default 12 W) to 0% and the RAPL cap to
+     100%.
 5. The "GPU + inference" panel sits beside the Speed tile inside the tiles
    grid (static markup in `#tiles`, the Speed tile appended at startup). It
    gathers, read-only: recent-window inference aggregates over the request

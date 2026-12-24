@@ -88,6 +88,11 @@ CPU_TEMP_WINDOW_S = 10.0
 # the same ring-style plain mean applied to the 1 Hz cpu_power_w samples;
 # the slider value and the displayed watts both read this mean.
 CPU_POWER_WINDOW_S = 10.0
+# Idle baseline of the CPU power scale ([metrics] cpu_power_base_w): the
+# watts the package draws at rest. The slider percent and its relief graph
+# read (w - base) / (cap - base), so idle sits at 0% instead of a fraction
+# of the cap; default is the i5-13600K's rest draw, tune per machine.
+CPU_POWER_BASE_W = 12.0
 IO_DISK_THRESHOLD_PCT = 80.0
 IO_NET_THRESHOLD_PCT = 80.0
 IO_HOT_K = 3
@@ -313,6 +318,7 @@ def load_config(path):
         "cpu_window": float(metrics.get("cpu_window", CPU_WINDOW_S)),
         "cpu_temp_window": float(metrics.get("cpu_temp_window", CPU_TEMP_WINDOW_S)),
         "cpu_power_window": float(metrics.get("cpu_power_window", CPU_POWER_WINDOW_S)),
+        "cpu_power_base_w": float(metrics.get("cpu_power_base_w", CPU_POWER_BASE_W)),
         "gpu_card": metrics.get("gpu_card", ""),
         "fan_max_cpu_rpm": float(metrics.get("fan_max_cpu_rpm", FAN_MAX_CPU_RPM)),
         "fan_max_system": float(metrics.get("fan_max_system", FAN_MAX_SYSTEM_RPM)),
@@ -1293,6 +1299,8 @@ class Sampler:
         s["uclk_clk_max_mhz"] = self.cfg["mem_max_mhz"]
         s["cpu_power_w"] = self.cpu_power_w()
         s["cpu_power_cap_w"] = self.cpu_power_cap_w()
+        # idle baseline of the slider's baseline scale (CPU_POWER_BASE_W)
+        s["cpu_power_base_w"] = self.cfg["cpu_power_base_w"]
         # smoothed twin of cpu_power_w: the CPU power slider shows this one,
         # the relief graph keeps the raw per-second history
         s["cpu_power_avg"] = self.cpu_power_avg(s.get("cpu_power_w"))
@@ -1951,6 +1959,26 @@ def ports_of(dirpath):
         pass
     return ports
 
+# Defaults mirror the wrappers' port_of (eca-clj-repl:116-127) and the
+# documented focus/.eca-ports.edn example; guest ports are fixed, so only
+# these host-side numbers belong in the file.
+DEFAULT_PORTS_EDN = "{:nrepl 7889 :remontoire 7888 :portal 17777 " \
+                    ":flowstorm 7722 :reveal 7890}\n"
+
+
+def write_ports_file(dirpath):
+    """Write .eca-ports.edn with the defaults, but only when it is not
+    there yet. The exclusive create (O_EXCL) makes the check atomic, so
+    two concurrent clicks cannot clobber an existing file. Returns
+    (path, one-line message) for the dialog log."""
+    path = os.path.join(dirpath, ".eca-ports.edn")
+    try:
+        with open(path, "x") as f:
+            f.write(DEFAULT_PORTS_EDN)
+    except FileExistsError:
+        return path, "%s already exists; left untouched" % path
+    return path, "wrote %s with default ports" % path
+
 
 def _pgrep(pattern):
     """Pids whose full command line matches (empty when pgrep is missing
@@ -2198,6 +2226,12 @@ def repl_action(cfg, name, kind, action):
     if not d:
         raise ValueError("no src dir for %r (configure [[repl]] or check roots)"
                          % name)
+    if action == "write-ports":
+        # kind is irrelevant here (no wrapper involved); the file goes to
+        # the resolved src dir, and only when absent.
+        path, out = write_ports_file(d)
+        return {"name": name, "kind": kind, "action": action, "rc": 0,
+                "output": out}
     if kind == "repl":
         argv = [repo_bin("eca-clj-repl"), action, "--dir", d]
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=180)
@@ -2288,11 +2322,14 @@ def repl_action(cfg, name, kind, action):
 
 
 async def handle_repl_api(cfg, writer, method, path):
-    """/api/repl: POST action=start|stop&kind=repl|reveal|flowstorm&name=X.
+    """/api/repl: POST action=start|stop|write-ports
+    &kind=repl|reveal|flowstorm&name=X.
 
     The name selects the row (configured repl name or sandbox name); the
     src dir is resolved server-side from config or the roots guess, never
     from the request, and every command runs in argv list form.
+    write-ports writes the project's .eca-ports.edn with the defaults,
+    only when the file is not there yet.
     """
     if method != "POST":
         await send_json(writer, 405, {"error": "method not allowed"})
@@ -2302,7 +2339,7 @@ async def handle_repl_api(cfg, writer, method, path):
     kind = (qs.get("kind") or [""])[0]
     action = (qs.get("action") or [""])[0]
     if kind not in ("repl", "reveal", "flowstorm") or \
-            action not in ("start", "stop") or not name:
+            action not in ("start", "stop", "write-ports") or not name:
         await send_json(writer, 400, {"error": "need name, kind, action"})
         return
     try:
