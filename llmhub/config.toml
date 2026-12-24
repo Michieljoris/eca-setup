@@ -33,7 +33,7 @@ interval = 1.0
 # cpu_window = 30
 
 # seconds of cpu_temp_c samples averaged into the CPU temp slider.
-# cpu_temp_window = 10
+cpu_temp_window = 20
 
 # seconds of cpu_power_w samples averaged into the CPU power slider value;
 # the relief graph over the bar keeps the raw per-second history.
@@ -136,6 +136,10 @@ dir = "/home/mj/src/clojure/focus"
 [[repl]]
 name = "scatter"
 dir = "/home/mj/src/clojure/scatter"
+
+[[repl]]
+name = "drift"
+dir = "/home/mj/src/clojure/drift"
 
 # Disks box: SMART wear counters (power-on hours, TB written, percent used,
 # spare, media errors, temp) per physical disk via `sudo -n smartctl -j -a`.

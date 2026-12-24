@@ -200,7 +200,9 @@ first run (and the m2/gitlibs mounts persist them).
   the jail by `jai/eca.conf`).
 - Anything matching `*.env` / `*.key` in this repo (enforced by `.gitignore`).
 - `~/.config/xi/**` — the xi tool's own config (plaintext openrouter key).
-- `.nrepl-port` / `.eca-ports.edn` — project-local runtime files.
+- `.nrepl-port` / `.eca-ports.edn` / `.eca-dirs.edn` — project-local runtime
+  files (`.eca-dirs.edn` lists extra dirs to mount alongside the project, e.g.
+  sibling repos used as `:local/root` deps).
 
 ## Emacs client + msb dev-JVM workflow
 

@@ -26,6 +26,8 @@
 #   (setq eca-process-wrapper-function
 #         (lambda (cmd roots)
 #           (append cmd (cl-loop for d in roots append (list "--dir" d)))))
+# A per-project .eca-dirs.edn at the root adds further dirs (same
+# quoted-string vector convention as .eca-ports.edn; see eca-clj-repl).
 # eca-desktop cannot pass args; use the jai path with dir lines in
 # jai/eca.conf there.
 #
@@ -156,6 +158,30 @@ if [ "${#MSB_DIRS[@]}" -gt 0 ]; then
 	for d in "${MSB_DIRS[@]:1}"; do
 		EXTRA_MOUNTS+=(-v "$d:$d")
 	done
+fi
+# Per-project extra mounts: .eca-dirs.edn at the ROOT lists dirs (a vector
+# of quoted strings, absolute or relative to ROOT) to mount alongside, e.g.
+# sibling repos pulled in through deps.edn :local/root deps, which are
+# otherwise unresolvable inside the sandbox. Same convention as
+# .eca-ports.edn: opt-in, project-local, never committed. Entries already
+# passed as --dir are skipped; entries missing on the host warn and skip.
+if [ -n "$ROOT" ] && [ -r "$ROOT/.eca-dirs.edn" ]; then
+	while IFS= read -r d; do
+		[ -n "$d" ] || continue
+		case "$d" in /*) ;; *) d="$ROOT/$d" ;; esac
+		if [ ! -d "$d" ]; then
+			echo "eca-msb: .eca-dirs.edn entry $d is not a directory, skipped" >&2
+			continue
+		fi
+		d="$(cd "$d" && pwd -P)"
+		skip=false
+		for m in "${MSB_DIRS[@]+"${MSB_DIRS[@]}"}"; do
+			if [ "$m" = "$d" ]; then skip=true; break; fi
+		done
+		if [ "$skip" = true ]; then continue; fi
+		MSB_DIRS+=("$d")
+		EXTRA_MOUNTS+=(-v "$d:$d")
+	done < <(grep -oE '"[^"]*"' "$ROOT/.eca-dirs.edn" | sed -E 's/^"(.*)"$/\1/')
 fi
 # One sandbox per project root. A second session on the same project would
 # replace the first one's sandbox (--replace); use distinct projects or

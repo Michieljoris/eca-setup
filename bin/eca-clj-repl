@@ -33,6 +33,10 @@
 # pasta's loopback mirror on the default 7888/7889 — per-project overrides
 # must stay on those numbers or extend the nft allow chain (jai/eca-netns.sh).
 #
+# Per-project extra mounts: .eca-dirs.edn at the ROOT (a vector of quoted
+# strings, absolute or relative to ROOT) mounts extra dirs alongside the
+# workspace, e.g. sibling repos used as deps.edn :local/root deps.
+#
 # Env overrides:
 #   ECA_MSB_IMAGE  sandbox image   [default: eca-clojure:latest]
 set -euo pipefail
@@ -100,6 +104,30 @@ if [ "${#CLJ_DIRS[@]}" -gt 0 ]; then
 	for d in "${CLJ_DIRS[@]:1}"; do
 		EXTRA_MOUNTS+=(-v "$d:$d")
 	done
+fi
+# Per-project extra mounts: .eca-dirs.edn at the ROOT lists dirs (a vector
+# of quoted strings, absolute or relative to ROOT) to mount alongside, e.g.
+# sibling repos pulled in through deps.edn :local/root deps, which are
+# otherwise unresolvable inside the sandbox. Same convention as
+# .eca-ports.edn: opt-in, project-local, never committed. Entries already
+# passed as --dir are skipped; entries missing on the host warn and skip.
+if [ -n "$ROOT" ] && [ -r "$ROOT/.eca-dirs.edn" ]; then
+	while IFS= read -r d; do
+		[ -n "$d" ] || continue
+		case "$d" in /*) ;; *) d="$ROOT/$d" ;; esac
+		if [ ! -d "$d" ]; then
+			echo "eca-clj-repl: .eca-dirs.edn entry $d is not a directory, skipped" >&2
+			continue
+		fi
+		d="$(cd "$d" && pwd -P)"
+		skip=false
+		for m in "${CLJ_DIRS[@]+"${CLJ_DIRS[@]}"}"; do
+			if [ "$m" = "$d" ]; then skip=true; break; fi
+		done
+		if [ "$skip" = true ]; then continue; fi
+		CLJ_DIRS+=("$d")
+		EXTRA_MOUNTS+=(-v "$d:$d")
+	done < <(grep -oE '"[^"]*"' "$ROOT/.eca-dirs.edn" | sed -E 's/^"(.*)"$/\1/')
 fi
 if [ -n "$ROOT" ]; then
 	NAME="clj-$(basename "$ROOT")"
