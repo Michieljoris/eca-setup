@@ -325,6 +325,40 @@
               }
             }
           }
+        },
+        "01/paiton/glimmer": {
+          "imageInput": true,
+          "variants": {
+            "off": {
+              "chat_template_kwargs": {
+                "enable_thinking": false
+              }
+            },
+            "low": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "low"
+              }
+            },
+            "medium": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "medium"
+              }
+            },
+            "high": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "high"
+              }
+            },
+            "xhigh": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "xhigh"
+              }
+            }
+          }
         }
       }
     },
@@ -368,6 +402,7 @@
       ]
     },
     "context-mode": {
+      "disabled": true,
       "command": "/home/mj/.local/share/mise/installs/node/25/bin/node",
       "args": [
         "/home/mj/.local/share/mise/installs/node/25/bin/context-mode",
@@ -418,18 +453,6 @@
     }
   },
   "hooks": {
-    "context-mode.pre-tool": {
-      "type": "preToolCall",
-      "matcher": "eca__shell_command|eca__read_file|eca__grep",
-      "visible": false,
-      "description": "Route large-output tools through context-mode; block curl/wget",
-      "actions": [
-        {
-          "type": "shell",
-          "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-pretooluse.sh"
-        }
-      ]
-    },
     "fetch-default-headers": {
       "type": "preToolCall",
       "matcher": "^(fetch__)?fetch_(html|markdown|readable|text|json)$",
@@ -439,18 +462,6 @@
         {
           "type": "shell",
           "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/fetch-default-headers.sh"
-        }
-      ]
-    },
-    "context-mode.post-tool": {
-      "type": "postToolCall",
-      "matcher": "eca__shell_command|eca__read_file|eca__write_file|eca__edit_file|eca__grep|eca__directory_tree|eca__git|eca__spawn_agent|eca__task|eca__compact_chat|context-mode",
-      "visible": false,
-      "description": "Journal tool events for context-mode session continuity",
-      "actions": [
-        {
-          "type": "shell",
-          "file": "/home/mj/src/clojure/eca-setup/eca-config/hooks/ctx-posttooluse.sh"
         }
       ]
     }

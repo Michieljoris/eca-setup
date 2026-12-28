@@ -122,7 +122,10 @@ if [ -n "$ROOT" ] && [ -r "$ROOT/.eca-dirs.edn" ]; then
 		d="$(cd "$d" && pwd -P)"
 		skip=false
 		for m in "${CLJ_DIRS[@]+"${CLJ_DIRS[@]}"}"; do
-			if [ "$m" = "$d" ]; then skip=true; break; fi
+			if [ "$m" = "$d" ]; then
+				skip=true
+				break
+			fi
 		done
 		if [ "$skip" = true ]; then continue; fi
 		CLJ_DIRS+=("$d")
@@ -138,7 +141,11 @@ IMAGE="${ECA_MSB_IMAGE:-eca-clojure:latest}"
 
 # The guest reads the dev-JVM deps file baked into the image by the
 # Dockerfile (single source: images/clojure/eca-dev-jvm.edn in the repo).
-DEPS="/usr/local/share/eca-dev-jvm.edn"
+# ECA_DEV_JVM_DEPS overrides the baked file on the host path, for deps that
+# are not published yet (e.g. a locally installed version) or for running the
+# JVM from a mounted checkout; the override file must be readable inside the
+# sandbox (a path under a granted or .eca-dirs.edn-mounted dir).
+DEPS="${ECA_DEV_JVM_DEPS:-/usr/local/share/eca-dev-jvm.edn}"
 
 # Host-side published ports (per-project .eca-ports.edn, same as eca-msb).
 port_of() {
@@ -153,6 +160,7 @@ P_REMONTOIRE=$(port_of remontoire 7888)
 P_PORTAL=$(port_of portal 17777)
 P_REVEAL=$(port_of reveal 7890)
 P_FLOWSTORM=$(port_of flowstorm 7722)
+P_ACP=$(port_of acp 7881)
 
 command -v msb >/dev/null 2>&1 || {
 	echo "eca-clj-repl: msb not on PATH" >&2
@@ -206,13 +214,18 @@ NET_ARGS=(
 	--net-rule "allow@codeload.github.com:tcp:443"
 	--net-rule "allow@*.githubusercontent.com:tcp:443"
 	--net-rule "allow@host:tcp:$P_FLOWSTORM"
+	# llmhub proxy: the dev JVM may call the host llmhub on its fixed port
+	# (llmhub/config.toml: port = 8377). Pinned to that one port; the guest
+	# reaches it through the socat forward below (guest localhost:8377 ->
+	# host.microsandbox.internal:8377), same pattern as eca-msb's HOST_PORTS.
+	--net-rule "allow@host:tcp:8377"
 )
 
 # The FlowStorm callback: the guest runtime connects back to the host UI's
 # websocket via host.microsandbox.internal (eca-flowstorm passes that as
 # :debugger-host); the host rule above allows the port.
 
-DEV_PORT_ARGS=(-p "$P_NREPL:7889" -p "$P_REMONTOIRE:7888" -p "$P_PORTAL:7777" -p "$P_REVEAL:7890")
+DEV_PORT_ARGS=(-p "$P_NREPL:7889" -p "$P_REMONTOIRE:7888" -p "$P_PORTAL:7777" -p "$P_REVEAL:7890" -p "$P_ACP:7881")
 
 msb create --quiet \
 	--name "$NAME" \
@@ -233,7 +246,6 @@ msb create --quiet \
 	"$IMAGE"
 #
 
-# (refactor/wrap-refactor cider-nrepl-handler)
 # -d: runtime-owned detached job; it keeps running after this script exits
 # and dies only with the sandbox (manual stop).
 BOOT='(require (quote [clojure.core.server :as core-server])
@@ -250,8 +262,7 @@ BOOT='(require (quote [clojure.core.server :as core-server])
        (map (var cider.nrepl/resolve-or-fail)
         (conj cider.nrepl.middleware/cider-middleware
               (quote refactor-nrepl.middleware/wrap-refactor)
-              (quote flow-storm.nrepl.middleware/wrap-flow-storm)))
-        ))
+              (quote flow-storm.nrepl.middleware/wrap-flow-storm)))))
        (remontoire/init! {:bind "0.0.0.0"
                           :describe "standalone dev JVM (eca-clj-repl)"})
        (portal/open {:host "0.0.0.0" :port 7777 :launcher false})
@@ -279,8 +290,11 @@ if [ "$FOLLOW" = true ]; then
 	trap 'cleanup; exit 0' INT TERM
 	echo "eca-clj-repl: following sandbox '$NAME' output (Ctrl-C to stop)"
 	set +e
+	# Same guest-loopback forwarder as the detached path: guest code keeps
+	# using http://localhost:8377 for the host llmhub proxy.
 	msb exec --quiet "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
-		clojure -Sdeps "$DEPS" -A:storm -M -e "$BOOT"
+		/bin/sh -c 'socat TCP-LISTEN:8377,bind=127.0.0.1,fork,reuseaddr TCP:host.microsandbox.internal:8377 >/dev/null 2>&1 & exec clojure -Sdeps "$1" -A:storm -M -e "$2"' \
+		eca-clj-repl-shim "$DEPS" "$BOOT"
 	exit_code=$?
 	set -e
 	if [ $exit_code -eq 130 ] || [ $exit_code -eq 0 ]; then
@@ -305,21 +319,26 @@ else
 	# In the guest a sh shim echoes it before the JVM starts; the summary,
 	# deps path, and BOOT form ride in as positional args so their quoting
 	# (BOOT's single quotes especially) survives the exec boundary.
-	READINESS_SUMMARY=$(printf '%s\n' \
-		"eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:" \
-		"  eca-clj-repl stop$STOP_ARGS)" \
-		"  Check progress:  msb jobs $NAME" \
-		"  Once ready:" \
-		"    CIDER:      M-x cider-connect-clj  host localhost  port $P_NREPL" \
-		"                $NR_PORT_NOTE" \
-		"    Portal:     http://localhost:$P_PORTAL  (tap> values land here)" \
-		"    Remontoire: the ECA jail connects via localhost:$P_REMONTOIRE/mcp" \
-		"                (nft allow chain covers 7888-7889)" \
-		"    FlowStorm:  run eca-flowstorm on the host" \
-		"    Reveal:     run eca-reveal on the host")
+	READINESS_SUMMARY=$(
+		printf '%s\n' \
+			"eca-clj-repl: dev JVM starting in sandbox '$NAME' (long-running; stop with:" \
+			"  eca-clj-repl stop$STOP_ARGS)" \
+			"  Check progress:  msb jobs $NAME" \
+			"  Once ready:" \
+			"    CIDER:      M-x cider-connect-clj  host localhost  port $P_NREPL" \
+			"                $NR_PORT_NOTE" \
+			"    Portal:     http://localhost:$P_PORTAL  (tap> values land here)" \
+			"    acp:        Port is open on $P_ACP " \
+			"    Remontoire: the ECA jail connects via localhost:$P_REMONTOIRE/mcp" \
+			"                (nft allow chain covers 7888-7889)" \
+			"    FlowStorm:  run eca-flowstorm on the host" \
+			"    Reveal:     run eca-reveal on the host" \
+			"    llmhub:     guest localhost:8377 forwarded (socat) to the" \
+			"                host llmhub proxy; egress rule allow@host:tcp:8377"
+	)
 	printf '%s\n' "$READINESS_SUMMARY"
 
 	msb exec --quiet -d "$NAME" ${WORKDIR_ARGS[@]+"${WORKDIR_ARGS[@]}"} -- \
-		/bin/sh -c 'printf "%s\n" "$1"; shift; exec clojure -Sdeps "$1" -A:storm -M -e "$2"' \
+		/bin/sh -c 'printf "%s\n" "$1"; shift; socat TCP-LISTEN:8377,bind=127.0.0.1,fork,reuseaddr TCP:host.microsandbox.internal:8377 >/dev/null 2>&1 & exec clojure -Sdeps "$1" -A:storm -M -e "$2"' \
 		eca-clj-repl-shim "$READINESS_SUMMARY" "$DEPS" "$BOOT"
 fi

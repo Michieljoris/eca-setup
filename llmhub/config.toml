@@ -141,6 +141,10 @@ dir = "/home/mj/src/clojure/scatter"
 name = "drift"
 dir = "/home/mj/src/clojure/drift"
 
+[[repl]]
+name = "remontoire"
+dir = "/home/mj/src/remontoire"
+
 # Disks box: SMART wear counters (power-on hours, TB written, percent used,
 # spare, media errors, temp) per physical disk via `sudo -n smartctl -j -a`.
 # Needs the passwordless sudoers rule ../scripts/llmhub-smartctl.sudoers;

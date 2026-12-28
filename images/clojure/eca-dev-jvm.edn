@@ -9,7 +9,7 @@
    :extra-deps {com.github.flow-storm/clojure {:mvn/version "1.12.5-1"}
                 com.github.flow-storm/flow-storm-inst {:mvn/version "4.8.1"}
                 nrepl/nrepl {:mvn/version "1.8.0"}
-                cider/cider-nrepl {:mvn/version "0.62.2"} ; Or latest stable
-                refactor-nrepl/refactor-nrepl {:mvn/version "3.14.0"}
-                co.multiply/remontoire {:mvn/version "0.10.0"}
+                cider/cider-nrepl {:mvn/version "0.64.1"} ; Or latest stable
+                refactor-nrepl/refactor-nrepl {:mvn/version "3.16.0"}
+                co.multiply/remontoire {:mvn/version "0.11.1"}
                 djblue/portal {:mvn/version "0.69.2"}}}}}
