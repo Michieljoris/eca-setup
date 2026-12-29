@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Maven global settings for the ECA jail. Tracked master; install.sh copies it
+  to ~/.cache/eca/maven/conf/settings.xml, the path jai/eca.conf points
+  maven.home at, and check.sh compares the two.
+
+  Why it exists: the jail has no DNS, egress runs through the jai-net proxy on
+  127.0.0.1:3128, and the Clojure CLI resolver (mima over maven-resolver
+  HttpClient4) ignores the http.proxyHost and https.proxyHost system properties
+  that JAVA_TOOL_OPTIONS sets. It takes proxy settings from Maven settings.xml
+  only, and without them every dep fetch dies with "Temporary failure in name
+  resolution".
+
+  Both protocols are listed because Maven matches a proxy on protocol; one
+  entry leaves the other protocol routing direct.
+
+  The port must match the listen-port option in systemd/jai-net.service, which
+  check.sh verifies against this file.
+-->
+<settings>
+  <proxies>
+    <proxy>
+      <id>eca-jail</id>
+      <active>true</active>
+      <protocol>http</protocol>
+      <host>127.0.0.1</host>
+      <port>3128</port>
+    </proxy>
+    <proxy>
+      <id>eca-jail</id>
+      <active>true</active>
+      <protocol>https</protocol>
+      <host>127.0.0.1</host>
+      <port>3128</port>
+    </proxy>
+  </proxies>
+</settings>

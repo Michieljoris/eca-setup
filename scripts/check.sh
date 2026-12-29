@@ -99,7 +99,7 @@ for unit in kagi-mcp fetch-mcp; do
 		exit 1
 	fi
 done
-for entry in openrouter.ai registry.npmjs.org repo1.maven.org 'localhost:8377'; do
+for entry in openrouter.ai registry.npmjs.org repo1.maven.org repo.clojars.org 'localhost:8377'; do
 	if ! grep -Fxq "$entry" "$REPO/bin/jai-net-allowlist.txt"; then
 		echo "check: jai-net-allowlist.txt is missing $entry" >&2
 		exit 1
@@ -276,6 +276,66 @@ if ! grep -Eqx 'mask[[:space:]]+\.mitmproxy' "$REPO/jai/eca.conf"; then
 fi
 if grep -Eqx 'rdir\?[[:space:]]+\.mitmproxy' "$REPO/jai/eca.conf"; then
 	echo "check: eca.conf still exposes .mitmproxy read-only to the jail" >&2
+	exit 1
+fi
+echo "  ok"
+
+echo "==> jail dep resolution (maven proxy settings)"
+# The jail has no DNS: dep fetches go to the jai-net proxy. The Clojure CLI
+# resolver (mima over maven-resolver HttpClient4) ignores the proxy properties
+# JAVA_TOOL_OPTIONS sets and reads proxies from a Maven settings.xml only, so
+# four links must hold or every fetch dies with "Temporary failure in name
+# resolution".
+#   1. install.sh copied the tracked master into the maven.home directory.
+#   2. That copy declares the jail proxy for both protocols, on the port the
+#      proxy actually listens on.
+#   3. eca.conf grants .cache/eca, without which the copy is invisible in the
+#      jail.
+#   4. eca.conf exports CLJ_JVM_OPTS: the resolver JVM never sees -J options,
+#      and Java takes user.home from passwd (/root at the jail's uid 0), which
+#      would send Maven at /root/.m2/repository.
+MAVEN_SETTINGS_SRC="$REPO/jai/maven-settings.xml"
+MAVEN_SETTINGS_DIR="$HOME/.cache/eca/maven"
+MAVEN_SETTINGS_DST="$MAVEN_SETTINGS_DIR/conf/settings.xml"
+if [ ! -e "$MAVEN_SETTINGS_DST" ]; then
+	echo "check: missing $MAVEN_SETTINGS_DST — run scripts/install.sh" >&2
+	exit 1
+fi
+if ! cmp -s "$MAVEN_SETTINGS_SRC" "$MAVEN_SETTINGS_DST"; then
+	echo "check: $MAVEN_SETTINGS_DST is missing or stale — run scripts/install.sh" >&2
+	exit 1
+fi
+# A malformed settings file makes the resolver fall back to direct connections,
+# so it has to parse, not merely contain the right strings.
+if ! python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' "$MAVEN_SETTINGS_DST" 2>/dev/null; then
+	echo "check: $MAVEN_SETTINGS_DST is not well-formed XML" >&2
+	exit 1
+fi
+jail_proxy_port="$(grep -o -- '--listen-port [0-9]\+' "$REPO/systemd/jai-net.service" | head -1 | awk '{print $2}')"
+if [ -z "$jail_proxy_port" ]; then
+	echo "check: jai-net.service carries no --listen-port to match the maven proxy against" >&2
+	exit 1
+fi
+for protocol in http https; do
+	if ! grep -Fq "<protocol>$protocol</protocol>" "$MAVEN_SETTINGS_DST"; then
+		echo "check: $MAVEN_SETTINGS_DST does not proxy $protocol traffic" >&2
+		exit 1
+	fi
+done
+if ! grep -Fq "<port>$jail_proxy_port</port>" "$MAVEN_SETTINGS_DST" ||
+	! grep -Fq '<host>127.0.0.1</host>' "$MAVEN_SETTINGS_DST" ||
+	! grep -Fq '<active>true</active>' "$MAVEN_SETTINGS_DST"; then
+	echo "check: $MAVEN_SETTINGS_DST does not route through an active proxy on 127.0.0.1:$jail_proxy_port" >&2
+	exit 1
+fi
+if ! grep -Eq '^dir[[:space:]]+\.cache/eca([[:space:]]|$)' "$REPO/jai/eca.conf"; then
+	echo "check: jai/eca.conf does not grant .cache/eca, so the copied settings stay invisible in the jail" >&2
+	exit 1
+fi
+if ! grep -Fq 'setenv CLJ_JVM_OPTS=' "$REPO/jai/eca.conf" ||
+	! grep -Fq -- "-Dmaven.home=$MAVEN_SETTINGS_DIR" "$REPO/jai/eca.conf" ||
+	! grep -Fq -- "-Duser.home=$HOME" "$REPO/jai/eca.conf"; then
+	echo "check: jai/eca.conf does not export CLJ_JVM_OPTS with -Dmaven.home=$MAVEN_SETTINGS_DIR and -Duser.home=$HOME" >&2
 	exit 1
 fi
 echo "  ok"

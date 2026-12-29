@@ -185,6 +185,26 @@ elif [ ! -e "$MITM_CA_DST" ] || ! cmp -s "$MITM_CA_SRC" "$MITM_CA_DST"; then
 else
 	info "ok      $MITM_CA_DST"
 fi
+
+# The jail has no DNS, so dep fetches go through the jai-net proxy. The Clojure
+# CLI resolver reads proxies from a Maven settings.xml, not from the JVM proxy
+# properties, so the repo master has to be copied to the directory maven.home
+# points at in jai/eca.conf. ~/.cache/eca is granted to the jail (dir .cache/eca
+# in eca.conf), which is what makes the copy visible inside.
+MAVEN_SETTINGS_SRC="$REPO/jai/maven-settings.xml"
+MAVEN_SETTINGS_DST="$HOME/.cache/eca/maven/conf/settings.xml"
+if [ ! -e "$MAVEN_SETTINGS_DST" ] || ! cmp -s "$MAVEN_SETTINGS_SRC" "$MAVEN_SETTINGS_DST"; then
+	if [ "$DRY" = 1 ]; then
+		info "would-copy $MAVEN_SETTINGS_SRC -> $MAVEN_SETTINGS_DST"
+	else
+		mkdir -p "$(dirname "$MAVEN_SETTINGS_DST")"
+		cp -f "$MAVEN_SETTINGS_SRC" "$MAVEN_SETTINGS_DST"
+		info "copied  $MAVEN_SETTINGS_DST (jail maven proxy settings)"
+	fi
+else
+	info "ok      $MAVEN_SETTINGS_DST"
+fi
+
 link "$HOME/.config/systemd/user/kagi-mcp.service"     "$REPO/systemd/kagi-mcp.service"   || true
 link "$HOME/.config/systemd/user/kiwix-mcp.service"   "$REPO/systemd/kiwix-mcp.service"   || true
 link "$HOME/.config/systemd/user/fetch-mcp.service"    "$REPO/systemd/fetch-mcp.service"    || true

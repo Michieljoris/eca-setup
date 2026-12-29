@@ -364,3 +364,38 @@ systemctl --user daemon-reload && systemctl --user restart jai-net
 ```
 
 The jail has no user-bus socket, so the proxy can only be restarted this way.
+
+## Maven dep resolution in the jail
+
+The jail resolves no DNS names, so a dep fetch reaches the network through the
+`jai-net` proxy on 127.0.0.1:3128. TLS already works there on the copied CA. The
+Clojure CLI does not follow the proxy properties `eca.conf` puts in
+`JAVA_TOOL_OPTIONS`: its resolver, mima over maven-resolver HttpClient4, takes
+proxy settings from a Maven `settings.xml`, and without one every fetch dies
+with `Temporary failure in name resolution`.
+
+`jai/maven-settings.xml` is the tracked master. `scripts/install.sh` copies it
+to `~/.cache/eca/maven/conf/settings.xml`, a path the jail can see because
+`eca.conf` grants `dir .cache/eca`. The file declares the proxy once per
+protocol, because Maven matches a proxy on protocol and a single entry leaves
+the other protocol routing direct.
+
+`eca.conf` exports `CLJ_JVM_OPTS` with two properties:
+
+- `-Dmaven.home` points the resolver at the directory holding
+  `conf/settings.xml`.
+- `-Duser.home` overrides the value Java takes from passwd. The jail runs at
+  uid 0, so that value is `/root`, which sends Maven at `/root/.m2/repository`
+  and tools.deps at `/root/.clojure/deps.edn` instead of the real home.
+
+The variable name matters. The clojure CLI passes `-J` options only to the
+`-M`/`-X` JVM, never to the classpath resolver that downloads, so `-J-D...`
+configures nothing here.
+
+`scripts/check.sh` fails when the copy is missing or stale, when the XML does
+not parse, when a protocol or the proxy port drifts from
+`systemd/jai-net.service`, when `eca.conf` loses the `.cache/eca` grant, or when
+`CLJ_JVM_OPTS` stops carrying both properties.
+
+`setenv` lines are read when the jail starts, so apply changes from the host and
+restart the jail rather than the ECA server alone.

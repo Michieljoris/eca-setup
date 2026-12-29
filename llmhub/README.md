@@ -200,7 +200,15 @@ same backend, and only the bare name is sent upstream.
   `msb logs <name>` at click time, last 50 lines. `stop` keeps the sandbox:
   the poller remembers every name it
   has seen since startup, so a sandbox that drops out of `--running` stays
-  listed with a grey dot and can be started again from its dialog. A sandbox
+  listed with a grey dot and can be started again from its dialog. A start
+  for a `clj-*` name goes through `eca-clj-repl start --dir` rather than
+  `msb start`: the starter bakes the deps file into the boot job at create
+  time and `msb start` takes no env, so the wrapper path is what lets
+  `ECA_DEV_JVM_DEPS` reach a recreated box. llmhub points it at
+  `<project>/.eca-dev-jvm.edn`, copied from the repo's
+  `images/clojure/eca-dev-jvm.edn` on first use (never overwritten); a
+  running box is left alone. The same env is set on the Repls-panel repl
+  start. A sandbox
   removed outside llmhub is indistinguishable from a stopped one and lingers
   the same way until llmhub restarts. Names pass a strict allowlist regex
   before they reach an msb argv, and the endpoints are `/api/msb`,

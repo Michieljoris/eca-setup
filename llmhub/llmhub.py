@@ -1915,8 +1915,27 @@ async def handle_msb_api(cfg, shared, writer, method, path):
             if method != "POST":
                 await send_json(writer, 405, {"error": "method not allowed"})
                 return
-            result = await asyncio.to_thread(msb_action, binary, name,
-                                             base.rsplit("/", 1)[1])
+            if base == "/api/msb/start" and name.startswith("clj-"):
+                # clj-* boxes are dev-JVM sandboxes: `msb start` resumes
+                # the box with the deps file baked into its boot job at
+                # create time and takes no env, so it cannot fix a box
+                # created without the override. Starting through
+                # eca-clj-repl instead is idempotent (a running box is
+                # left alone) and recreates a stopped one with
+                # ECA_DEV_JVM_DEPS pointing at the repo deps copy under
+                # the project. Falls back to plain msb start when the
+                # project dir does not resolve.
+                d = repl_dir_for(cfg, name)
+                if d:
+                    result = await asyncio.to_thread(
+                        repl_action, cfg, name, "repl", "start")
+                    result["via"] = "eca-clj-repl"
+                else:
+                    result = await asyncio.to_thread(msb_action, binary,
+                                                     name, "start")
+            else:
+                result = await asyncio.to_thread(msb_action, binary, name,
+                                                 base.rsplit("/", 1)[1])
         else:
             await send_json(writer, 404, {"error": "not found"})
             return
@@ -1978,6 +1997,33 @@ def write_ports_file(dirpath):
     except FileExistsError:
         return path, "%s already exists; left untouched" % path
     return path, "wrote %s with default ports" % path
+
+
+def deps_override_for(dirpath):
+    """Path of the dev-JVM deps override for a project dir, or None.
+
+    eca-clj-repl reads ECA_DEV_JVM_DEPS from its environment when set, and
+    the file must live under a dir the sandbox mounts (the project root
+    always does), so the shared repo file is copied to
+    <project>/.eca-dev-jvm.edn once and reused after that — the same
+    convention as .eca-ports.edn. The exclusive create makes the copy
+    atomic; an existing file is never touched.
+    """
+    path = os.path.join(dirpath, ".eca-dev-jvm.edn")
+    if os.path.exists(path):
+        return path
+    repo_deps = os.path.normpath(os.path.join(
+        _HERE, "..", "images", "clojure", "eca-dev-jvm.edn"))
+    if not os.path.isfile(repo_deps):
+        return None
+    try:
+        with open(repo_deps) as src, open(path, "x") as dst:
+            dst.write(src.read())
+    except FileExistsError:
+        return path  # a concurrent starter won; use its file
+    except OSError:
+        return None
+    return path
 
 
 def _pgrep(pattern):
@@ -2234,7 +2280,16 @@ def repl_action(cfg, name, kind, action):
                 "output": out}
     if kind == "repl":
         argv = [repo_bin("eca-clj-repl"), action, "--dir", d]
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=180)
+        env = dict(os.environ)
+        if action == "start":
+            # The starter resolves ECA_DEV_JVM_DEPS at create time and
+            # bakes the path into the boot job, so the override must be
+            # set here or the box falls back to the image's baked deps.
+            deps = deps_override_for(d)
+            if deps:
+                env["ECA_DEV_JVM_DEPS"] = deps
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=180, env=env)
         return {"name": name, "kind": kind, "action": action,
                 "rc": proc.returncode,
                 "output": ((proc.stdout or "") + (proc.stderr or "")).strip()[:2000]}
