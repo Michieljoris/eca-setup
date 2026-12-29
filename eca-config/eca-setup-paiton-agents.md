@@ -30,10 +30,9 @@ default-deny network policy.
   stdio `kagimcp`.
 - `~/.local/bin/eca-flowstorm`, `~/.local/bin/eca-reveal` (symlinks) — host debug UI / host Reveal GUI.
 - `images/clojure/Dockerfile` + `images/clojure/eca-dev-jvm.edn` — the
-  `eca-clojure:latest` image (built by `scripts/build-image.sh --dir <proj>...
-  [--alias <a>]...`; each passed project's `deps.edn` is not tracked and is
-  copied into the build context at build time; zero `--dir` warms only the
-  dev-JVM deps).
+  `eca-clojure:latest` image (built by `scripts/build-image.sh`; no arguments.
+  No dependency pre-warm: deps are fetched into the guest's m2/gitlibs volumes
+  on first boot and persist there across sessions).
 - `~/.local/share/eca-images/eca-sandbox-overrides.json` (symlink) — guest config
   override (`${env:...}` refs, remote UI disabled).
 - `~/.config/eca/agents/my-code.md`, `~/.config/eca/skills/{brepl,clj-surgeon}`

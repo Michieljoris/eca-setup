@@ -108,7 +108,7 @@ repo, so this file describes what is actually running.
   settings from `~/.textfold` and keeps its fold library in
   `~/.local/share/textfold`, both masked in the jail. The binary is the pipx
   install reached via `~/.local/bin/textfold`.
-- `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file, used by the pre-warm), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
+- `images/` — `clojure/Dockerfile` (the `eca-clojure:latest` image), `clojure/eca-dev-jvm.edn` (the shared dev-JVM deps file the dev-JVM starter reads), and `eca-sandbox-overrides.json` (the credential overrides copied into the guest).
 - `scripts/check.sh` — the standalone verification gate (`./scripts/check.sh`).
 - `scripts/reload.sh` — daemon-reload + restart the repo's units (all, or
   named units); the unit list derives from `systemd/*.service`.
@@ -153,46 +153,38 @@ new machine may need those paths adjusted by hand.
 
 The `eca-clojure:latest` image is built from `images/clojure/Dockerfile` (the
 ECA sandbox base image plus JDK 21, rlwrap, socat, the Clojure CLI, the pinned
-clj-surgeon toolchain and brepl, with deps pre-warmed). Build it with the
-repo's own script:
+clj-surgeon toolchain and brepl). Build it with the repo's own script:
 
 ```bash
-./scripts/build-image.sh [--dir DIR]... [--alias ALIAS]...
-# e.g. ./scripts/build-image.sh --dir ~/src/focus --alias :test --alias :test:build
+./scripts/build-image.sh
 ```
 
-The script assembles a scratch build context from the tracked files plus one
-`prewarm/<n>/deps.edn` per `--dir` project (each copied as
-`<dir>/deps.edn`, never tracked; zero `--dir` is valid and warms only the
-dev-JVM deps), then `docker build` and `docker save | msb load` — symlinks
-pointing outside the context are rejected by docker's COPY, so the build
-always gets real copies. The Dockerfile loops over the copied manifests:
-per project it runs `clojure -Spath` (base deps) and then, once per `--alias`
-value, `clojure -Spath -M<alias>` (aliases apply to every passed project; each
-combination resolves its own basis; no `--alias` means the default
-`:test :test:build`, and any `--alias` replaces that default), then removes
-the scratch dir. The shared
-`eca-dev-jvm.edn` is the single source of the dev-JVM deps: the image
-pre-warms them from it — do not fork the list.
+The script assembles a scratch build context from the tracked files the
+Dockerfile COPYs (the Dockerfile and the shared `eca-dev-jvm.edn`), then
+`docker build` and `docker save | msb load` — symlinks pointing outside the
+context are rejected by docker's COPY, so the build always gets real copies.
+The shared `eca-dev-jvm.edn` is the single source of the dev-JVM deps: do
+not fork the list.
+
+There is no dependency pre-warm: BuildKit cache mounts do not ship in the
+image, so warmed downloads would never reach a sandbox. Deps are fetched
+into the guest's m2/gitlibs volumes on first boot and persist there across
+sessions.
 
 When to rebuild:
 - After any Dockerfile change (new tool, image-layout change, pin changes).
-- After a warmed project's `deps.edn` changes — re-run the script with the
-  same `--dir`/`--alias` arguments; it re-copies them each time.
+- After `eca-dev-jvm.edn` changes that must ship in the image; until then the
+  dev JVM can be pointed at another deps file with `ECA_DEV_JVM_DEPS`
+  (eca-clj-repl).
 - The `--pull never` flag means the registry never refreshes the image, so the
   load after a rebuild is the only way to ship a new one. Existing sandboxes
   also keep their current image until the next `msb create`; the wrapper
   replaces sandboxes by design on session end.
 
 When not needed:
-- Dependency drift without a Dockerfile change — the `m2`/`gitlibs` mounts are
-  persistent, so a rebuilt image is not required just to get new crates; Clojure
-  re-resolves against the mount.
-
-Warm scope: the dev-JVM pre-warm is shared across projects; a project's own
-deps pre-warm only if the project was passed with `--dir` at image build
-time. Any other project re-downloads the project deps inside the guest on
-first run (and the m2/gitlibs mounts persist them).
+- Dependency drift in a project's `deps.edn` — the `m2`/`gitlibs` mounts are
+  persistent, so a rebuilt image is not required just to get new jars;
+  Clojure re-resolves against the mount on first run.
 
 ## Never commit
 

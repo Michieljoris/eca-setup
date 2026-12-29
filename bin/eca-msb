@@ -34,11 +34,10 @@
 # Requires msb with `exec --stream` (0.8.x).
 #
 # The default image is built from images/clojure/Dockerfile by
-# scripts/build-image.sh (ECA sandbox image + JDK 21 + Clojure CLI + socat,
-# pre-warmed project deps). Deps persist across sessions via the m2/gitlibs
-# mounts below, so rebuilding after deps.edn changes is optional (just
-# re-seeds the cache):
-#   scripts/build-image.sh --dir ~/src/focus --alias :test --alias :test:build
+# scripts/build-image.sh (ECA sandbox image + JDK 21 + Clojure CLI + socat).
+# Deps are fetched into the m2/gitlibs mounts below on a sandbox's first
+# boot and persist there across sessions, so a deps.edn change needs no
+# image rebuild.
 set -euo pipefail
 
 # Resolve the repo root from this script's own real path (the live command
@@ -341,8 +340,8 @@ msb exec --quiet --stream "$NAME" \
 #                    jars are executable code the host JVM loads, so a
 #                    read-write share would let sandboxed code tamper with
 #                    host builds (and concurrent resolution can corrupt
-#                    the repo). Seeded once from the image's baked-in
-#                    prewarm; drift is harmless, Clojure re-resolves.
+#                    the repo). A sandbox's first boot fills them; drift
+#                    is harmless, Clojure re-resolves.
 # network policy     Explicit allowlist, default-deny EGRESS (see NET_ARGS):
 #                    gateway DNS, the host group on HOST_PORTS +
 #                    FlowStorm's 7722, and HTTPS to the

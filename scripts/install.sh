@@ -231,14 +231,6 @@ link "$HOME/.jai/.jairc"                                       "$REPO/jai/.jairc
 link "$HOME/.jai/eca-netns.sh"                                 "$REPO/jai/eca-netns.sh"   || true
 link "$HOME/.jai/changes.ignore"                               "$REPO/jai/changes.ignore" || true
 
-# The clojure image context is built by scripts/build-image.sh from the repo;
-# the only repo-adjacent input it needs is the focus project's deps.edn.
-if [ -r "$HOME/src/focus/deps.edn" ]; then
-	info "focus deps.edn: present (build will pre-warm it)"
-else
-	info "note: focus deps.edn missing at ~/src/focus/deps.edn — build-image.sh will refuse to build"
-fi
-
 # --- 3. units -----------------------------------------------------------
 echo "==> systemd units"
 UNITS="kagi-mcp.service kiwix-mcp.service fetch-mcp.service eca-changes-web.service jai-monitoring.service jai-net.service jai-net-mcp.service llmhub.service textfold-serve.service"

@@ -19,45 +19,11 @@ RUN curl -fsSL -o /tmp/linux-install.sh \
     && /tmp/linux-install.sh \
     && rm /tmp/linux-install.sh
 
-# Pre-warm the Maven/git deps of passed projects so the agent can run tests
-# without downloading the world. build-image.sh copies each --dir project's
-# deps.edn to prewarm/<n>/deps.edn in the build context (the directory may be
-# empty: zero --dir means no project pre-warm).
-# Per project: clojure -Spath runs the tools.deps resolver on that project's
-# own manifest and prints the classpath; the print is incidental, the side
-# effect is the downloads into /root/.m2/repository and /root/.gitlibs.
-# The base classpath is always warmed, then every alias combination listed
-# in PREWARM_ALIASES (space-separated, from --alias args; build-image.sh
-# defaults it to ":test :test:build" when no --alias is passed) because each
-# combination resolves its own basis —
-# :test adds :extra-deps, :test:build pulls a newer clojure transitively.
-# The scratch dir (including its .cpcache) is removed; stale entries are
-# simply re-resolved at runtime.
-ARG PREWARM_ALIASES=""
-COPY prewarm /tmp/prewarm
-RUN --mount=type=cache,target=/root/.m2 \
-    --mount=type=cache,target=/root/.gitlibs \
-    set -eu; \
-    for d in /tmp/prewarm/*/; do \
-        [ -d "$d" ] || continue; \
-        cd "$d"; \
-        clojure -Spath >/dev/null; \
-        for a in $PREWARM_ALIASES; do \
-            clojure -Spath -M"$a" >/dev/null; \
-        done; \
-    done; \
-    cd /; rm -rf /tmp/prewarm
-
-# Pre-warm the DEV JVM deps (the same file the dev-JVM starter reads) so the
-# guest's first boot needn't download the world: ClojureStorm + FlowStorm
-# runtime, nREPL, refactor-nrepl, remontoire, Portal. Single source of truth
-# lives in the repo at images/clojure/eca-dev-jvm.edn — do not fork it here.
+# The dev-JVM deps file the starter (eca-clj-repl) reads at boot. Single
+# source of truth lives in the repo — do not fork it here. No pre-warm: the
+# guest downloads into the m2/gitlibs volumes on its first boot, and a
+# BuildKit cache mount would not ship in the image anyway.
 COPY eca-dev-jvm.edn /usr/local/share/eca-dev-jvm.edn
-RUN --mount=type=cache,target=/root/.m2 \
-    --mount=type=cache,target=/root/.gitlibs \
-    cd /tmp \
-    && clojure -Sdeps /usr/local/share/eca-dev-jvm.edn -A:storm -Spath >/dev/null \
-    && rm -rf /tmp/*
 
 # clj-surgeon: structural Clojure reads/refactors (rewrite-clj based).
 # Babashka is its runtime (rewrite-clj + cheshire are built in), clj-kondo
