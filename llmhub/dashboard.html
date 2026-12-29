@@ -109,11 +109,11 @@
 
   /* Two rows of boxes between the top row and the Services row. Row one:
      the CPU box left, the GPU box right. Row two: the System RAM box left,
-     the Disks box over the Sensors box right (both moved here; the Disks
+     the Sensors box over the Disks box right (both moved here; the Disks
      box came from the top row). The top row's third slot carries the Net
      I/O panel (slider plus the top-4-by-I/O table). The .pgroup wrappers
      are dissolved (display: contents) so every box is a direct grid item;
-     the order rules place CPU, GPU, RAM, the Disks/Sensors stack into the
+     the order rules place CPU, GPU, RAM, the Sensors/Disks stack into the
      two rows. Boxes stretch to their row height, the same bottom-aligned
      language as the top row. The Services box takes its own row below,
      and the provider boxes flow on the row below that. Every slider bar
@@ -126,12 +126,12 @@
   @media (max-width: 1100px) { .procrow { grid-template-columns: 1fr; } }
   /* wrapper dissolved: the boxes inside are direct grid items of .procrow */
   .pgroup { display: contents; }
-  /* row placement: CPU | GPU, then the Disks-over-Sensors stack | (row two
+  /* row placement: CPU | GPU, then the Sensors-over-Disks stack | (row two
      right is one grid item holding both boxes) */
   #cpu-box { order: 1; }
   #gpu-box { order: 2; }
   #ram-box { order: 3; }
-  /* the Disks box and the Sensors box below it share row two's right cell */
+  /* the Sensors box and the Disks box below it share row two's right cell */
   .pstack { order: 4; display: flex; flex-direction: column; gap: 16px; }
   .pbox { background: var(--panel); border: 1px solid var(--border);
           border-radius: 8px; padding: 10px 12px; }
@@ -433,7 +433,7 @@
       </tr></thead>
       <tbody id="procs-io"></tbody>
     </table>
-    <!-- the sys temp and fans avg sliders moved to the Sensors box under
+    <!-- the sys temp and fans avg sliders moved to the Sensors box above
          the Disks box in the process row -->
   </div>
 </div>
@@ -608,8 +608,34 @@
            GPU RAM panel in the top row -->
     </div>
 
-    <!-- Disks box over the Sensors box: row two's right cell, one stack -->
+    <!-- Sensors box over the Disks box: row two's right cell, one stack -->
     <div class="pstack">
+      <!-- Sensors box (moved here from the top row's Net I/O panel): the
+           sys temp as a slider on the 0-100 °C scale with the temp tier
+           colors (the same language as the CPU and GPU temp sliders), then
+           the "System fans avg" of the chassis and pump fans on its
+           configured full scale ([metrics] fan_max_system): the server
+           excludes the cpu fan, every input of the GPU card's hwmon and
+           any 0 rpm fan from the mean. Every bar carries the banded
+           black relief line. -->
+      <div class="pbox" id="sensors-box">
+        <div class="boxlabel">Sensors</div>
+        <div class="meter">
+          <div class="mrow">
+            <span class="name" id="sys-temp-name">Sys temp</span>
+            <span class="vals"><span id="sys-temp-val">--</span></span>
+          </div>
+          <div class="bar graphbar light"><div id="sys-temp-bar" style="width:0%"></div><canvas class="relief" id="sys-temp-relief" width="260" height="18"></canvas></div>
+        </div>
+        <div class="meter">
+          <div class="mrow">
+            <span class="name" id="fan-avg-name">System fans avg</span>
+            <span class="vals"><span id="fan-avg-val">--</span>
+              <span class="pct" id="fan-avg-pct"></span></span>
+          </div>
+          <div class="bar graphbar light"><div id="fan-avg-bar" style="width:0%"></div><canvas class="relief" id="fan-avg-relief" width="260" height="18"></canvas></div>
+        </div>
+      </div>
       <!-- Disks box (moved here from the top row): storage capacity bars
            (the old Disk space tile): renderDiskTile feeds #disk-bars, the
            bars carry the store tier marks and no relief line; the SSD1 and
@@ -644,32 +670,6 @@
               · SSD2 <span id="ssd2-io-val">--</span></span>
           </div>
           <div class="bar light double"><div id="ssd1-io-bar" style="width:0%"></div><div id="ssd2-io-bar" style="width:0%"></div><canvas class="relief top" id="ssd1-io-relief" width="260" height="9"></canvas><canvas class="relief bottom" id="ssd2-io-relief" width="260" height="9"></canvas></div>
-        </div>
-      </div>
-      <!-- Sensors box (moved here from the top row's Net I/O panel): the
-           sys temp as a slider on the 0-100 °C scale with the temp tier
-           colors (the same language as the CPU and GPU temp sliders), then
-           the "System fans avg" of the chassis and pump fans on its
-           configured full scale ([metrics] fan_max_system): the server
-           excludes the cpu fan, every input of the GPU card's hwmon and
-           any 0 rpm fan from the mean. Every bar carries the banded
-           black relief line. -->
-      <div class="pbox" id="sensors-box">
-        <div class="boxlabel">Sensors</div>
-        <div class="meter">
-          <div class="mrow">
-            <span class="name" id="sys-temp-name">Sys temp</span>
-            <span class="vals"><span id="sys-temp-val">--</span></span>
-          </div>
-          <div class="bar graphbar light"><div id="sys-temp-bar" style="width:0%"></div><canvas class="relief" id="sys-temp-relief" width="260" height="18"></canvas></div>
-        </div>
-        <div class="meter">
-          <div class="mrow">
-            <span class="name" id="fan-avg-name">System fans avg</span>
-            <span class="vals"><span id="fan-avg-val">--</span>
-              <span class="pct" id="fan-avg-pct"></span></span>
-          </div>
-          <div class="bar graphbar light"><div id="fan-avg-bar" style="width:0%"></div><canvas class="relief" id="fan-avg-relief" width="260" height="18"></canvas></div>
         </div>
       </div>
     </div>
@@ -1915,7 +1915,7 @@ async function tick() {
   // rendered into the box directly
   renderDiskTile({ bars: document.getElementById("disk-bars") }, s.disks || []);
 
-  // Sensors box (process row, under the Disks box): the sys temp as a
+  // Sensors box (process row, above the Disks box): the sys temp as a
   // slider on the 0-100 °C scale with the temp tier colors (the same
   // language as the CPU and GPU temp sliders), tracing its own degree
   // history; the SSD1 and SSD2 temps moved to the Disks box and render in
